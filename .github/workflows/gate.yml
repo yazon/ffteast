@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# The gate. Stage H (publication hygiene) runs on every pull request into main and on
+# every push to main; the other stages join as they are added.
+
+name: gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: H publication hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Pull requests: the head commit, not the synthetic merge ref. Pushes: the
+          # expression is empty and the pushed commit is checked out.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Stage H on the range from the upstream base
+        run: bash tests/gate/hygiene.sh --range b22d839b61c5bd8a993e24ae3e01f39d9b5084fb..HEAD
+
+      - name: Stage H self-test
+        run: bash tests/gate/hygiene.sh --self-test "$RUNNER_TEMP/hygiene-self-test"

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Identity allow-list of tests/gate/hygiene.sh, one address per line. The first is the
+# project's own (commits pushed from a clone, authors of web merges); the second is
+# GitHub's web-flow committer.
+1911731+yazon@users.noreply.github.com
+noreply@github.com
