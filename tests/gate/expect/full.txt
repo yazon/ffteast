@@ -19,7 +19,7 @@ S0.ndk          1     Android NDK revision 30.0.16248370 (r30) with clang 21.0.0
 S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha256
 S6.build        2     libffts.a and libffts.so of the library under test
 S6.runs         1196  runs of the eight out-of-place kinds, all checks clean
-S6.a32          812   complex runs equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
+S6.a32          813   complex runs equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
 S6.a32n         252   real 1-D runs equal to a32n
 S6.e3           336   real 1-D and 2-D runs equal to e3 (252 + 84)
 S6.shared       1980  runs of the shared-library harness, byte-identical to the static one
