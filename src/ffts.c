@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -42,6 +47,12 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #ifndef DYNAMIC_DISABLED
 #include "codegen.h"
+#endif
+
+/* AArch64 GCC with -fno-signed-zeros (-ffast-math, -Ofast) folds the -0.0f sign masks below away:
+ * every inverse plan silently computes a forward transform. */
+#if defined(__aarch64__) && (defined(__FAST_MATH__) || defined(__NO_SIGNED_ZEROS__))
+#error "FFTS: do not build ffts.c with -ffast-math, -Ofast or -fno-signed-zeros on AArch64"
 #endif
 
 #if _WIN32

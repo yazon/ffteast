@@ -59,6 +59,13 @@ include(CheckSymbolExists)
 # another project). Used to export functions from Windows DLL.
 add_definitions(-DFFTS_BUILD)
 
+# AArch64 target? Ask the compiler, so that native, cross and NDK builds agree.
+check_c_source_compiles("
+#if !defined(__aarch64__)
+#error not AArch64
+#endif
+int main(void) { return 0; }" FFTS_TARGET_AARCH64)
+
 # check existence of various headers
 check_include_file(malloc.h    HAVE_MALLOC_H)
 check_include_file(mm_malloc.h HAVE_MM_MALLOC_H)
@@ -403,6 +410,19 @@ elseif(CMAKE_COMPILER_IS_GNUCC)
     add_definitions(-msse)
   endif(HAVE_PMMINTRIN_H)
 endif(MSVC)
+
+# Floating-point policy, AArch64 only: no contracted (fused) operation in any object, so results do
+# not depend on the compiler's default; AArch64 GCC folds the -0.0f sign masks of ffts.c away under
+# -fno-signed-zeros (-ffast-math, -Ofast), which turns inverse transforms into forward ones.
+# x86 and ARM32 flags stay as upstream.
+if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" FFTS_BUILD_TYPE_UC)
+  set(FFTS_ALL_C_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FFTS_BUILD_TYPE_UC}}")
+  if(FFTS_ALL_C_FLAGS MATCHES "(-ffast-math|-Ofast|-fno-signed-zeros|-funsafe-math-optimizations|-ffp-contract=(fast|on))")
+    message(FATAL_ERROR "FFTS: '${CMAKE_MATCH_1}' is not supported on AArch64 (wrong or non-reproducible results)")
+  endif()
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffp-contract=off")
+endif(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 
 include_directories(include)
 include_directories(src)
