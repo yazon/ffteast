@@ -10,4 +10,4 @@ static void o (const ffts_plan_t *p, const float *in, float *out, int inv){ ref_
 static void x4(float *d, const float *ws, int inv){ ref_static_x4(d, ws, inv); }
 static void x8(float *d, size_t n, const float *ws, int inv){ ref_static_x8(d, n, ws, inv, 0); }
 static void x8t(float *d, size_t n, const float *ws, int inv){ ref_static_x8(d, n, ws, inv, 1); }
-const g1_kernels KUT_REF = { "ref", e, o, x4, x8, x8t };
+const g1_kernels KUT_REF = { "ref", e, o, x4, x8, x8t, NULL };

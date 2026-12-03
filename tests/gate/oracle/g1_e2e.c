@@ -12,14 +12,18 @@
 #include "ffts.h"
 #include "g1v.h"
 int main(int argc, char **argv){
-  FILE *f = fopen(argv[1], "rb"); if (!f || !g1v_read_header(f)) return 1;
+  setvbuf(stdout, NULL, _IONBF, 0);
+  if (argc != 2){ fprintf(stderr, "usage: %s golden.g1v\n", argv[0]); return 1; }
+  FILE *f = fopen(argv[1], "rb"); if (!f || !g1v_read_header(f)){ fprintf(stderr, "cannot read %s\n", argv[1]); return 1; }
   g1_xform x; int bad = 0, n = 0;
   while (g1v_read(f, &x)){
+    if (!x.ncalls){ fprintf(stderr, "transform N=%u sign=%+d has no calls\n", x.N, x.sign); return 1; }
     const g1_call *last = &x.calls[x.ncalls - 1];
     void *in, *out;
     if (posix_memalign(&in, 64, 8*(size_t)x.N) || posix_memalign(&out, 64, 8*(size_t)x.N)) abort();
     memcpy(in, x.in, 8*(size_t)x.N);
     ffts_plan_t *p = ffts_init_1d(x.N, x.sign);
+    if (!p){ fprintf(stderr, "ffts_init_1d(%u, %d) failed\n", x.N, x.sign); return 1; }
     ffts_execute(p, in, out);
     int ok = last->kind == G1K_X8T && last->data_off == 0 && last->len == 2*x.N && !memcmp(out, last->post, 8*(size_t)x.N);
     long nb = 0; for (size_t i = 0; i < 2*(size_t)x.N; i++) nb += memcmp((float*)out + i, last->post + i, 4) != 0;

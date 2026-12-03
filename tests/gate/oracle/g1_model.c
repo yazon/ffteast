@@ -40,6 +40,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <assert.h>
 #include "g1_model.h"
 #include "g1v.h"
+char g1_current[G1_CURRENT_LEN];
 typedef struct { const ffts_plan_t *p; const g1_kernels *k; g1_hook hook; void *hctx; int inv; } run_t;
 static void X4 (run_t *r, float *d, const float *ws)           { r->k->x4(d, ws, r->inv);     if (r->hook) r->hook(r->hctx, G1K_X4,  d, 16, ws); }
 static void X8 (run_t *r, float *d, size_t n, const float *ws) { r->k->x8(d, n, ws, r->inv);  if (r->hook) r->hook(r->hctx, G1K_X8,  d, n,  ws); }

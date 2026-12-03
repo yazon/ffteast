@@ -55,7 +55,14 @@ typedef struct g1_kernels {
   void (*x4) (float *data, const float *ws, int inv);
   void (*x8) (float *data, size_t n, const float *ws, int inv);
   void (*x8t)(float *data, size_t n, const float *ws, int inv);
+  /* optional: prints the provider's own verdict lines (for example its ABI canary) and returns the number of
+   * violations it found; NULL if the provider has no checks of its own */
+  long (*report)(void);
 } g1_kernels;
+/* the kernel call in progress, as the driver names it (mode, kind, transform, call index); set before every
+ * kernel call, so that crash and canary reports can name the record */
+#define G1_CURRENT_LEN 256
+extern char g1_current[G1_CURRENT_LEN];
 /* hook called AFTER every kernel call: kind (G1K_*), data pointer (out for e/o), n, ws (NULL for e/o) */
 typedef void (*g1_hook)(void *ctx, int kind, float *data, size_t n, const float *ws);
 /* p must carry: N, offsets, ee_ws/eo_ws/oe_ws, i0, i1 (read by e/o) and ws, ws_is (read by the driver).

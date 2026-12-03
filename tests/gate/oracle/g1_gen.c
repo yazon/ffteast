@@ -74,12 +74,15 @@ X8_WRAP(x8_f, G1K_X8, 0) X8_WRAP(x8_i, G1K_X8, 1) X8_WRAP(x8_t_f, G1K_X8T, 0) X8
 #endif
 
 int main(int argc, char **argv){
-  if (argc < 6){ fprintf(stderr, "usage: %s lg_min lg_max golden.g1v|- final.bin manifest.txt|-\n", argv[0]); return 1; }
+  setvbuf(stdout, NULL, _IONBF, 0);
+  if (argc < 6 || argc > 7){ fprintf(stderr, "usage: %s lg_min lg_max golden.g1v|- final.bin manifest.txt|- [footprint_max_lg]\n", argv[0]); return 1; }
   int lgmin = atoi(argv[1]), lgmax = atoi(argv[2]), fpmax = argc > 6 ? atoi(argv[6]) : 16;
   FILE *fg = strcmp(argv[3], "-") ? fopen(argv[3], "wb") : NULL;
   FILE *ff = fopen(argv[4], "wb");
+  if ((strcmp(argv[3], "-") && !fg) || !ff){ fprintf(stderr, "cannot open the output files\n"); return 1; }
 #ifndef NOWRAP
   g_man = strcmp(argv[5], "-") ? fopen(argv[5], "w") : NULL;
+  if (strcmp(argv[5], "-") && !g_man){ fprintf(stderr, "cannot open %s\n", argv[5]); return 1; }
 #endif
   if (fg) g1v_write_header(fg);
   long sentinel_left = 0;
@@ -122,12 +125,12 @@ int main(int argc, char **argv){
     free(in); free(out); ffts_free(p);
   }
   printf("sentinel words left after transforms: %ld\n", sentinel_left);
-  if (fg) fclose(fg);
-  fclose(ff);
+  int werr = (fg && fclose(fg)) | (fclose(ff) != 0);
 #ifndef NOWRAP
-  if (g_man) fclose(g_man);
+  werr |= g_man && fclose(g_man);
+  if (werr){ fprintf(stderr, "write error\n"); return 1; }
   return (g_fp_violations || g_leaf_sentinel) ? 4 : 0;
 #else
-  return 0;
+  return werr ? 1 : 0;
 #endif
 }
