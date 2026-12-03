@@ -5,7 +5,8 @@
 # One line per criterion: <ID> <count> <what it counts>; '-' would accept any count. The driver fails a criterion
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
-# full: quick + NDK API 21 (S2, S7) + the guards (S2) + golden_huge (S3) + S5 + the offset replays and the install
+# full: quick + NDK API 21 (S2, S7) + the guards (S2) + golden_huge (S3) + S4 at every size (N, n = 2^5...2^18; o 336,
+# e 544 and x 5 824 configurations at each base offset) + S5 + the offset replays and the install
 # smoke test (S6) + the bionic end to end (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the contraction and allocator
 # controls (S8).
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
@@ -65,6 +66,18 @@ S3.huge.iso_x8  21840 x8 records of golden_huge bit-exact in iso mode with x8 al
 S3.huge.iso_x8_t 4    x8_t records of golden_huge bit-exact in iso mode with x8_t alone port
 S3.huge.ref     43694 records of golden_huge bit-exact with every kind ref (oracle/ref.c), iso and chain
 S3.e2e          40    transforms of golden_n32-1024, golden_big and golden_huge where e3 end to end equals the last golden pass
+S4.o.a32        336   o configurations written by the ARM32 reference run (N = 2^5...2^17, odd log2 N), every check clean
+S4.o.off64      336   o configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.o.off16      336   the same at base offset 16 B
+S4.o.off4       336   the same at base offset 4 B
+S4.e.a32        544   e configurations written by the ARM32 reference run (N = 2^6...2^18: 336 real plans, 112 with i1 = 0, 96 with i0 != i1)
+S4.e.off64      544   e configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.e.off16      544   the same at base offset 16 B
+S4.e.off4       544   the same at base offset 4 B
+S4.x.a32        5824  x configurations written by the ARM32 reference run (x4 4096, x8 n = 2^5...2^17 832, x8_t n = 2^5...2^18 896)
+S4.x.off64      5824  x configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.x.off16      5824  the same at base offset 16 B
+S4.x.off4       5824  the same at base offset 4 B
 S5.fpcr0        1980  special-value runs (-s, every kind) under FPCR = 0, the library under test equal to e3
 S5.fzdn         1980  special-value runs (-s, every kind) under FZ|DN, the library under test equal to e3
 S6.build        2     libffts.a and libffts.so of the library under test
@@ -122,6 +135,11 @@ S8.oracle_data  57    x4 records of golden_n32-1024 that fail with one fadd of x
 S8.oracle_ref   1     copy of oracle/ref.c with one byte added: the S0 sha256 check fails
 S8.neon_static  1     copy of src/neon_static.s with one byte added: the S1 sha256 check fails
 S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
+S8.s4_eows      41    forward o configurations (of 48) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
+S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swapped in e_f, before a synthetic plan stops it
+S8.s4_align     3     base offsets of an x4_f that rounds its data pointer down to 16 B: passes at 64 and 16, every forward x4 fails at 4
+S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9 (e_f, o_f, x4_f) in every forward configuration
+S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16
 S8.contract     2     comparisons that go red without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
 S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, NDK API 37
 S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, NDK API 37
