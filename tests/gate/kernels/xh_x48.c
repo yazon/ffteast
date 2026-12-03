@@ -2,16 +2,18 @@
  * SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) 2025–2026 Wojciech Czaplejewicz
  */
-/* xh_x48.c -- union harness for the A64 mapping of neon_static_x4 / _x8 / _x8_t (gen_x48.py).
- * Data and conventions follow xh_e.c (the e/o union harness), adapted to the combine kernels.
+/* xh_x48.c -- union harness of the kernel gate (stage S4) for the AArch64 neon_static_x4 / _x8 / _x8_t
+ * (tools/neon64/gen_x48.py). Data and conventions follow xh_e.c (the e/o union harness), adapted to the combine kernels.
  *
- * One source, two targets, connected by a pipe:   qemu-arm ./xh32 ARGS | qemu-aarch64 -cpu cortex-a53 ./xh64 ARGS
- *   ARM32   (-marm): runs the UNMODIFIED neon_static_{x4,x8,x8_t}_{f,i} (src/neon_static.s@b22d839) and writes, to
- *           stdout, the layout-A twiddle tables of a real ffts_init_1d(2^maxlg) plan (both directions) and then every
- *           output word of every configuration. Status goes to stderr.
- *   AArch64 (qemu-aarch64 -cpu cortex-a53): reads the stream, runs the A64 kernels <KPFX>_{x4,x8,x8_t}_{f,i} twice
- *           per configuration through xcan3.S (two memory layouts, different register garbage) plus ref_static_x4 /
- *           ref_static_x8 (ref.c), and compares every word with ARM32 bit for bit.
+ * One source, two targets, connected by a dump file:
+ *   ARM32   (qemu-arm, -marm), linked against the reference a32 (b22d839, NEON static assembly): runs the UNMODIFIED
+ *           neon_static_{x4,x8,x8_t}_{f,i} (src/neon_static.s@b22d839) and writes, to the dump file, its arguments,
+ *           the layout-A twiddle tables of a real ffts_init_1d(2^maxlg) plan (both directions) and then every output
+ *           word of every configuration. Status goes to stderr.
+ *   AArch64 (qemu-aarch64 -cpu cortex-a53): reads the dump, runs the kernels under test neon_static_{x4,x8,x8_t}_{f,i}
+ *           twice per configuration through the oracle's canary trampoline (oracle/canary64.S; two memory layouts,
+ *           different register garbage) plus ref_static_x4 / ref_static_x8 (oracle/ref.c), and compares every word
+ *           with ARM32 bit for bit.
  *
  * Configurations: kernel x {f, i} x 8 input patterns x 4 twiddle sets x size
  *   sizes:     x4 (16 complex) with R repetitions (different data); x8 n = 2^5 .. 2^maxlg8; x8_t n = 2^5 .. 2^maxlg
@@ -29,7 +31,10 @@
  *   FPCR (A64): 0 for FP-safe patterns, FZ|DN for P2/P6 (A32 NEON always uses StandardFPCR).
  * Info runs (A64 only, ref.c): P2/P6 under FPCR = 0 (words that are not NaN in both must agree), P4/P5/P7 under
  * RMode = RM (must agree exactly: same operations in the same order).
- * usage: xh_x48 [maxlg_x8=17] [maxlg_x8t=18] [x4_reps=64]     (both sides with the same arguments)
+ * usage: ARM32 xh_x48 <dump-out> [maxlg_x8=17] [maxlg_x8t=18] [x4_reps=64]      AArch64 xh_x48 <dump-in>
+ *        (the AArch64 side takes the arguments from the dump)
+ * Exit status (AArch64): 0 every configuration passed, 1 a configuration failed, 2-4 a missing, short or inconsistent
+ * dump, 139 a fault.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -159,20 +164,22 @@ static const char *KN[3] = { "x4", "x8", "x8_t" };
 typedef void (*fx4)(float *, const float *);
 typedef void (*fx8)(float *, size_t, const float *);
 
+/* the kernels: on ARM32 the reference, on AArch64 the kernels under test */
+extern void neon_static_x4_f(float *, const float *);           extern void neon_static_x4_i(float *, const float *);
+extern void neon_static_x8_f(float *, size_t, const float *);   extern void neon_static_x8_i(float *, size_t, const float *);
+extern void neon_static_x8_t_f(float *, size_t, const float *); extern void neon_static_x8_t_i(float *, size_t, const float *);
+static void *KF[3][2] = { { (void *) neon_static_x4_f, (void *) neon_static_x4_i },
+                          { (void *) neon_static_x8_f, (void *) neon_static_x8_i },
+                          { (void *) neon_static_x8_t_f, (void *) neon_static_x8_t_i } };
+#define XH_MAGIC 0x58314858u                /* "XH1X": the dump of this harness */
+static FILE *DF;                            /* the dump file */
+
 #ifdef __aarch64__
 #include "ref.h"
-#ifndef KPFX
-#define KPFX p03
-#endif
-#define CAT_(a, b) a##_##b
-#define CAT(a, b) CAT_(a, b)
-extern void CAT(KPFX, x4_f)(float *, const float *);   extern void CAT(KPFX, x4_i)(float *, const float *);
-extern void CAT(KPFX, x8_f)(float *, size_t, const float *); extern void CAT(KPFX, x8_i)(float *, size_t, const float *);
-extern void CAT(KPFX, x8_t_f)(float *, size_t, const float *); extern void CAT(KPFX, x8_t_i)(float *, size_t, const float *);
-static void *KF[3][2] = { { (void *) CAT(KPFX, x4_f), (void *) CAT(KPFX, x4_i) },
-                          { (void *) CAT(KPFX, x8_f), (void *) CAT(KPFX, x8_i) },
-                          { (void *) CAT(KPFX, x8_t_f), (void *) CAT(KPFX, x8_t_i) } };
-extern void xcan3(void *fn, const void *a0, const void *a1, const void *a2, uint64_t *st);
+/* oracle/canary64.S: st[3..16] -> x3..x16, st[18..29] -> x18..x29, st[32..95] -> v0..v31 (lo, hi) before the call;
+ * after it st[100+r] = x(18+r) r = 0..11, st[132..195] = v0..v31 (lo, hi), st[196] = SP delta, st[197]/[198] FPCR
+ * before/after (the trampoline restores FPCR after the call) */
+extern void g1_canary_call(void *fn, const void *a0, const void *a1, const void *a2, uint64_t *st);
 static inline void set_fpcr(uint64_t v) { __asm__ volatile("msr fpcr, %0" :: "r"(v)); }
 static uint64_t sm;
 static uint64_t r64(void) { sm += 0x9e3779b97f4a7c15ull; uint64_t z = sm; z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
@@ -190,38 +197,43 @@ static unsigned run_canary(void *fn, const void *a0, const void *a1, const void 
     }
     for (int r = 18; r <= 29; r++) st[r] = 0xc0de000000000000ull | ((uint64_t) r << 40) | (seed & 0xffffffffu);
     for (int k = 8; k <= 15; k++) st[32 + 2 * k] = 0xd00d000000000000ull | ((uint64_t) k << 40) | (seed & 0xffffffffu);
-    xcan3(fn, a0, a1, a2, st);
+    g1_canary_call(fn, a0, a1, a2, st);
     unsigned bad = 0;
     for (int r = 0; r < 12; r++) if (st[100 + r] != st[18 + r]) bad |= 1u << r;
     for (int k = 8; k < 16; k++) {
         if (st[132 + 2 * k] != st[32 + 2 * k]) bad |= 1u << (12 + k - 8);
         if (st[133 + 2 * k] != st[33 + 2 * k]) bad |= 1u << 22;
     }
-#ifndef ALLOW_TEMPS   /* -DALLOW_TEMPS: the --split-lists probe build, whose ST2 fallback uses v24/v25 as temporaries */
     for (int k = 24; k < 32; k++) if (st[132 + 2 * k] != st[32 + 2 * k] || st[133 + 2 * k] != st[33 + 2 * k]) bad |= 1u << 23;
-#endif
     if (st[196] != 0) bad |= 1u << 20;
     if (st[197] != st[198]) bad |= 1u << 21;
     return bad;
 }
 #define ISNAN(w) (((w) & 0x7f800000u) == 0x7f800000u && ((w) & 0x7fffffu))
-#else
-extern void neon_static_x4_f(float *, const float *);           extern void neon_static_x4_i(float *, const float *);
-extern void neon_static_x8_f(float *, size_t, const float *);   extern void neon_static_x8_i(float *, size_t, const float *);
-extern void neon_static_x8_t_f(float *, size_t, const float *); extern void neon_static_x8_t_i(float *, size_t, const float *);
-static void *KF[3][2] = { { (void *) neon_static_x4_f, (void *) neon_static_x4_i },
-                          { (void *) neon_static_x8_f, (void *) neon_static_x8_i },
-                          { (void *) neon_static_x8_t_f, (void *) neon_static_x8_t_i } };
-#endif
-
 static void xread(void *p, size_t sz, size_t n)
 {
-    if (fread(p, sz, n, stdin) != n) { printf("stream from the ARM32 side ended early (%s)\n", CUR); exit(4); }
+    if (fread(p, sz, n, DF) != n) { printf("the dump of the ARM32 side ended early (%s)\n", CUR); exit(4); }
 }
+#endif
 
 int main(int argc, char **argv)
 {
-    int maxlg8 = argc > 1 ? atoi(argv[1]) : 17, maxlgt = argc > 2 ? atoi(argv[2]) : 18, reps = argc > 3 ? atoi(argv[3]) : 64;
+    if (argc < 2) { printf("usage: xh_x48 <dump file> [maxlg_x8 maxlg_x8t x4_reps (ARM32 side)]\n"); return 2; }
+    uint32_t args[4];
+#ifdef __aarch64__
+    DF = fopen(argv[1], "rb");
+    if (!DF) { printf("%s missing\n", argv[1]); return 2; }
+    xread(args, 4, 4);
+    if (args[0] != XH_MAGIC) { printf("%s: not a dump of xh_x48\n", argv[1]); return 4; }
+#else
+    args[0] = XH_MAGIC;
+    args[1] = (uint32_t) (argc > 2 ? atoi(argv[2]) : 17); args[2] = (uint32_t) (argc > 3 ? atoi(argv[3]) : 18);
+    args[3] = (uint32_t) (argc > 4 ? atoi(argv[4]) : 64);
+    DF = fopen(argv[1], "wb");
+    if (!DF) { fprintf(stderr, "cannot write %s\n", argv[1]); return 2; }
+    fwrite(args, 4, 4, DF);
+#endif
+    int maxlg8 = (int) args[1], maxlgt = (int) args[2], reps = (int) args[3];
     int maxlg = maxlgt > maxlg8 ? maxlgt : maxlg8;
     if (maxlg < 5) maxlg = 5;
     PG = (size_t) sysconf(_SC_PAGESIZE);
@@ -236,8 +248,8 @@ int main(int argc, char **argv)
         tlen[inv] = (uint32_t) ((const float *) p->lastlut - (const float *) p->ws); nl[inv] = (uint32_t) p->n_luts;
         tab[inv] = malloc(4 * tlen[inv]); memcpy(tab[inv], p->ws, 4 * tlen[inv]);
         wsis[inv] = malloc(4 * nl[inv]); for (uint32_t i = 0; i < nl[inv]; i++) wsis[inv][i] = (uint32_t) p->ws_is[i];
-        fwrite(&tlen[inv], 4, 1, stdout); fwrite(&nl[inv], 4, 1, stdout); fwrite(wsis[inv], 4, nl[inv], stdout);
-        fwrite(tab[inv], 4, tlen[inv], stdout);
+        fwrite(&tlen[inv], 4, 1, DF); fwrite(&nl[inv], 4, 1, DF); fwrite(wsis[inv], 4, nl[inv], DF);
+        fwrite(tab[inv], 4, tlen[inv], DF);
         ffts_free(p);
     }
     size_t a32_bad = 0, a32_cfg = 0;
@@ -277,6 +289,7 @@ int main(int argc, char **argv)
                 int special = pat == 2 || pat == 6;
                 snprintf(CUR, sizeof CUR, "%s n=%zu %s P%d T%d rep %d", KN[k], k == 0 ? (size_t) 16 : n, inv ? "inv" : "fwd", pat, tw, rep);
 #ifndef __aarch64__
+                (void) special;                        /* A32 NEON always runs under StandardFPCR */
                 for (int L = 0; L < 2; L++) {
                     memcpy(d[L], in, 4 * nw); memcpy(w[L], wc, 4 * ntw);
                     unsigned char *rz = L == 0 ? (unsigned char *) d[L] - RZ : (unsigned char *) (d[L] + nw);
@@ -288,7 +301,7 @@ int main(int argc, char **argv)
                 }
                 a32_bad += memcmp(d[0], d[1], 4 * nw) != 0;
                 a32_cfg++;
-                fwrite(d[0], 4, nw, stdout);
+                fwrite(d[0], 4, nw, DF);
 #else
                 xread(o32, 4, nw);
                 uint64_t fpcr = special ? 0x03000000u : 0;
@@ -344,11 +357,13 @@ int main(int argc, char **argv)
         }
     }
 #ifndef __aarch64__
+    if (fclose(DF)) { fprintf(stderr, "cannot write %s\n", argv[1]); return 2; }
     fprintf(stderr, "xh_x48 ARM32: reference written for %zu configs (2 layouts each); configs with red-zone writes, ws "
             "changes or layout-dependent output: %zu\n", a32_cfg, a32_bad);
     return a32_bad != 0;
 #else
-    { int extra = fgetc(stdin); if (extra != EOF) { printf("stream from the ARM32 side has trailing data\n"); return 4; } }
+    { int extra = fgetc(DF); if (extra != EOF) { printf("the dump of the ARM32 side has trailing data\n"); return 4; } }
+    fclose(DF);
     size_t T = 0, F = 0;
     for (int k = 0; k < 3; k++) {
         printf("SUMMARY %-4s: %zu configs, %zu kernel runs, %zu words compared with ARM32 (+ ref.c), differing words %zu, "

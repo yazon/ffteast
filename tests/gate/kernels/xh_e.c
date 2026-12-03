@@ -2,18 +2,22 @@
  * SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) 2025–2026 Wojciech Czaplejewicz
  */
-/* xh_e.c -- union harness for the D-split A64 mapping of neon_static_e (gen_dsplit.py --func e).
- * Extended from xh.c (the union harness for the o-function).
+/* xh_e.c -- union harness of the kernel gate (stage S4) for the AArch64 neon_static_e (tools/neon64/gen_dsplit.py
+ * --func e). Extended from xh_o.c (the union harness for the o-function).
  *
  * One source, two targets:
- *   ARM32   (qemu-arm, -marm): runs the UNMODIFIED neon_static_e_{f,i} (src/neon_static.s@b22d839) and writes every
- *           output word to xhe32.bin.
- *   AArch64 (qemu-aarch64 -cpu cortex-a53): runs p02_dsplit_e_{f,i} twice per configuration through xcanary.S (two
- *           memory layouts, different register garbage) plus ref_static_e (ref.c), and compares every word
- *           with xhe32.bin bit for bit (words and differing bits are counted).
+ *   ARM32   (qemu-arm, -marm), linked against the reference a32 (b22d839, NEON static assembly): runs the UNMODIFIED
+ *           neon_static_e_{f,i} (src/neon_static.s@b22d839) and writes, to the dump file, the plan data of every size
+ *           and direction (offsets[], i0, i1, the real ee_ws and eo_ws) and every output word.
+ *   AArch64 (qemu-aarch64 -cpu cortex-a53): reads the dump, runs the kernel under test neon_static_e_{f,i} twice per
+ *           configuration through the oracle's canary trampoline (oracle/canary64.S; two memory layouts, different
+ *           register garbage) plus ref_static_e (oracle/ref.c), and compares every word with the ARM32 words bit for
+ *           bit (words and differing bits are counted). It links no FFTS library: its plan layout is the work tree's
+ *           (ffts_internal.h), checked against the offsets the kernels load (ffts_asm_offsets.h).
  *
  * Test data (union of the earlier input sets, adapted to e):
- *   plans:     real ffts_init_1d plans (offsets, i0, i1, N), N = 2^6 .. 2^18 (even log2 N), f and i  [variant V0];
+ *   plans:     real ffts_init_1d plans of the ARM32 side (offsets, i0, i1, N), N = 2^6 .. 2^18 (even log2 N), f and i
+ *              [variant V0];
  *              synthetic loop counts on the same offsets/streams (i0 + 1 + 2*i1 = N/16 is kept, so every stream and
  *              out word is still touched exactly as often): V1 = (i0 + 2*i1, 0) takes the i1 == 0 skip (e:257/261,
  *              never taken by a real plan), V2 = (1, (N/16 - 2)/2) separates i0 from i1 (i0 == i1 in every real e plan,
@@ -33,7 +37,9 @@
  * Info runs (A64 only): P2/P6 under FPCR = 0 and P4/P5/P7 under RMode = RM: D-split vs ref.c (same operations, same
  * operand order => equal under RM; under DN = 0 only NaN payloads may differ).
  * A SIGSEGV handler names the configuration and the region that was hit before exiting with status 139.
- * usage: xh_e [maxlg]   (default 18)
+ * usage: ARM32 xh_e <dump-out> [maxlg]   (default 18)      AArch64 xh_e <dump-in>
+ * Exit status (AArch64): 0 every configuration passed, 1 a configuration failed, 2-4 a missing, short or inconsistent
+ * dump, 139 a fault.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -163,19 +169,34 @@ static void on_segv(int sig, siginfo_t *si, void *uc)
     _exit(139);
 }
 
+#define XH_MAGIC 0x45314858u                /* "XH1E": the dump of this harness */
+/* the plan data of one size and direction, as the ARM32 side writes it to the dump */
+typedef struct { uint32_t magic, lg, inv, i0, i1, no; } plan_hdr;
 #ifdef __aarch64__
+#include <stddef.h>
 #include "ref.h"
+#include "ffts_asm_offsets.h"
+_Static_assert(offsetof(ffts_plan_t, offsets) == FFTS_PLAN_OFFSETS, "plan offset: offsets");
+_Static_assert(offsetof(ffts_plan_t, oe_ws) == FFTS_PLAN_OE_WS, "plan offset: oe_ws");
+_Static_assert(offsetof(ffts_plan_t, eo_ws) == FFTS_PLAN_EO_WS, "plan offset: eo_ws");
+_Static_assert(offsetof(ffts_plan_t, ee_ws) == FFTS_PLAN_EE_WS, "plan offset: ee_ws");
+_Static_assert(offsetof(ffts_plan_t, i0) == FFTS_PLAN_I0, "plan offset: i0");
+_Static_assert(offsetof(ffts_plan_t, i1) == FFTS_PLAN_I1, "plan offset: i1");
+_Static_assert(offsetof(ffts_plan_t, N) == FFTS_PLAN_N, "plan offset: N");
 typedef void (*kfn)(ffts_plan_t *, const void *, void *);
-extern void p02_dsplit_e_f(ffts_plan_t *, const void *, void *);
-extern void p02_dsplit_e_i(ffts_plan_t *, const void *, void *);
-extern void xcanary(kfn fn, ffts_plan_t *p, const void *in, void *out, uint64_t *st);
+extern void neon_static_e_f(ffts_plan_t *, const void *, void *);
+extern void neon_static_e_i(ffts_plan_t *, const void *, void *);
+/* oracle/canary64.S: st[3..16] -> x3..x16, st[18..29] -> x18..x29, st[32..95] -> v0..v31 (lo, hi) before the call;
+ * after it st[100+r] = x(18+r) r = 0..11, st[132..195] = v0..v31 (lo, hi), st[196] = SP delta, st[197]/[198] FPCR
+ * before/after (the trampoline restores FPCR after the call) */
+extern void g1_canary_call(void *fn, const void *a0, const void *a1, const void *a2, uint64_t *st);
 static inline void set_fpcr(uint64_t v) { __asm__ volatile("msr fpcr, %0" :: "r"(v)); }
 static uint64_t sm;
 static uint64_t r64(void) { sm += 0x9e3779b97f4a7c15ull; uint64_t z = sm; z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
                             z = (z ^ (z >> 27)) * 0x94d049bb133111ebull; return z ^ (z >> 31); }
 static unsigned run_canary(kfn fn, ffts_plan_t *p, const void *in, void *out, uint64_t seed)
 {
-    uint64_t st[136];
+    uint64_t st[200];
     sm = seed;
     for (int i = 0; i < 96; i++) st[i] = r64();
     for (int i = 32; i < 96; i++) {
@@ -185,12 +206,12 @@ static unsigned run_canary(kfn fn, ffts_plan_t *p, const void *in, void *out, ui
     }
     for (int r = 18; r <= 29; r++) st[r] = 0xc0de000000000000ull | ((uint64_t) r << 40) | (seed & 0xffffffffu);
     for (int k = 8; k <= 15; k++) st[32 + 2 * k] = 0xd00d000000000000ull | ((uint64_t) k << 40) | (seed & 0xffffffffu);
-    xcanary(fn, p, in, out, st);
+    g1_canary_call((void *) fn, p, in, out, st);
     unsigned bad = 0;
     for (int r = 0; r < 12; r++) if (st[100 + r] != st[18 + r]) bad |= 1u << r;
-    for (int k = 0; k < 8; k++) if (st[120 + k] != st[32 + 2 * (8 + k)]) bad |= 1u << (12 + k);
-    if (st[130] != 0) bad |= 1u << 20;
-    if (st[131] != st[132]) bad |= 1u << 21;
+    for (int k = 0; k < 8; k++) if (st[132 + 2 * (8 + k)] != st[32 + 2 * (8 + k)]) bad |= 1u << (12 + k);
+    if (st[196] != 0) bad |= 1u << 20;
+    if (st[197] != st[198]) bad |= 1u << 21;
     return bad;
 }
 #define ISNAN(w) (((w) & 0x7f800000u) == 0x7f800000u && ((w) & 0x7fffffu))
@@ -201,28 +222,54 @@ extern void neon_static_e_i(ffts_plan_t *, const void *, void *);
 
 int main(int argc, char **argv)
 {
-    int maxlg = argc > 1 ? atoi(argv[1]) : 18;
+    if (argc < 2) { printf("usage: xh_e <dump file> [maxlg (ARM32 side)]\n"); return 2; }
     PG = (size_t) sysconf(_SC_PAGESIZE);
     NOPAGE = mmap(NULL, PG, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL);
 #ifdef __aarch64__
-    FILE *f = fopen("xhe32.bin", "rb");
-    if (!f) { printf("xhe32.bin missing\n"); return 2; }
+    FILE *f = fopen(argv[1], "rb");
+    if (!f) { printf("%s missing\n", argv[1]); return 2; }
+    uint32_t fh[2];
+    if (fread(fh, 4, 2, f) != 2 || fh[0] != XH_MAGIC) { printf("%s: not a dump of xh_e\n", argv[1]); return 4; }
+    int maxlg = (int) fh[1];
     size_t fails = 0, configs = 0, words = 0, bits = 0, dwords = 0, runs = 0, info_cfg = 0, info_ref = 0, info_ref_nonnan = 0;
     size_t sum_minus0 = 0, sum_nan = 0, var_cfg[NVAR] = { 0 };
 #else
-    FILE *f = fopen("xhe32.bin", "wb");
+    int maxlg = argc > 2 ? atoi(argv[2]) : 18;
+    FILE *f = fopen(argv[1], "wb");
     if (!f) return 2;
+    { uint32_t fh[2] = { XH_MAGIC, (uint32_t) maxlg }; fwrite(fh, 4, 2, f); }
     size_t a32_bad = 0, a32_cfg = 0;
 #endif
     for (int a = 0; a < NLG && LG[a] <= maxlg; a++) for (int inv = 0; inv <= 1; inv++) {
         int lg = LG[a]; size_t N = (size_t) 1 << lg, nw = 2 * N, no = N / 8, it = N / 16;
+        uint32_t real_ee[4], real_eo[4];
+        ptrdiff_t *offs0 = malloc(no * sizeof(ptrdiff_t));    /* the plan's offsets[] */
+        plan_hdr h;
+#ifdef __aarch64__
+        int32_t *o32 = malloc(4 * no);
+        if (fread(&h, sizeof h, 1, f) != 1 || fread(o32, 4, no, f) != no || fread(real_ee, 4, 4, f) != 4 ||
+            fread(real_eo, 4, 4, f) != 4) { printf("%s short\n", argv[1]); return 4; }
+        if (h.magic != XH_MAGIC || h.lg != (uint32_t) lg || h.inv != (uint32_t) inv || h.no != no) {
+            printf("%s: unexpected plan record\n", argv[1]); return 4;
+        }
+        for (size_t i = 0; i < no; i++) offs0[i] = o32[i];
+        free(o32);
+#else
         ffts_plan_t *p = ffts_init_1d(N, inv ? 1 : -1);
         if (!p) return 3;
-        uint32_t real_ee[4], real_eo[4];
         memcpy(real_ee, p->ee_ws, 16); memcpy(real_eo, p->eo_ws, 16);
-        if (p->i0 + 1 + 2 * p->i1 != it || p->i0 != p->i1) { printf("unexpected real plan counts\n"); return 3; }
+        memcpy(offs0, p->offsets, no * sizeof(ptrdiff_t));
+        h.magic = XH_MAGIC; h.lg = (uint32_t) lg; h.inv = (uint32_t) inv; h.i0 = (uint32_t) p->i0; h.i1 = (uint32_t) p->i1;
+        h.no = (uint32_t) no;
+        fwrite(&h, sizeof h, 1, f);
+        for (size_t i = 0; i < no; i++) { int32_t v = (int32_t) offs0[i]; fwrite(&v, 4, 1, f); }
+        fwrite(real_ee, 4, 4, f); fwrite(real_eo, 4, 4, f);
+        ffts_free(p);
+#endif
+        size_t pi0 = h.i0, pi1 = h.i1;                    /* the real plan's loop counts */
+        if (pi0 + 1 + 2 * pi1 != it || pi0 != pi1) { printf("unexpected real plan counts\n"); return 3; }
         uint32_t *in[2], *out[2], *ee[2], *eo[2]; ptrdiff_t *offs[2];
         for (int L = 0; L < 2; L++) {
             in[L] = galloc(4 * nw, 0, L, L ? "in_L1_start" : "in_L0_end");
@@ -230,7 +277,7 @@ int main(int argc, char **argv)
             offs[L] = galloc(no * sizeof(ptrdiff_t), 0, L, L ? "offsets_L1_start" : "offsets_L0_end");
             ee[L] = galloc(16, 0, L, L ? "ee_ws_L1_start" : "ee_ws_L0_end");
             eo[L] = galloc(16, 0, L, L ? "eo_ws_L1_start" : "eo_ws_L0_end");
-            memcpy(offs[L], p->offsets, no * sizeof(ptrdiff_t));
+            memcpy(offs[L], offs0, no * sizeof(ptrdiff_t));
         }
         uint32_t *in_copy = malloc(4 * nw);
 #ifdef __aarch64__
@@ -238,9 +285,9 @@ int main(int argc, char **argv)
         for (int k = 0; k < 2; k++) o[k] = malloc(4 * nw);
 #endif
         for (int var = 0; var < NVAR; var++) for (int pat = 0; pat < NPAT; pat++) for (int tw = 0; tw < NTW; tw++) {
-            size_t i0 = p->i0, i1 = p->i1;
-            if (var == 1) { i0 = p->i0 + 2 * p->i1; i1 = 0; }
-            if (var == 2) { i0 = 1; i1 = (it - 2) / 2; if (i0 == p->i0) continue; }
+            size_t i0 = pi0, i1 = pi1;
+            if (var == 1) { i0 = pi0 + 2 * pi1; i1 = 0; }
+            if (var == 2) { i0 = 1; i1 = (it - 2) / 2; if (i0 == pi0) continue; }
             if (var > 0 && tw != 1) continue;
             ffts_plan_t q[2], q_copy[2];
             for (int L = 0; L < 2; L++) {
@@ -261,8 +308,8 @@ int main(int argc, char **argv)
             int special = pat == 2 || pat == 6;
             snprintf(CUR, sizeof CUR, "N=%zu %s V%d P%d T%d i0=%zu i1=%zu", N, inv ? "inv" : "fwd", var, pat, tw, i0, i1);
 #ifdef __aarch64__
-            if (fread(a32, 4, nw, f) != nw) { printf("xhe32.bin short\n"); return 4; }
-            kfn K = inv ? p02_dsplit_e_i : p02_dsplit_e_f;
+            if (fread(a32, 4, nw, f) != nw) { printf("%s short\n", argv[1]); return 4; }
+            kfn K = inv ? neon_static_e_i : neon_static_e_f;
             uint64_t fpcr = special ? 0x03000000u : 0;
             size_t d[2], db[2], unw[2], rzbad[2], dref, nminus0 = 0, nnan = 0;
             unsigned canary[2], memchg[2];
@@ -278,7 +325,7 @@ int main(int argc, char **argv)
                 for (size_t i = 0; i < nw; i++) if (o[k][i] != a32[i]) { d[k]++; db[k] += (size_t) __builtin_popcount(o[k][i] ^ a32[i]); }
                 unw[k] = 0; for (size_t i = 0; i < nw; i++) unw[k] += o[k][i] == SENT;
                 rzbad[k] = 0; for (int i = 0; i < RZ; i++) rzbad[k] += rz[i] != 0xa5;
-                memchg[k] = (memcmp(in[k], in_copy, 4 * nw) != 0) | (memcmp(offs[k], p->offsets, no * sizeof(ptrdiff_t)) != 0) << 1 |
+                memchg[k] = (memcmp(in[k], in_copy, 4 * nw) != 0) | (memcmp(offs[k], offs0, no * sizeof(ptrdiff_t)) != 0) << 1 |
                             (memcmp(ee[k], ee_c, 16) != 0 || memcmp(eo[k], eo_c, 16) != 0) << 2 |
                             (memcmp(&q[k], &q_copy[k], sizeof q[k]) != 0) << 3;
                 words += nw; bits += db[k]; dwords += d[k]; runs++;
@@ -304,10 +351,11 @@ int main(int argc, char **argv)
                     drn += o[0][i] != ref[i] && !(ISNAN(o[0][i]) && ISNAN(ref[i]));
                 }
                 info_cfg++; info_ref += dr != 0; info_ref_nonnan += drn;
-                printf("  info FPCR=%08llx: dsplit vs ref.c %zu (not both NaN: %zu), dsplit vs ARM32 %zu (expected > 0 only for specials/RM)\n",
+                printf("  info FPCR=%08llx: kernel vs ref.c %zu (not both NaN: %zu), kernel vs ARM32 %zu (expected > 0 only for specials/RM)\n",
                        (unsigned long long) info_fpcr, dr, drn, da);
             }
 #else
+            (void) special;                            /* A32 NEON always runs under StandardFPCR */
             for (int L = 0; L < 2; L++) {
                 for (size_t i = 0; i < nw; i++) out[L][i] = SENT;
                 unsigned char *rz = L == 0 ? (unsigned char *) out[L] - RZ : (unsigned char *) (out[L] + nw);
@@ -316,7 +364,7 @@ int main(int argc, char **argv)
                 size_t unw = 0, rzb = 0;
                 for (size_t i = 0; i < nw; i++) unw += out[L][i] == SENT;
                 for (int i = 0; i < RZ; i++) rzb += rz[i] != 0xa5;
-                int chg = memcmp(in[L], in_copy, 4 * nw) || memcmp(offs[L], p->offsets, no * sizeof(ptrdiff_t)) ||
+                int chg = memcmp(in[L], in_copy, 4 * nw) || memcmp(offs[L], offs0, no * sizeof(ptrdiff_t)) ||
                           memcmp(ee[L], ee_c, 16) || memcmp(eo[L], eo_c, 16) || memcmp(&q[L], &q_copy[L], sizeof q[L]);
                 a32_bad += unw || rzb || chg;
             }
@@ -328,19 +376,21 @@ int main(int argc, char **argv)
 #ifdef __aarch64__
         free(a32); free(ref); for (int k = 0; k < 2; k++) free(o[k]);
 #endif
-        gfree_all(); free(in_copy);
-        ffts_free(p);
+        gfree_all(); free(in_copy); free(offs0);
     }
+#ifdef __aarch64__
+    if (fgetc(f) != EOF) { printf("%s has trailing data\n", argv[1]); return 4; }
+#endif
     fclose(f);
 #ifdef __aarch64__
     printf("SUMMARY xh_e: %zu configs (V0 real %zu, V1 i1=0 skip %zu, V2 i0!=i1 %zu), %zu kernel runs, %zu words compared with ARM32 "
            "(+ ref.c), differing words %zu, differing bits %zu, -0 words %zu, NaN words %zu, failing configs %zu\n",
            configs, var_cfg[0], var_cfg[1], var_cfg[2], runs, words, dwords, bits, sum_minus0, sum_nan, fails);
-    printf("SUMMARY info: %zu runs (specials under FPCR=0, P4/P5/P7 under RMode=RM): dsplit != ref.c in %zu (words where not both NaN: %zu)\n",
+    printf("SUMMARY info: %zu runs (specials under FPCR=0, P4/P5/P7 under RMode=RM): kernel != ref.c in %zu (words where not both NaN: %zu)\n",
            info_cfg, info_ref, info_ref_nonnan);
     return fails != 0;
 #else
-    printf("xh_e32: ARM32 reference written for %zu configs (2 layouts each); configs with unwritten words, red-zone or "
+    printf("xh_e ARM32: reference written for %zu configs (2 layouts each); configs with unwritten words, red-zone or "
            "input/plan changes, or layout-dependent output: %zu\n", a32_cfg, a32_bad);
     return a32_bad != 0;
 #endif
