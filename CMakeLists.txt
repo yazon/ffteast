@@ -1,4 +1,7 @@
-cmake_minimum_required(VERSION 2.8.12 FATAL_ERROR)
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+
+cmake_minimum_required(VERSION 2.8.12...3.28 FATAL_ERROR)
 
 project(ffts C ASM)
 

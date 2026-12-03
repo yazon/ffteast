@@ -45,11 +45,22 @@
 #          words (grep -i -w -F) in all places above and in author, committer and tagger
 #          names. A missing list is an error locally and INFO in CI (GITHUB_ACTIONS=true
 #          or CI=true). Paths that contain an entry are printed as "path #<n>".
+#   C1     SPDX header: a file that is added or modified at a tip of the range compared
+#          with the base (deleted files are ignored) lacks, within its first 50 lines, the
+#          SPDX-License-Identifier line or the project copyright line (SPDX_RE, NEWC_RE
+#          below; comment markers around them are allowed), and is not listed in
+#          spdx-exempt.txt. Files under src/arch/ keep their own licence and are not held
+#          to C1. In every mode the tips are compared with the base, not with the start of
+#          the range: --ci and --range use the positive revisions of the range, --pre-push
+#          the pushed commits. spdx-exempt.txt is read from each tip's tree.
+#   C2     a file under src/arch/ that is added or modified at a tip carries either line
+#          (SPDX_TXT, NEWC_TXT below, anywhere in the file); the base has neither there.
 #
 # identity-allow.txt (next to this script): one address per line. The first is the
 # project's own GitHub noreply address ("own"): author and committer of every pushed
 # commit and author of web merges. The second is GitHub's web-flow committer.
 # templates/pr-title.txt carries no licence header: its whole content is the PR title.
+# It is listed in spdx-exempt.txt, with LICENSE, the licence text itself.
 #
 # The patterns are stored split and joined at run time, so that this file passes its own
 # content scan without an exemption; the self-test assembles its planted strings likewise.
@@ -86,6 +97,13 @@ D_PATS=(                                                                        
 P2_DIR='docs/arm64''-port/'
 P3_DIR='docs/i''sa/'
 EMAIL_RE='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
+SPDX_TXT='SPDX-License-''Identifier: BSD-3-Clause'                                # grep -F
+NEWC_TXT='Copyright (c) 2025–2026 Wojciech Czaple''jewicz'                       # grep -F
+SPDX_RE='^[[:space:]#*/;!<>%.-]*SPDX-License-''Identifier: BSD-3-Clause[[:space:]]*(\*/|-->)?[[:space:]]*$'
+NEWC_RE='^[[:space:]#*/;!<>%.-]*Copyright \(c\) 2025–2026 Wojciech Czaple''jewicz[[:space:]]*(\*/|-->)?[[:space:]]*$'
+SPDX_HEAD=50
+SPDX_EXEMPT='tests/gate/spdx-exempt.txt'
+ARCH_DIR='src/arch/'
 
 # --- helpers ------------------------------------------------------------------------------
 die() { echo "ERROR: $*" >&2; exit 2; }
@@ -320,6 +338,60 @@ scan_message_form() {   # M1 -> $1; web-flow commits are counted, not checked
     awk -F'\t' '$3 == "M1"' "$WORK/mform" >> "$1"
 }
 
+# grep -q that dies on errors (status > 1): true on a match
+has() {
+    local rc=0
+    grep -q "$@" || rc=$?
+    [ "$rc" -le 1 ] || die "grep failed"
+    [ "$rc" -eq 0 ]
+}
+
+SPDX_TIPS=0
+SPDX_FILES=0
+SPDX_EXEMPTED=0
+SPDX_ARCH=0
+scan_spdx() {       # C1, C2 -> $1: the tree of every tip in $WORK/tips, compared with the base
+    local tip meta path smode dmode ssha dsha status loc
+    sort -u "$WORK/tips" > "$WORK/tips.u"
+    while read -r tip; do
+        SPDX_TIPS=$((SPDX_TIPS + 1))
+        : > "$WORK/exempt"
+        if git cat-file -e "$tip:$SPDX_EXEMPT" 2>/dev/null; then
+            git cat-file blob "$tip:$SPDX_EXEMPT" > "$WORK/exempt.raw" 2>/dev/null || die "git cat-file failed"
+            awk '{ sub(/\r$/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+                 $0 != "" && substr($0, 1, 1) != "#"' "$WORK/exempt.raw" > "$WORK/exempt"
+        fi
+        git diff-tree -r -z --no-renames --diff-filter=AMT "$BASE" "$tip" > "$WORK/spdx.raw" 2>/dev/null \
+            || die "git diff-tree failed"
+        while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+            read -r smode dmode ssha dsha status <<< "$meta"
+            SPDX_FILES=$((SPDX_FILES + 1))
+            loc="${tip:0:12}:${path//[$'\t\n']/?}"
+            if [ "$dmode" = 160000 ]; then           # a submodule commit has no content
+                : > "$WORK/spdx.blob"
+            else
+                git cat-file blob "$dsha" > "$WORK/spdx.blob" 2>/dev/null || die "git cat-file failed"
+            fi
+            case $path in
+                "$ARCH_DIR"*)
+                    SPDX_ARCH=$((SPDX_ARCH + 1))
+                    if has -a -F -e "$SPDX_TXT" -e "$NEWC_TXT" "$WORK/spdx.blob"; then
+                        printf 'spdx\t%s\tC2\n' "$loc" >> "$1"
+                    fi
+                    continue ;;
+            esac
+            if has -x -F -e "$path" "$WORK/exempt"; then
+                SPDX_EXEMPTED=$((SPDX_EXEMPTED + 1))
+                continue
+            fi
+            head -n "$SPDX_HEAD" "$WORK/spdx.blob" > "$WORK/spdx.head"
+            if ! has -a -E -e "$SPDX_RE" "$WORK/spdx.head" || ! has -a -E -e "$NEWC_RE" "$WORK/spdx.head"; then
+                printf 'spdx\t%s\tC1\n' "$loc" >> "$1"
+            fi
+        done < "$WORK/spdx.raw"
+    done < "$WORK/tips.u"
+}
+
 # --- report -------------------------------------------------------------------------------
 obj_field() {       # field of line $2 in raw object $1: header key or message:<n>
     awk -v L="$2" 'BEGIN { h = 1 }
@@ -354,6 +426,9 @@ label() {           # printable location of a hit; never the matched text
             echo "pushed ref $(((where + 1) / 2)) ($field name)" ;;
         text) echo "text:$where" ;;
         git-var) echo "git var ${where#@}" ;;
+        spdx)
+            path=${where#*:}
+            if withheld "$path"; then echo "tip ${where%%:*} (path withheld)"; else echo "tip ${where%%:*} $path"; fi ;;
         *) echo "$name:$where" ;;
     esac
 }
@@ -431,14 +506,29 @@ run_ranges() {      # $1 = discover tags (1/0), $2 = pre-push (1/0)
     criterion H7 "message form [M1]" "$WORK/h7"
     echo "INFO: H7w web-flow commits exempt from M1: $WEBFLOW_N"
     deny_criterion
-    # H9, the SPDX rule, is added in step 1 (every file added or modified since the base
-    # carries the SPDX line and the project's copyright line, or is listed as exempt).
+    : > "$WORK/h9"
+    scan_spdx "$WORK/h9"
+    echo "INFO: H9 scope: $SPDX_TIPS tip(s), $SPDX_FILES added or modified file(s) against the base," \
+        "$SPDX_EXEMPTED exempt, $SPDX_ARCH under $ARCH_DIR"
+    criterion H9 "SPDX header [C1-C2]" "$WORK/h9"
     summary
 }
 
+add_tip() {         # $1 = a revision; its commit is a tip for H9 (other objects are skipped)
+    local c
+    c=$(git rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
+    printf '%s\n' "$c" >> "$WORK/tips"
+}
+
 mode_range() {
+    local r
     new_work; load_allow; load_deny
     add_range "$1"
+    : > "$WORK/tips"
+    git rev-parse "$1" > "$WORK/revs" 2>/dev/null || die "git rev-parse failed for the range"
+    while read -r r; do
+        case $r in '^'*) ;; *) add_tip "$r" ;; esac
+    done < "$WORK/revs"
     echo "stage H: range"
     run_ranges 1 0
 }
@@ -450,11 +540,13 @@ mode_pre_push() {
     new_work; load_allow; load_deny
     git cat-file -e "$BASE^{commit}" 2>/dev/null || die "the base commit is not in this repository"
     : > "$WORK/c/refs"
+    : > "$WORK/tips"
     while read -r lref lsha rref rsha; do
         [ -n "$lref" ] || continue
         is_zero "$lsha" && continue                 # deletion
         nref=$((nref + 1))
         printf '%s\n%s\n' "$lref" "$rref" >> "$WORK/c/refs"
+        add_tip "$lsha"
         if is_zero "$rsha" || ! git cat-file -e "$rsha^{commit}" 2>/dev/null; then
             add_range "$BASE..$lsha"
         else
@@ -605,10 +697,15 @@ expect_clean() {    # expect_clean <case> <command...>
 H() { bash "$SELF" "$@"; }
 prepush_from_file() { bash "$SELF" --pre-push selftest selftest < "$ST/refs.in"; }
 
+# st_hdr <comment marker>: the SPDX and copyright header lines, assembled independently of
+# the rule patterns above (ST_SPDX, ST_NEWC are set in mode_self_test)
+st_hdr() { printf '%s %s\n%s %s\n' "$1" "$ST_SPDX" "$1" "$ST_NEWC"; }
+
 # red_blob <case> <rule> <needle>: one commit on the base that adds a file with the needle
+# (and the SPDX header, so that only the planted rule goes red)
 red_blob() {
     printf '%s\n' "$3" > "$ST/needle"
-    printf 'planted: %s :end\n' "$3" > "$ST/content"
+    { st_hdr '#'; printf 'planted: %s :end\n' "$3"; } > "$ST/content"
     printf 'Self-test case %s\n' "$1" > "$ST/msg"
     st_commit "c_$1" "$ST/msg" "$BASE" add selftest/planted.txt "$ST/content"
     expect_red "$1" "$2" "$ST/needle" plain H --range "$BASE..c_$1"
@@ -672,6 +769,8 @@ mode_self_test() {
 
     bad="x""@example.invalid"
     web="noreply""@github.com"
+    ST_SPDX="SPDX-License-""Identifier: BSD-3-Clause"
+    ST_NEWC="Copyright (c) 2025–2026 Wojciech Czaple""jewicz"
 
     # 1. one commit per pattern form of the local-path and docs-path rules; the planted
     #    strings are written independently of the rule patterns above
@@ -693,7 +792,7 @@ mode_self_test() {
     # 2. a non-allow-listed address in a file, as author, committer, tagger, in a trailer
     red_blob E1-file E1 "$bad"
     printf '%s\n' "$bad" > "$ST/needle"
-    printf 'clean\n' > "$ST/content"
+    { st_hdr '#'; printf 'clean\n'; } > "$ST/content"
     printf 'Self-test case I1-author\n' > "$ST/msg"
     GIT_AUTHOR_NAME=X GIT_AUTHOR_EMAIL=$bad st_commit c_I1a "$ST/msg" "$BASE" add selftest/clean.txt "$ST/content"
     expect_red I1-author I1 "$ST/needle" plain H --range "$BASE..c_I1a"
@@ -765,7 +864,7 @@ mode_self_test() {
             case $s in '#'*) continue ;; esac
             i=$((i + 1))
             printf '%s\n' "$s" > "$ST/d/needle"
-            printf 'planted: %s :end\n' "$s" | tr 'a-z' 'A-Z' > "$ST/d/content"
+            { st_hdr '#'; printf 'planted: %s :end\n' "$s" | tr 'a-z' 'A-Z'; } > "$ST/d/content"
             printf 'Self-test case X%s\n' "$i" > "$ST/msg"
             st_commit "c_X$i" "$ST/msg" "$BASE" add selftest/planted.txt "$ST/d/content"
             expect_red "X$i" "X$i" "$ST/d/needle" word H --range "$BASE..c_X$i"
@@ -775,7 +874,7 @@ mode_self_test() {
     fi
 
     # 8. clean controls
-    printf 'A clean line of text.\n' > "$ST/content"
+    { st_hdr '#'; printf 'A clean line of text.\n'; } > "$ST/content"
     printf 'Self-test case clean\n' > "$ST/msg"
     st_commit c_clean "$ST/msg" "$BASE" add selftest/clean.txt "$ST/content"
     expect_clean commit H --range "$BASE..c_clean"
@@ -786,7 +885,7 @@ mode_self_test() {
     GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=$web st_commit c_merge "$ST/msg" "$BASE c_clean"
     expect_clean web-flow-merge-with-body H --range "$BASE..c_merge"
     if ! grep -q 'exempt from M1: 1$' "$ST/log"; then ctl_bad "web-flow merge not counted on the INFO line"; fi
-    git cat-file blob "$BASE:.gitignore" > "$ST/gitignore"
+    { st_hdr '#'; git cat-file blob "$BASE:.gitignore"; } > "$ST/gitignore"
     printf 'CLAUDE.local.md\n' >> "$ST/gitignore"
     printf 'Self-test case gitignore\n' > "$ST/msg"
     st_commit c_gi "$ST/msg" "$BASE" add .gitignore "$ST/gitignore"
@@ -798,11 +897,55 @@ mode_self_test() {
     expect_clean 72-character-message H --range "$BASE..c_M72"
     git grep -a -h -o -E -e "$EMAIL_RE" "$BASE" > "$ST/upstream" 2>/dev/null || true
     if [ -s "$ST/upstream" ]; then
-        sed -n 1p "$ST/upstream" > "$ST/content"
+        { st_hdr '#'; sed -n 1p "$ST/upstream"; } > "$ST/content"
         printf 'Self-test case upstream address\n' > "$ST/msg"
         st_commit c_up "$ST/msg" "$BASE" add selftest/upstream.txt "$ST/content"
         expect_clean upstream-address-in-blob H --range "$BASE..c_up"
     fi
+
+    # 8a. SPDX header (H9): red without either line, beyond line 50, or with a line gained
+    #     under src/arch/; clean with both lines, when exempt, and for a deletion
+    printf '/*\n * %s\n */\nint selftest;\n' "$ST_NEWC" > "$ST/spdx.c"
+    printf 'Self-test case C1-no-SPDX-line\n' > "$ST/msg"
+    st_commit c_C1s "$ST/msg" "$BASE" add selftest/new.c "$ST/spdx.c"
+    expect_red C1-no-SPDX-line C1 - plain H --range "$BASE..c_C1s"
+    printf '/*\n * %s\n */\nint selftest;\n' "$ST_SPDX" > "$ST/spdx.c"
+    printf 'Self-test case C1-no-copyright-line\n' > "$ST/msg"
+    st_commit c_C1c "$ST/msg" "$BASE" add selftest/new.c "$ST/spdx.c"
+    expect_red C1-no-copyright-line C1 - plain H --range "$BASE..c_C1c"
+    { git cat-file blob "$BASE:src/ffts.c"; printf '/* a modified upstream file */\n'; } > "$ST/spdx.c"
+    printf 'Self-test case C1-modified-upstream-file\n' > "$ST/msg"
+    st_commit c_C1m "$ST/msg" "$BASE" add src/ffts.c "$ST/spdx.c"
+    expect_red C1-modified-upstream-file C1 - plain H --range "$BASE..c_C1m"
+    { for i in $(seq 50); do printf '# line %s\n' "$i"; done; st_hdr '#'; } > "$ST/spdx.sh"
+    printf 'Self-test case C1-header-after-line-50\n' > "$ST/msg"
+    st_commit c_C1l "$ST/msg" "$BASE" add selftest/late.sh "$ST/spdx.sh"
+    expect_red C1-header-after-line-50 C1 - plain H --range "$BASE..c_C1l"
+    { printf '%s\n\n' "$ST_NEWC"; git cat-file blob "$BASE:src/arch/README"; } > "$ST/spdx.txt"
+    printf 'Self-test case C2-copyright-line-under-src-arch\n' > "$ST/msg"
+    st_commit c_C2c "$ST/msg" "$BASE" add src/arch/README "$ST/spdx.txt"
+    expect_red C2-copyright-line-under-src-arch C2 - plain H --range "$BASE..c_C2c"
+    { printf '/*\n'; st_hdr ' *'; printf ' */\n'; } > "$ST/spdx.h"
+    printf 'Self-test case C2-SPDX-line-in-a-new-file-under-src-arch\n' > "$ST/msg"
+    st_commit c_C2s "$ST/msg" "$BASE" add src/arch/arm64/new.h "$ST/spdx.h"
+    expect_red C2-new-file-under-src-arch C2 - plain H --range "$BASE..c_C2s"
+    printf 'Self-test case C1 at the pushed tip\n' > "$ST/msg"
+    st_commit c_C1p "$ST/msg" c_C1s add selftest/clean.txt "$ST/content"
+    printf 'refs/heads/spdx %s refs/heads/spdx %s\n' "$(git rev-parse c_C1p)" "$(git rev-parse c_C1s)" > "$ST/refs.in"
+    expect_red C1-pre-push-tip-against-base C1 - plain prepush_from_file
+    { printf '/*\n'; st_hdr ' *'; printf ' */\nint selftest;\n'; } > "$ST/spdx.c"
+    printf 'Self-test case new file with the header\n' > "$ST/msg"
+    st_commit c_C0 "$ST/msg" "$BASE" add selftest/new.c "$ST/spdx.c"
+    expect_clean new-file-with-SPDX-header H --range "$BASE..c_C0"
+    { st_hdr '#'; printf 'selftest/exempt.txt\n'; } > "$ST/spdx.exempt"
+    printf 'no comment possible\n' > "$ST/spdx.txt"
+    printf 'Self-test case exempt file\n' > "$ST/msg"
+    st_commit c_C0e "$ST/msg" "$BASE" add tests/gate/spdx-exempt.txt "$ST/spdx.exempt" \
+        add selftest/exempt.txt "$ST/spdx.txt"
+    expect_clean exempt-file-without-header H --range "$BASE..c_C0e"
+    printf 'Self-test case deleted upstream file\n' > "$ST/msg"
+    st_commit c_C0d "$ST/msg" "$BASE" rm src/ffts.c
+    expect_clean deleted-upstream-file H --range "$BASE..c_C0d"
 
     # 9. commit-msg.sh normaliser
     printf '# Please enter the commit message.\n\n   Add the frobnicator  to\tthe gate.  It is new\n\nA longer body.\n\nCo-authored-by: X <%s>\n# ------------------------ >8 ------------------------\nOther text.\n' "$bad" \

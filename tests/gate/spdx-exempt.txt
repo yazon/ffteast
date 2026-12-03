@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Files exempt from the SPDX header rule (H9) of tests/gate/hygiene.sh: one path per line,
+# relative to the top of the repository; blank lines and lines starting with # are ignored.
+# Every other file that is added or modified compared with the upstream base carries the
+# SPDX-License-Identifier line and the project copyright line in its first 50 lines.
+# A file belongs here only if it cannot carry them: it is the licence text itself, or its
+# format admits no comment. LICENSE covers these files.
+
+# the licence text itself
+LICENSE
+# the whole content is the pull request title
+tests/gate/templates/pr-title.txt
