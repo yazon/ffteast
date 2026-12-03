@@ -21,7 +21,7 @@ real `src/neon_static.s`. Stage S3 of the gate runs it (`tests/gate/run_gate.sh`
 | `ref.c`, `ref.h` | The bit-exact C model of `src/neon_static.s` (provider `ref`). Derived from `src/neon_static.s`, so it carries that file's notice; stage S0 pins its sha256. |
 | `g1_check.c` | The checker (below). |
 | `kut_ref.c` | Provider `ref`: `ref.c`. |
-| `kut_port.c`, `canary64.S` | Provider `port`: the AArch64 kernels, every call through the ABI and FPCR canary. |
+| `kut_port.c`, `canary64.S` | Provider `port`: the AArch64 kernels, every call through the ABI and FPCR canary. The union harnesses of stage S4 (`../kernels/`) call the kernels through the same canary. |
 | `g1_e2e.c` | Ties the golden files to a whole library: `ffts_init_1d` and `ffts_execute` on every recorded input, compared with the last recorded pass. The gate runs it on the reference e3 (AArch64 generic C). |
 
 Build every C file of the AArch64 side with `-O2 -ffp-contract=off`: a fused multiply-add in `ref.c` or in the

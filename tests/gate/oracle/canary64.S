@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2025–2026 Wojciech Czaplejewicz
 //
-// canary64.S -- ABI and FPCR canary trampoline of the oracle's port provider (kut_port.c).
+// canary64.S -- ABI and FPCR canary trampoline of the oracle's port provider (kut_port.c) and of the union harnesses
+// (stage S4, tests/gate/kernels/).
 //   void g1_canary_call(void *fn, a0, a1, a2, uint64_t *st)  calls fn(a0, a1, a2) with a fully seeded register file
 //   in:  st[3..16]  -> x3..x16 (caller-saved garbage; x3 is overwritten by a2), st[18..29] -> x18..x29 (x18 and the
 //        callee-saved canaries), st[32..95] -> v0..v31 (lo, hi: garbage everywhere, canaries in v8-v15)
