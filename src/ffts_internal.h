@@ -219,7 +219,9 @@ ffts_aligned_malloc(size_t size)
 
     /* various ways to allocate aligned memory in order of preferance */
 #if defined(HAVE_ALIGNED_ALLOC)
-    p = aligned_alloc(32, size);
+    /* The C standard wants a size that is a multiple of the alignment; bionic (API >= 28)
+     * returns NULL otherwise. A size that the rounding would wrap around gets NULL. */
+    p = (size > (size_t) -1 - 31) ? NULL : aligned_alloc(32, (size + 31) & ~(size_t) 31);
 #elif defined(__ICC) || defined(__INTEL_COMPILER) || defined(HAVE__MM_MALLOC)
     p = (void*) _mm_malloc(size, 32);
 #elif defined(HAVE_POSIX_MEMALIGN)
