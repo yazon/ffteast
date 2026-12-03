@@ -12,3 +12,5 @@
 LICENSE
 # the whole content is the pull request title
 tests/gate/templates/pr-title.txt
+# the whole content is checked by sha256sum --check --strict, which refuses comment lines
+tests/gate/e2e/ref.sha256
