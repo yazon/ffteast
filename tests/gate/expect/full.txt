@@ -5,8 +5,9 @@
 # One line per criterion: <ID> <count> <what it counts>; '-' would accept any count. The driver fails a criterion
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
-# full: quick + NDK API 21 (S2, S7) + the guards (S2) + S5 + the offset replays and the install smoke test (S6) + the
-# bionic end to end (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the contraction and allocator controls (S8).
+# full: quick + NDK API 21 (S2, S7) + the guards (S2) + golden_huge (S3) + S5 + the offset replays and the install
+# smoke test (S6) + the bionic end to end (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the contraction and allocator
+# controls (S8).
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -18,7 +19,10 @@ S0.patch_e3z    2     lines changed by patches/e3z.patch
 S0.toolchains   2     toolchain files with their pinned emulator
 S0.ndk          1     Android NDK revision 30.0.16248370 (r30) with clang 21.0.0
 S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha256
+S0.oracle_ref   2     the oracle's C model of the kernels (oracle/ref.c, ref.h, with their licence header) equal to its pinned sha256
 S1.regen        3     kernel sources (e, o, x) written by tools/neon64/regen.sh with the include directory src/, each EQUIVALENT by its checker and equal to its pinned sha256
+S1.text         3     kernel objects (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (3100, 3156, 2004 bytes)
+S1.neon_static  1     src/neon_static.s, the generators' source, equal to its pinned sha256
 S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the library under test and of NDK API 21 and 37
 S2.fpcr         27    the same objects without an FPCR/FPSR access
 S2.x18          18    NDK API 21 and 37 objects (libffts.a 8, libffts.so 1 each) without an x18 use
@@ -27,9 +31,40 @@ S2.warn_ndk     8     distinct clang warnings of the NDK builds, all in the pinn
 S2.dynsym       3     shared libraries (glibc, NDK API 21 and 37) that export exactly the 8 API functions
 S2.asserts      9     plan-layout _Static_assert of src/ffts_static.c compiled for AArch64 with the library's flags and -DHAVE_NEON (7 offsets, pointer-sized ptrdiff_t, 8-byte offsets[] entries); none in the library's own compile
 S2.bti_note     4     stub assemblies with src/neon64_asm.h (GCC and NDK clang, with and without -mbranch-protection=standard): property note BTI, PAC and bti c only with it
+S2.kern_plan    2     leaf kernels (e, o) whose plan fields lie at the pinned offsets of src/ffts_asm_offsets.h (e 0 24 32 56 64 80, o 0 16 32 56 64 80)
+S2.kern_eo      4     e and o objects (without and with -mbranch-protection=standard) clean by static_check_eo.py
+S2.kern_x       2     x objects (without and with -mbranch-protection=standard) clean by static_check_x48.py
+S2.kern_scan    6     kernel objects without a fused multiply-add, an FPCR/FPSR access or an x18 use
+S2.kern_armv80  3     kernel sources that select only .arch armv8-a and assemble with -march=armv8-a
 S2.guard_cmake  6     refused flags that stop the AArch64 configure (-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on)
 S2.guard_cmake_config 1 refused flag in CMAKE_C_FLAGS_RELEASE that stops the AArch64 configure
 S2.guard_cc     3     #error guards of ffts.c that stop the compile (-ffast-math, -fno-signed-zeros, no DYNAMIC_DISABLED)
+S3.golden       4     golden files regenerated from b22d839 (oracle/gen_golden.sh) equal to oracle/SHA256SUMS
+S3.small.port   234   records of golden_n32-1024 bit-exact with every kind port, iso and chain, canary clean
+S3.small.chain  12    transforms of golden_n32-1024 bit-exact in chain mode, every kind port
+S3.small.iso_e  6     e records of golden_n32-1024 bit-exact in iso mode with e alone port
+S3.small.iso_o  6     o records of golden_n32-1024 bit-exact in iso mode with o alone port
+S3.small.iso_x4 114   x4 records of golden_n32-1024 bit-exact in iso mode with x4 alone port
+S3.small.iso_x8 96    x8 records of golden_n32-1024 bit-exact in iso mode with x8 alone port
+S3.small.iso_x8_t 12  x8_t records of golden_n32-1024 bit-exact in iso mode with x8_t alone port
+S3.small.ref    234   records of golden_n32-1024 bit-exact with every kind ref (oracle/ref.c), iso and chain
+S3.big.port     14580 records of golden_big bit-exact with every kind port, iso and chain, canary clean
+S3.big.chain    24    transforms of golden_big bit-exact in chain mode, every kind port
+S3.big.iso_e    12    e records of golden_big bit-exact in iso mode with e alone port
+S3.big.iso_o    12    o records of golden_big bit-exact in iso mode with o alone port
+S3.big.iso_x4   7284  x4 records of golden_big bit-exact in iso mode with x4 alone port
+S3.big.iso_x8   7248  x8 records of golden_big bit-exact in iso mode with x8 alone port
+S3.big.iso_x8_t 24    x8_t records of golden_big bit-exact in iso mode with x8_t alone port
+S3.big.ref      14580 records of golden_big bit-exact with every kind ref (oracle/ref.c), iso and chain
+S3.huge.port    43694 records of golden_huge bit-exact with every kind port, iso and chain, canary clean
+S3.huge.chain   4     transforms of golden_huge bit-exact in chain mode, every kind port
+S3.huge.iso_e   2     e records of golden_huge bit-exact in iso mode with e alone port
+S3.huge.iso_o   2     o records of golden_huge bit-exact in iso mode with o alone port
+S3.huge.iso_x4  21846 x4 records of golden_huge bit-exact in iso mode with x4 alone port
+S3.huge.iso_x8  21840 x8 records of golden_huge bit-exact in iso mode with x8 alone port
+S3.huge.iso_x8_t 4    x8_t records of golden_huge bit-exact in iso mode with x8_t alone port
+S3.huge.ref     43694 records of golden_huge bit-exact with every kind ref (oracle/ref.c), iso and chain
+S3.e2e          40    transforms of golden_n32-1024, golden_big and golden_huge where e3 end to end equals the last golden pass
 S5.fpcr0        1980  special-value runs (-s, every kind) under FPCR = 0, the library under test equal to e3
 S5.fzdn         1980  special-value runs (-s, every kind) under FZ|DN, the library under test equal to e3
 S6.build        2     libffts.a and libffts.so of the library under test
@@ -72,6 +107,21 @@ S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR 
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning)
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
+S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)
+S8.golden       1     golden file with one changed byte: exit 3
+S8.kern_eo      13    planted defects of the e kernel, each reported by static_check_eo.py with its own violation
+S8.kern_x       10    planted defects of the x kernel, each reported by static_check_x48.py with its own violation
+S8.kern_armv80  2     Armv8.1 instruction and Armv8.1 directive refused by the vocabulary check
+S8.text         1     changed kernel instruction seen by the .text pin
+S8.d9_canary    171   canary violations of an x4_f that writes d9 (every x4_f call, nothing else), data bit-exact
+S8.fz_canary    144   canary violations of an x8_f that sets FPCR.FZ (every x8_f call, nothing else), data bit-exact
+S8.fz_scan      2     static checks that see the FPCR.FZ kernel (static_check_x48.py, the instruction scan)
+S8.overread     1     iso run of an x4_f that reads past its region: killed by SIGSEGV, the crash line names the record
+S8.oorwrite     5     transforms whose chain fails first at an x4_f that writes past its region, as a change outside the region
+S8.oracle_data  57    x4 records of golden_n32-1024 that fail with one fadd of x4_f changed to fsub (every forward x4 record); chain fails first at x4
+S8.oracle_ref   1     copy of oracle/ref.c with one byte added: the S0 sha256 check fails
+S8.neon_static  1     copy of src/neon_static.s with one byte added: the S1 sha256 check fails
+S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
 S8.contract     2     comparisons that go red without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
 S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, NDK API 37
 S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, NDK API 37

@@ -304,3 +304,87 @@ hash_file() {
     shift
     for k in "$@"; do cat "$WORK/res/$name.$k.txt" 2>/dev/null || true; done > "$WORK/res/$name.txt"
 }
+
+# --- the kernel gate (S1, S2, S3, S8) ----------------------------------------------------------------------------
+
+# run_oracle "<name>|<binary>|<options>|<golden file>": one process of the kernel oracle (g1_check or g1_e2e) under
+# qemu-aarch64 -cpu cortex-a53, from the work directory; output in $WORK/res/s3/<name>.{txt,err,rc}. Exported for
+# xargs.
+run_oracle() {
+    local name bin opts g st=0
+    IFS='|' read -r name bin opts g <<< "$1"
+    cd "$WORK" || return 1
+    # shellcheck disable=SC2086
+    { timeout "$JOB_TIMEOUT" qemu-aarch64 -cpu cortex-a53 "$bin" $opts "$g" > "res/s3/$name.txt" 2> "res/s3/$name.err" || st=$?; } 2> /dev/null
+    echo "$st" > "res/s3/$name.rc"
+}
+
+# s3_check <name> <provider line> <records "e o x4 x8 x8_t"> <chain transforms> <canary line or ->: one g1_check run
+# in $WORK/res/s3: exit 0, the provider line first, no CRASH: or CANARY: line, the SUMMARY line with exactly these
+# counts, every record bit-exact and no provider violation, and the port provider's canary totals line; prints the
+# SUMMARY (and canary) line; returns 0 or 1
+s3_check() {
+    local f=$WORK/res/s3/$1.txt kl=$2 ch=$4 can=$5 rc sum want st=0 e o x4 x8 x8t
+    rc=$(cat "$WORK/res/s3/$1.rc" 2> /dev/null || echo missing)
+    read -r e o x4 x8 x8t <<< "$3"
+    want="SUMMARY iso: e $e/$e  o $o/$o  x4 $x4/$x4  x8 $x8/$x8  x8_t $x8t/$x8t | chain $ch/$ch transforms | "
+    sum=$(grep '^SUMMARY ' "$f" 2> /dev/null | tail -n 1 || true)
+    [ "$rc" = 0 ] || st=1
+    [ "$(head -n 1 "$f" 2> /dev/null || true)" = "$kl" ] || st=1
+    if grep -qE '^(CRASH|CANARY):' "$f" 2> /dev/null; then st=1; fi
+    if [ "${sum#"$want"}" = "$sum" ] || [[ $sum != *' bytes compared | 0 provider violations | ALL BIT-EXACT' ]]; then st=1; fi
+    if [ "$can" != - ] && [ "$(grep '^CANARY port:' "$f" 2> /dev/null || true)" != "$can" ]; then st=1; fi
+    echo "exit $rc, ${sum:-no SUMMARY line}$([ "$can" = - ] || echo "; $(grep '^CANARY port:' "$f" 2> /dev/null || echo 'no canary line')")"
+    return $st
+}
+
+# kplant <in.S> <out.S> <function> <insert|subst|delete|head> <argument>: a copy of a kernel source with one planted
+# defect in one function: insert lines after its ffts_a64_func line; subst "<from>=><to>" in its first line that
+# contains <from>; delete its first line that contains the argument; head: replace its ffts_a64_func line. Lines of
+# the argument are separated by ';'. Returns 1 if the plant did not apply.
+kplant() {
+    awk -v fn="$3" -v op="$4" -v arg="$5" '
+        BEGIN { if (op == "subst") { i = index(arg, "=>"); from = substr(arg, 1, i - 1); to = substr(arg, i + 2) } }
+        $1 == "ffts_a64_func" && $2 == fn {
+            infn = 1
+            if (op == "head") { n = split(arg, a, ";"); for (k = 1; k <= n; k++) print "\t" a[k]; done = 1; next }
+            print
+            if (op == "insert") { n = split(arg, a, ";"); for (k = 1; k <= n; k++) print "\t" a[k]; done = 1 }
+            next
+        }
+        $1 == "ffts_a64_endfunc" && $2 == fn { infn = 0 }
+        infn && !done && op == "subst" && (i = index($0, from)) > 0 {
+            $0 = substr($0, 1, i - 1) to substr($0, i + length(from)); done = 1
+        }
+        infn && !done && op == "delete" && index($0, arg) > 0 { done = 1; next }
+        { print }
+        END { exit !done }' "$1" > "$2"
+}
+
+# plan_offsets <compiler> <include dir>: "<field> <offset>" lines of the FFTS_PLAN_* values of ffts_asm_offsets.h
+# for the compiler's target, by offset (FFTS_PLAN_OE_WS gives oe_ws, FFTS_PLAN_N gives N)
+plan_offsets() {
+    "$1" -E -dM -I"$2" -include ffts_asm_offsets.h -x c /dev/null 2> /dev/null |
+        awk '$1 == "#define" && $2 ~ /^FFTS_PLAN_/ { f = tolower(substr($2, 11)); if (f == "n") f = "N"; print f, $3 }' |
+        sort -k2,2n
+}
+
+# ktext <object> <out>: "<size> <sha256>" of the object's .text section (objcopy -O binary -j .text into <out>), or
+# "- -" if there is none
+ktext() {
+    if [ -f "$1" ] && aarch64-linux-gnu-objcopy -O binary -j .text "$1" "$2" 2> /dev/null; then
+        echo "$(stat -c %s "$2") $(sha256sum < "$2" | cut -c1-64)"
+    else echo "- -"; fi
+}
+
+# arch_ok <kernel source> <include dir> <log>: the preprocessed source selects the architecture once, with
+# ".arch armv8-a", and has no other .arch, .arch_extension or .cpu directive; and it assembles with -march=armv8-a.
+# GNU as then accepts only Armv8.0-A instructions, with its default extensions FP and AdvSIMD. Returns 0 or 1.
+arch_ok() {
+    local d
+    d=$(aarch64-linux-gnu-gcc -E -P -I"$2" "$1" 2> "$3" |
+        sed -nE 's/^[[:space:]]*(\.(arch|arch_extension|cpu)([[:space:]].*)?)$/\1/p' | sed 's/[[:space:]]*$//' | tr '\n' ';')
+    echo "architecture directives: ${d:-none}" >> "$3"
+    [ "$d" = '.arch armv8-a;' ] || return 1
+    aarch64-linux-gnu-gcc -march=armv8-a -c -I"$2" "$1" -o "$3.o" >> "$3" 2>&1
+}

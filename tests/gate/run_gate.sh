@@ -4,13 +4,14 @@
 #
 # run_gate.sh - the gate of ffteast. Its exit status is the verdict.
 #
-#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S5,S6,S7,R,S8,RT] <work-dir>
+#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S5,S6,S7,R,S8,RT] <work-dir>
 #        --tier     quick (default; CI: every push to main), full (CI: every pull request into main, and nightly) or
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
-#        --stages   run only these stages (comma-separated); S2, S5, S6, S7 and R add S0 (the references and the tool
-#                   checks), S5 adds S6, S2, S8 and RT (release tier only) add S6 and S7, S8 adds R; S5 is in the full
-#                   and release tiers only. Only the expect entries of the stages that ran are checked.
+#        --stages   run only these stages (comma-separated); S2, S3, S5, S6, S7 and R add S0 (the references and the
+#                   tool checks), S2 and S3 add S1 (the regenerated kernels), S5 adds S6, S2, S8 and RT (release tier
+#                   only) add S6 and S7, S8 adds R and S3; S5 is in the full and release tiers only. Only the expect
+#                   entries of the stages that ran are checked.
 #        <work-dir> build, run and log directory; it must not lie inside a git work tree. Its subdirectories of
 #                   earlier runs are replaced. Nothing is written into the repository.
 #   Internal entry points of the stage S8 controls (they run the same code as the main flow):
@@ -23,22 +24,37 @@
 #       clang 21.0.0); the upstream base b22d839 is in the repository; the test-only patches apply and change exactly
 #       their lines; the toolchain emulators; the references a32, a32n and e3, rebuilt every run from "git archive
 #       b22d839" + patches/ (never from the work tree), whose hash files must equal e2e/ref.sha256 (else exit 3;
-#       nothing is compared)
+#       nothing is compared); the oracle's C model of the kernels, oracle/ref.c and ref.h, equals its pinned sha256
 #         a32   ARM32 config A: NEON static assembly, -march=armv7-a -mfpu=neon -mfloat-abi=hard -marm, static, qemu-arm
 #         a32n  a32 + patches/a32n.patch (the real-transform reference)
 #         e3    AArch64 generic C, -DDISABLE_DYNAMIC_CODE=ON -ffp-contract=off, static, qemu-aarch64 -cpu cortex-a53
 #   S1  kernel regeneration (preview; the generated kernels are not committed yet): tools/neon64/regen.sh of the work
-#       tree with its default include directory src/ writes the three AArch64 kernel sources, each checker reports
-#       EQUIVALENT, and each source equals its pinned sha256 (REGEN_SHA below)
+#       tree with its default include directory src/ writes the three AArch64 kernel sources into the work directory,
+#       each checker reports EQUIVALENT, and each source equals its pinned sha256 (REGEN_SHA below); the .text of each
+#       kernel object, assembled without branch protection, has its pinned size and sha256 (TEXT_SHA); the generators'
+#       source src/neon_static.s has its pinned sha256
 #   S2  static checks of the AArch64 objects of the library under test (glibc) and of the NDK builds (static and shared
 #       libraries): no fused multiply-add, no FPCR/FPSR access, no x18 in the NDK objects; the compiler warnings of
 #       these builds are within the pinned sets (lib.sh) and they have no linker warning; each shared library exports
 #       exactly the API functions of include/ffts.h. The plan-layout asserts of src/ffts_static.c compile for AArch64
 #       with the library's flags and HAVE_NEON, and the library's own compile has none; a stub kernel source that
 #       includes src/neon64_asm.h carries the GNU property note (BTI, PAC) and a BTI landing pad only when GCC or the
-#       NDK's clang builds it with -mbranch-protection=standard. Full tier: the guards stop the build: the AArch64
-#       configure with each refused floating-point flag (CMake FATAL_ERROR), and the #error of ffts.c under
-#       -ffast-math, under -fno-signed-zeros and without DYNAMIC_DISABLED
+#       NDK's clang builds it with -mbranch-protection=standard. The kernels of S1, assembled without and with
+#       -mbranch-protection=standard: tools/neon64/static_check_eo.py and static_check_x48.py (no fused op, no system
+#       register, no x18; e/o: d8-d15 saved before their first write and reloaded last, SP only -64/+64, exactly the
+#       plan fields of src/ffts_asm_offsets.h they need, FP on .2s vectors only; x: GPRs x0-x8 and x12, V registers
+#       v0-v7 and v16-v23, no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c landing pad exactly when
+#       the object carries the BTI note); the instruction scan of lib.sh on the six objects; each source selects only
+#       ".arch armv8-a" and assembles with -march=armv8-a, so GNU as accepted only Armv8.0-A instructions (with FP and
+#       AdvSIMD). Full tier: the guards stop the build: the AArch64 configure with each refused floating-point flag
+#       (CMake FATAL_ERROR), and the #error of ffts.c under -ffast-math, under -fno-signed-zeros and without
+#       DYNAMIC_DISABLED
+#   S3  the per-pass kernel oracle (oracle/): oracle/gen_golden.sh regenerates the golden vectors from b22d839 on ARM32
+#       and they must equal oracle/SHA256SUMS (else exit 3; nothing is compared). g1_check, with the S1 kernels as
+#       provider "port" and every port call through the ABI and FPCR canary (canary64.S), under qemu-aarch64 -cpu
+#       cortex-a53, on golden_n32-1024 and golden_big (full tier also golden_huge): every kind "port" in both modes,
+#       then one kind at a time in iso mode, and every kind "ref" (oracle/ref.c) in both modes: bit-exact, the pinned
+#       record counts (S3_PIN), the provider line, no canary violation; e3 end to end equals the last golden pass
 #   S5  special values end to end (full tier): the harness's special-value patterns (-s) on the library under test and
 #       on e3 give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean
 #   S6  end to end: the library under test is the work tree built with the default AArch64 configure (generic C;
@@ -65,7 +81,14 @@
 #       function (S2), a planted compiler and a planted linker warning (S2, S7), each plan offset of
 #       src/ffts_asm_offsets.h changed by 8 (the AArch64 compile of S2 and the ARM32 config A compile of R stop with
 #       that field's assert), and 4-byte offsets[] entries in the plan (the AArch64 compile stops with the stride
-#       assert, which is the only assert that sees them). Full tier: the library under test
+#       assert, which is the only assert that sees them). The kernel gate: a misspelt kind and other bad arguments of
+#       g1_check (fatal), a changed byte in a golden file (exit 3), one planted defect per rule of the two kernel
+#       scans in copies of the S1 kernels (among them a fused op, an FPCR access, a missing bti c landing pad and a
+#       symbol that is not hidden), an Armv8.1 instruction and an Armv8.1 directive, a changed instruction (.text of
+#       S1, and the data checks of S3), a changed byte in copies of oracle/ref.c (S0) and src/neon_static.s (S1), a
+#       plan offset changed by 8 (the plan-field cross-check of S2), and kernels that write d9, set FPCR.FZ (S2 scan
+#       and canary), read past their region (iso: fault, named) and write past it (chain: blamed on that call). Full
+#       tier: the library under test
 #       built without CMake's -ffp-contract=off (GCC's default contraction), and the work tree without the
 #       aligned_alloc size rounding on Android: NULL plans and bionic log lines at API 37, none at API 21
 #   RT  release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
@@ -74,7 +97,8 @@
 #       x86-64 default and the NDK API 37 default without a CMake warning (the AArch64 dynamic-code warning aside),
 #       and builds a library under test that is byte-identical to the CMake 3 build of S6
 # Exit status: 0 every criterion passed, 1 a criterion failed, 2 infrastructure (a missing tool, among them the NDK
-# and, in the release tier, GCC 14 and CMake 4; a failed reference build; a usage error), 3 reference drift.
+# and, in the release tier, GCC 14 and CMake 4; a failed reference build; a usage error), 3 reference drift (a
+# reference hash file or a golden file differs from its pin).
 # Environment: GATE_JOBS (parallel harness processes, default nproc), GATE_JOB_TIMEOUT (seconds per harness process,
 # default 1800); ANDROID_NDK_ROOT or ANDROID_NDK_HOME (the NDK directory; otherwise ndk/30.0.16248370 under
 # ANDROID_HOME or ANDROID_SDK_ROOT); release tier: GATE_GCC14 (default aarch64-linux-gnu-gcc-14), GATE_CMAKE4 (the
@@ -89,7 +113,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib.sh"
 
 usage() {
-    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S5,S6,S7,R,S8,RT] <work-dir>" >&2
+    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S5,S6,S7,R,S8,RT] <work-dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-refs <dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-expect <expect> <record> <stages>" >&2
     exit 2
@@ -119,9 +143,9 @@ while [ $# -gt 1 ]; do
 done
 [ $# = 1 ] || usage
 case $TIER in
-    quick) FULL=0; ALL_STAGES="H S0 S1 S2 S6 S7 R S8" ;;
-    full) FULL=1; ALL_STAGES="H S0 S1 S2 S5 S6 S7 R S8" ;;
-    release) FULL=1; ALL_STAGES="H S0 S1 S2 S5 S6 S7 R S8 RT" ;;
+    quick) FULL=0; ALL_STAGES="H S0 S1 S2 S3 S6 S7 R S8" ;;
+    full) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S5 S6 S7 R S8" ;;
+    release) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S5 S6 S7 R S8 RT" ;;
     *) usage ;;
 esac
 if [ -z "$STAGE_ARG" ]; then
@@ -130,9 +154,10 @@ else
     sel=" ${STAGE_ARG//,/ } "
     for s in $sel; do case " $ALL_STAGES " in *" $s "*) ;; *) usage ;; esac; done
     case $sel in *" S2 "* | *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
-    case $sel in *" S8 "*) sel="$sel R " ;; esac
+    case $sel in *" S8 "*) sel="$sel R S3 " ;; esac
     case $sel in *" S5 "*) sel="$sel S6 " ;; esac
-    case $sel in *" S2 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
+    case $sel in *" S2 "* | *" S3 "*) sel="$sel S1 " ;; esac
+    case $sel in *" S2 "* | *" S3 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
     STAGES=
     for s in $ALL_STAGES; do case $sel in *" $s "*) STAGES="$STAGES $s" ;; esac; done
     STAGES=${STAGES# }
@@ -151,8 +176,8 @@ if [ "$(git -C "$anc" rev-parse --is-inside-work-tree 2>/dev/null || true)" = tr
 fi
 mkdir -p "$WORK" || die "cannot create $WORK"
 cd "$WORK"
-for d in src b h res ref log stage s1 s2 s8 rt h-selftest; do rm -rf "${WORK:?}/$d"; done
-mkdir -p src b h res ref log s1 s2 s8 rt
+for d in src b h res ref log stage s1 s2 s3 s8 rt h-selftest g k; do rm -rf "${WORK:?}/$d"; done
+mkdir -p src b h res/s3 ref log s1 s2 s3 s8 rt k
 RECORD=$WORK/criteria.txt
 : > "$RECORD"
 ulimit -c 0
@@ -161,7 +186,7 @@ JOBS=${GATE_JOBS:-$NPROC}
 JOB_TIMEOUT=${GATE_JOB_TIMEOUT:-1800}
 BUILD_JOBS=4
 export WORK JOB_TIMEOUT
-export -f run_job
+export -f run_job run_oracle
 T0=$(date +%s)
 since() { echo "$(( $(date +%s) - $1 )) s"; }
 
@@ -218,6 +243,72 @@ GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-co
 REGEN_SHA="a16038d580b3b6655d5484bacb0181f1b304b62f46308cb41b302b5449c9a6c1  neon64_static_e.S
 e9e414c30bfea68c2f46e2bb9e744a388edcacbbf028ea865e578cd1e74ec3af  neon64_static_o.S
 8aeeaeeb3b1f4adc701e1a3fb024b88bcbd5096912b61b64213f0e69e1ecd922  neon64_static_x.S"
+# the .text of the three kernel objects (S1): size in bytes and sha256 of "objcopy -O binary -j .text" of the source
+# assembled by aarch64-linux-gnu-gcc -c without branch protection
+TEXT_SHA="3100 1c9faebc095f8814cc41c97be37cdb93525826be66c184f43b61ebfbf66d44f4 e
+3156 53fd21e5fccb2460d4a2a93d13d5f03eb94551b47de387d19c70619f620f3894 o
+2004 4a432a0535dbc95b9944aa13d0236ca6bc65f288dc33ffafe51ae8907d827a4a x"
+# the generators' source (S1)
+NEON_STATIC_SHA=e3bac5836413772fa2d6124e6401c78515aa199f20be0d8b29cde7feed9bb738
+# the oracle's C model of the kernels, with its licence header (S0)
+REF_SHA="4b3acaf9709e096026bc6e12ea6f5a280d412a8c7c796b18494827b12dbb502a  ref.c
+a92300e8c41f8182b3081996697ea33ef79311ae6df2e4b2e6cfd400fd7d1f37  ref.h"
+# the per-pass oracle (S3): the golden files and their records per kind (e o x4 x8 x8_t) and transforms
+declare -A S3_GOLDEN=([small]=golden_n32-1024.g1v [big]=golden_big.g1v [huge]=golden_huge.g1v)
+declare -A S3_PIN=([small]="6 6 114 96 12 12" [big]="12 12 7284 7248 24 24" [huge]="2 2 21846 21840 4 4")
+S3_FILES="small big"; [ "$FULL" = 0 ] || S3_FILES="small big huge"
+S3_KINDS="e o x4 x8 x8_t"
+S3_ALL="e=port,o=port,x4=port,x8=port,x8t=port"
+# the plan fields each leaf kernel loads (S2), and their byte offsets as pinned for the AArch64 plan
+PLAN_E="offsets eo_ws ee_ws i0 i1 N"; PLAN_E_OFFS="0 24 32 56 64 80"
+PLAN_O="offsets oe_ws ee_ws i0 i1 N"; PLAN_O_OFFS="0 16 32 56 64 80"
+# planted defects of the kernel scans (S8), one line each: <name>|<build: plain or bti>|<function>|<operation: insert,
+# subst (<from>=><to>), delete or head (replaces the ffts_a64_func line)>|<argument; ';' separates lines>|<the
+# violation the scan must report>
+KPLANT_EO="fused|plain|neon_static_e_f|subst|fmul v10.2s, v2.2s, v17.2s=>fmla v10.2s, v2.2s, v17.2s|fused op
+fpcr|plain|neon_static_e_f|insert|mrs x9, fpcr|system register access
+x18|plain|neon_static_e_f|insert|mov x18, x1|x18 used
+restore|plain|neon_static_e_f|delete|ldp d14, d15, [sp, #48]|without save/restore: [14, 15]
+sp|plain|neon_static_e_f|subst|[sp, #-64]!=>[sp, #-80]!|SP adjustment other than -64/+64
+field|plain|neon_static_e_f|subst|[x0, #PLAN_EO_WS]=>[x0, #PLAN_OE_WS]|plan fields loaded
+ldp|plain|neon_static_e_f|insert|ldp x9, x10, [x0, #16]|plan fields loaded
+copy|plain|neon_static_e_f|insert|mov x9, x0|plan pointer x0 used outside a memory operand
+wide|plain|neon_static_e_f|insert|fadd v0.4s, v0.4s, v0.4s|128-bit or non-.2s vector operands
+element|plain|neon_static_e_f|insert|fmul v0.2s, v1.2s, v2.s[1]|scalar or by-element
+inner_bti|bti|neon_static_e_f|insert|hint #34|bti outside the function entry
+pad|bti|neon_static_e_f|head|.global neon_static_e_f;.hidden neon_static_e_f;.type neon_static_e_f, %function;neon_static_e_f:|no bti c landing pad
+hidden|bti|neon_static_e_f|head|.global neon_static_e_f;.type neon_static_e_f, %function;neon_static_e_f:;hint #34|not a FUNC GLOBAL HIDDEN"
+KPLANT_X="fused|plain|neon_static_x4_f|subst|fmul v0.4s, v21.4s, v3.4s=>fmla v0.4s, v21.4s, v3.4s|S1 fused op
+fpcr|plain|neon_static_x4_f|insert|msr fpcr, xzr|S2 system register access
+x18|plain|neon_static_x4_f|insert|mov x18, x0|S3 x18 operand
+frame|plain|neon_static_x4_f|insert|sub sp, sp, #16|S3 sp operand
+gpr|plain|neon_static_x4_f|insert|mov x9, x0|GPRs written outside x0-x8, x12
+image|plain|neon_static_x4_f|insert|fadd v8.4s, v0.4s, v0.4s|V registers outside v0-v7/v16-v23
+arrangement|plain|neon_static_x4_f|insert|fadd v0.2s, v0.2s, v0.2s|neon_static_x4_f: arrangements
+inner_bti|bti|neon_static_x4_f|insert|hint #34|mnemonic outside the allowed set: neon_static_x4_f+0x0 bti c
+pad|bti|neon_static_x4_f|head|.global neon_static_x4_f;.hidden neon_static_x4_f;.type neon_static_x4_f, %function;neon_static_x4_f:|no bti c landing pad
+hidden|bti|neon_static_x4_f|head|.global neon_static_x4_f;.type neon_static_x4_f, %function;neon_static_x4_f:;hint #34|neon_static_x4_f: not a FUNC GLOBAL HIDDEN"
+# text_ok <object> <e|o|x>: the object's .text has that kernel's pinned size and sha256 (TEXT_SHA); prints
+# "<size> B, sha256 <first 16 digits>"
+text_ok() {
+    local want got
+    want=$(awk -v k="$2" '$3 == k { print $1, $2 }' <<< "$TEXT_SHA")
+    got=$(ktext "$1" "$1.text")
+    echo "${got% *} B, sha256 $(cut -c1-16 <<< "${got#* }")"
+    [ -n "$want" ] && [ "$got" = "$want" ]
+}
+# scan_eo <object> <e|o> <log>: tools/neon64/static_check_eo.py of the work tree on a leaf-kernel object, with the
+# plan fields of the kernel (PLAN_E, PLAN_O), the plan offsets of $WORK/s2/plan_offsets.txt, the D-split rule, the
+# 64-byte frame and the ELF checks; returns its status
+scan_eo() {
+    local fields
+    case $2 in e) fields=$PLAN_E ;; *) fields=$PLAN_O ;; esac
+    aarch64-linux-gnu-objdump -d --no-show-raw-insn "$1" > "$3.dis" 2>&1 || return 1
+    python3 -I -B "$WORK/src/b/tools/neon64/static_check_eo.py" "$3.dis" "$WORK/s2/plan_offsets.txt" \
+        "expect=${fields// /,}" dsplit sp=64 "obj=$1" > "$3" 2>&1
+}
+# scan_x <object> <log>: tools/neon64/static_check_x48.py of the work tree on an x-kernel object; returns its status
+scan_x() { python3 -I -B "$WORK/src/b/tools/neon64/static_check_x48.py" "$1" > "$2" 2>&1; }
 TC64=$HERE/toolchains/aarch64-gnu.cmake
 TC32=$HERE/toolchains/arm32-gnueabihf.cmake
 EMU64="qemu-aarch64;-cpu;cortex-a53;-L;/usr/aarch64-linux-gnu"
@@ -294,12 +385,14 @@ if on S0; then
              sed -nE '1s/.*clang version ([0-9][0-9.]*).*/\1/p' || true)
     check S0.ndk 1 "Android NDK: revision ${nrev:-unknown} (r30 is $NDK_REV), clang ${nclang:-unknown} (r30 has 21.0.0)" \
         bash -c "[ '$nrev' = '$NDK_REV' ] && [ '$nclang' = 21.0.0 ]"
+    st=0; r=$(cd "$HERE/oracle" && printf '%s\n' "$REF_SHA" | sha256sum --check --strict 2>&1) || st=$?
+    verdict S0.oracle_ref 2 "$st" "the oracle's C model of the kernels (oracle/ref.c, ref.h, with their licence header) equals its pinned sha256: $(tr '\n' ' ' <<< "$r")"
     info "S0 checks: $(since "$t")"
 fi
 
 # ==============================================================================================================
 # sources of the work tree, builds, harness binaries, runs (all stages at once, in parallel)
-if on S0 || on S1 || on S6 || on S7 || on R || on S8 || on RT; then
+if on S0 || on S1 || on S3 || on S6 || on S7 || on R || on S8 || on RT; then
 echo "== builds and harness runs"
 t=$(date +%s)
 if on S1 || on S6 || on S7 || on R; then
@@ -313,6 +406,11 @@ if on S1; then
     # background while the builds run
     { st=0; bash "$WORK/src/b/tools/neon64/regen.sh" "$WORK/s1/gen" > "$WORK/log/s1_regen.txt" 2>&1 || st=$?
       echo "$st" > "$WORK/log/s1_regen.rc"; } &
+fi
+if on S3; then
+    # the golden vectors of S3 (gen_golden.sh builds its own a32 from b22d839), in the background while the builds run
+    { st=0; bash "$HERE/oracle/gen_golden.sh" "$WORK/g" > "$WORK/log/s3_golden.txt" 2>&1 || st=$?
+      echo "$st" > "$WORK/log/s3_golden.rc"; } &
 fi
 PLANT_CONTRACT=-; PLANT_ALLOC=-
 if on S8 && [ "$FULL" = 1 ]; then
@@ -387,6 +485,60 @@ for r in a32 a32n e3 x86p a32v4p x86hp; do
     case $r in x86p) on R || continue ;; a32v4p | x86hp) on R && [ "$FULL" = 1 ] || continue ;; *) on S0 || continue ;; esac
     if ! built $r; then tail -n 5 "$WORK/log/$r.build" 2> /dev/null | indent || true; die "reference build $r failed (log/$r.cfg, log/$r.build)"; fi
 done
+if on S3; then
+    # the golden vectors: reference drift stops the gate here, before anything is compared
+    echo "== S3 golden vectors"
+    rc=$(cat "$WORK/log/s3_golden.rc" 2> /dev/null || echo missing)
+    indent < "$WORK/log/s3_golden.txt" 2> /dev/null || true
+    case $rc in
+        0) pass S3.golden 4 "oracle/gen_golden.sh (b22d839 + the double_t fix as ARM32 config A, g1_gen with --wrap on the ten neon_static_* kernels under qemu-arm, N = 2^5...2^18): the four files equal oracle/SHA256SUMS; the pin of golden_n32-1024.g1v is the oracle's reference copy" ;;
+        3) fail S3.golden 4 "reference drift: a golden file differs from oracle/SHA256SUMS; nothing is compared"
+           summary_line
+           exit 3 ;;
+        *) die "oracle/gen_golden.sh failed (exit $rc, log/s3_golden.txt)" ;;
+    esac
+fi
+if on S1; then
+    # the regenerated kernels, assembled without and with branch protection (S1 .text, S2, S3, S8)
+    for k in e o x; do
+        for b in plain bti; do
+            F=(); [ "$b" = plain ] || F=(-mbranch-protection=standard)
+            aarch64-linux-gnu-gcc "${F[@]}" -c -I"$WORK/src/b/src" "$WORK/s1/gen/neon64_static_$k.S" -o "$WORK/k/$k.$b.o" \
+                > "$WORK/log/k.$k.$b.log" 2>&1 || rm -f "$WORK/k/$k.$b.o"
+        done
+    done
+fi
+ORC=$HERE/oracle
+# the oracle's C objects: its own -O2 -ffp-contract=off, the work tree's headers (the plan layout the kernels assume)
+OCF=(-O2 -ffp-contract=off -Wall -Wextra -DDYNAMIC_DISABLED -DHAVE_STDINT_H -DHAVE_STDLIB_H -DHAVE_MALLOC_H
+     -DHAVE_POSIX_MEMALIGN -DHAVE_SYS_MMAN_H -DHAVE_UNISTD_H -DHAVE_STRING_H -DFFTS_BUILD -include math.h
+     -I"$ORC" -I"$WORK/src/b/include" -I"$WORK/src/b/src")
+g1c() {  # g1c <name> <kernel objects...>: link g1_check with the provider port and the canary; log in log/link.<name>
+    local name=$1; shift
+    aarch64-linux-gnu-gcc "${OCF[@]}" -DKUT_PORT "$ORC/g1_check.c" "$ORC/g1v.c" "$ORC/g1_model.c" "$ORC/kut_ref.c" \
+        "$ORC/kut_port.c" "$ORC/ref.c" "$WORK/k/canary64.o" "$@" -static -o "$WORK/h/$name" > "$WORK/log/link.$name" 2>&1 ||
+        { rm -f "$WORK/h/$name"; return 1; }
+}
+if on S3; then
+    aarch64-linux-gnu-gcc -c "$ORC/canary64.S" -o "$WORK/k/canary64.o" > "$WORK/log/k.canary64.log" 2>&1 || die "cannot assemble oracle/canary64.S"
+    g1c g1c "$WORK/k/e.plain.o" "$WORK/k/o.plain.o" "$WORK/k/x.plain.o" || true
+    aarch64-linux-gnu-gcc -O2 -ffp-contract=off -Wall -Wextra -I"$WORK/src/p/include" -I"$ORC" "$ORC/g1_e2e.c" "$ORC/g1v.c" \
+        "$WORK/b/e3/libffts.a" -lm -static -o "$WORK/h/g1e2e" > "$WORK/log/link.g1e2e" 2>&1 || die "cannot link oracle/g1_e2e.c against e3"
+    info "oracle binaries: g1_check with the S1 kernels $([ -x "$WORK/h/g1c" ] && echo linked || echo 'NOT linked'), g1_e2e with e3 linked; compiler warnings: $(cat "$WORK/log/link.g1c" "$WORK/log/link.g1e2e" 2> /dev/null | grep -c 'warning:' || true)"
+fi
+if on S8; then
+    # the runtime controls of the kernel gate: the S1 x kernels with one planted defect, linked into g1_check
+    for p in "d9|neon_static_x4_f|insert|movi d9, #0" "fz|neon_static_x8_f|insert|mrs x9, fpcr;orr x9, x9, #0x1000000;msr fpcr, x9" \
+             "overread|neon_static_x4_f|insert|add x9, x0, #128;ld1 {v16.4s}, [x9]" \
+             "oorwrite|neon_static_x4_f|insert|add x9, x0, #128;st1 {v16.4s}, [x9]" \
+             "text|neon_static_x4_f|subst|fadd v21.4s, v21.4s, v22.4s=>fsub v21.4s, v21.4s, v22.4s"; do
+        IFS='|' read -r nm fn op ins <<< "$p"
+        if kplant "$WORK/s1/gen/neon64_static_x.S" "$WORK/s8/x_$nm.S" "$fn" "$op" "$ins" &&
+           aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$WORK/s8/x_$nm.S" -o "$WORK/s8/x_$nm.o" > "$WORK/log/s8_x_$nm.log" 2>&1; then
+            g1c "g1c_$nm" "$WORK/k/e.plain.o" "$WORK/k/o.plain.o" "$WORK/s8/x_$nm.o" || true
+        fi
+    done
+fi
 
 # harness binaries
 hl() {   # hl <name> <compiler and flags...>: link e2e/ffts_hash.c; log in log/link.<name>
@@ -434,8 +586,30 @@ if on R && [ "$FULL" = 1 ]; then
     if built x86hb; then hl x86hb "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/x86hb/libffts.a" -lm || true; fi
 fi
 
-# harness runs, the longest kinds first
+# harness runs, the longest kinds first; the oracle processes (lines "O|...", lib.sh run_oracle) with them
 {
+    if on S3; then
+        for f in huge big small; do
+            case " $S3_FILES " in *" $f "*) ;; *) continue ;; esac
+            g=g/${S3_GOLDEN[$f]}
+            echo "O|$f.port|h/g1c|-m both -k $S3_ALL|$g"
+            echo "O|$f.ref|h/g1c|-m both|$g"
+            for k in $S3_KINDS; do echo "O|$f.iso_$k|h/g1c|-m iso -k ${k/x8_t/x8t}=port|$g"; done
+            echo "O|$f.e2e|h/g1e2e||$g"
+        done
+    fi
+    if on S8; then
+        g=g/${S3_GOLDEN[small]}
+        echo "O|s8.d9|h/g1c_d9|-m both -k $S3_ALL|$g"
+        echo "O|s8.fz|h/g1c_fz|-m both -k $S3_ALL|$g"
+        echo "O|s8.overread|h/g1c_overread|-m iso -k x4=port|$g"
+        echo "O|s8.oorwrite|h/g1c_oorwrite|-v -m chain -k x4=port|$g"
+        echo "O|s8.data|h/g1c_text|-m both -k x4=port|$g"
+        echo "O|s8.arg_kind|h/g1c|-k x8_t=port|$g"
+        echo "O|s8.arg_pair|h/g1c|-k x8t|$g"
+        echo "O|s8.arg_mode|h/g1c|-m isoo|$g"
+        echo "O|s8.arg_option|h/g1c|-q|$g"
+    fi
     for k in c1d r1d r1d_ip bluestein bluestein_ip c2d c2d_ip c3d r2d c1d_ip c1d_small c1d_small_ip; do
         if on S0; then
             case " $KIND_A32 r2d " in *" $k "*) echo "a32|q32|h/a32||$k" ;; esac
@@ -475,7 +649,7 @@ fi
     done
 } > "$WORK/jobs.txt"
 t=$(date +%s)
-xargs -P "$JOBS" -I{} bash -c 'run_job "$1"' _ {} < "$WORK/jobs.txt" || true
+xargs -P "$JOBS" -I{} bash -c 'case $1 in O\|*) run_oracle "${1#O|}" ;; *) run_job "$1" ;; esac' _ {} < "$WORK/jobs.txt" || true
 info "harness runs: $(wc -l < "$WORK/jobs.txt") processes, $(since "$t")"
 fi
 
@@ -513,6 +687,16 @@ if on S1; then
     done
     check S1.regen "$n" "regen.sh (exit $rc) wrote the e, o and x kernel sources with the include directory src/ of the work tree; $n of 3 are EQUIVALENT by their checker and equal their pinned sha256" \
         bash -c "[ '$rc' = 0 ] && [ $n = 3 ]"
+    n=0; d=""
+    for k in e o x; do
+        r=$(text_ok "$WORK/k/$k.plain.o" "$k") && n=$((n + 1))
+        d="$d; $k: $r"
+    done
+    check S1.text "$n" "the .text of the kernel objects (aarch64-linux-gnu-gcc -c without branch protection, objcopy -O binary -j .text) has its pinned size and sha256 ($n of 3)${d}" \
+        [ "$n" = 3 ]
+    h=$(sha256sum < "$WORK/src/b/src/neon_static.s" 2> /dev/null | cut -c1-64 || true)
+    check S1.neon_static 1 "the generators' source src/neon_static.s has sha256 ${h:0:16}..., pinned ${NEON_STATIC_SHA:0:16}..." \
+        [ "$h" = "$NEON_STATIC_SHA" ]
 fi
 
 # ==============================================================================================================
@@ -586,6 +770,36 @@ if on S2; then
         d="$d; $cc, branch protection $bp: exit $s, $nn property note(s), $np BTI+PAC, $ns .note.gnu.property section(s), first instruction '$i0'"
     done
     verdict S2.bti_note "$n" "$st" "a stub kernel source with #include \"neon64_asm.h\" and one ffts_a64_func/ffts_a64_endfunc pair, assembled: the GNU property note (AArch64 feature: BTI, PAC) and a 'bti c' landing pad with -mbranch-protection=standard, neither without it${d}"
+    # the kernels regenerated by S1, assembled without and with -mbranch-protection=standard
+    plan_offsets aarch64-linux-gnu-gcc "$WORK/src/b/src" > "$WORK/s2/plan_offsets.txt"
+    poffs() { awk -v want=" $1 " 'index(want, " " $1 " ") { print $2 }' "$WORK/s2/plan_offsets.txt" | sort -n | tr '\n' ' ' | sed 's/ $//'; }
+    pe=$(poffs "$PLAN_E"); po=$(poffs "$PLAN_O"); nf=$(grep -c . "$WORK/s2/plan_offsets.txt" || true)
+    check S2.kern_plan 2 "the plan fields the leaf kernels load, at the FFTS_PLAN_* offsets of src/ffts_asm_offsets.h for AArch64 ($nf fields): e ($PLAN_E) at $pe, pinned $PLAN_E_OFFS; o ($PLAN_O) at $po, pinned $PLAN_O_OFFS" \
+        bash -c "[ '$nf' = 7 ] && [ '$pe' = '$PLAN_E_OFFS' ] && [ '$po' = '$PLAN_O_OFFS' ]"
+    st=0; n=0; d=""
+    for k in e o; do
+        for b in plain bti; do
+            if scan_eo "$WORK/k/$k.$b.o" "$k" "$WORK/log/s2_kern_$k.$b.txt"; then n=$((n + 1)); else st=1; grep 'violations: \[' "$WORK/log/s2_kern_$k.$b.txt" | cut -c1-300 | indent || true; fi
+            d="$d; $k $b: $(grep -c 'violations: none' "$WORK/log/s2_kern_$k.$b.txt" 2> /dev/null || true) of 3 sections clean"
+        done
+    done
+    verdict S2.kern_eo "$n" "$st" "tools/neon64/static_check_eo.py on the e and o objects, without and with branch protection: no fused op, no system register, no x18; x0 only read through ldr/ldp; d8-d15 saved before the first write and reloaded last; SP only -64/+64; exactly the plan fields of their kernel; FP on .2s vectors only; every global symbol FUNC GLOBAL HIDDEN with a size, .note.GNU-stack, bti c first exactly when the BTI note is present${d}"
+    st=0; n=0; d=""
+    for b in plain bti; do
+        if scan_x "$WORK/k/x.$b.o" "$WORK/log/s2_kern_x.$b.txt"; then n=$((n + 1)); else st=1; sed -n '/violation(s)/,$p' "$WORK/log/s2_kern_x.$b.txt" | cut -c1-300 | indent || true; fi
+        d="$d; $b: $(grep '^static scan:' "$WORK/log/s2_kern_x.$b.txt" 2> /dev/null || echo 'no result'), $(grep '^ELF:' "$WORK/log/s2_kern_x.$b.txt" 2> /dev/null || true)"
+    done
+    verdict S2.kern_x "$n" "$st" "tools/neon64/static_check_x48.py on the x object, without and with branch protection: the closed mnemonic set, no fused op, no system register, no x18-x30 or SP operand (no frame), GPRs written only x0-x8 and x12, V registers only v0-v7 and v16-v23, .4s only, one ret at the end; each symbol FUNC GLOBAL HIDDEN with a size and no other global symbol, bti c first exactly when the BTI note is present${d}"
+    ko=(); for k in e o x; do for b in plain bti; do ko+=("$WORK/k/$k.$b.o"); done; done
+    s=0; r=$(s2_scan aarch64-linux-gnu-objdump "${ko[@]}") || s=1; read -r nk fk ck xk <<< "$r"
+    check S2.kern_scan "$nk" "the instruction scan of S2 on the six kernel objects: $fk fused multiply-adds, $ck FPCR/FPSR accesses, $xk uses of x18" \
+        bash -c "[ $s = 0 ] && [ '$nk' = 6 ] && [ '$fk' = 0 ] && [ '$ck' = 0 ] && [ '$xk' = 0 ]"
+    st=0; n=0; d=""
+    for k in e o x; do
+        if arch_ok "$WORK/s1/gen/neon64_static_$k.S" "$WORK/src/b/src" "$WORK/log/s2_arch.$k.log"; then n=$((n + 1)); else st=1; fi
+        d="$d; $k: $(grep '^architecture directives:' "$WORK/log/s2_arch.$k.log" 2> /dev/null | sed 's/^architecture directives: //')"
+    done
+    verdict S2.kern_armv80 "$n" "$st" "Armv8.0-A vocabulary: each kernel source, preprocessed, selects '.arch armv8-a' and no other .arch, .arch_extension or .cpu, and assembles with -march=armv8-a, so GNU as accepted only Armv8.0-A instructions with its default extensions FP and AdvSIMD (S3 also runs them under qemu-aarch64 -cpu cortex-a53)${d}"
     if [ "$FULL" = 1 ]; then
         # guards: each refused floating-point flag stops the AArch64 configure; ffts.c stops with #error
         st=0; i=0; d=""
@@ -619,6 +833,46 @@ if on S2; then
             bash -c "[ '$ndyn' = 1 ] && [ $s0 = 0 ] && [ '$w0' = 0 ] && [ $s1 != 0 ] && [ $s2 != 0 ] && [ $s3 != 0 ] && [ '$e1' -ge 1 ] && [ '$e2' -ge 1 ] && [ '$e3' -ge 1 ]"
     fi
     info "S2 evaluation: $(since "$t")"
+fi
+
+# canline <e o x4 x8 x8_t>: the port provider's canary totals line for these calls per kind and no violation
+canline() {
+    echo "CANARY port: $(($1 + $2 + $3 + $4 + $5)) calls (e $1, o $2, x4 $3, x8 $4, x8_t $5), 0 violations (e 0, o 0, x4 0, x8 0, x8_t 0)"
+}
+KL_PORT="kernels: e=port o=port x4=port x8=port x8_t=port  sizeof(ptrdiff_t)=8"
+KL_REF="kernels: e=ref o=ref x4=ref x8=ref x8_t=ref  sizeof(ptrdiff_t)=8"
+
+# ==============================================================================================================
+if on S3; then
+    echo "== S3 per-pass oracle: the S1 kernels (provider port, every call through the ABI and FPCR canary) against the golden vectors"
+    t=$(date +%s)
+    ne2e=0; s2e=0; d2e=""
+    for f in $S3_FILES; do
+        read -r ne no nx4 nx8 nx8t nch <<< "${S3_PIN[$f]}"
+        iso="$ne $no $nx4 $nx8 $nx8t"; tot=$((ne + no + nx4 + nx8 + nx8t))
+        # every kind port, both modes: iso replays each record twice (below and above), chain once
+        st=0; r=$(s3_check "$f.port" "$KL_PORT" "$iso" "$nch" "$(canline $((3 * ne)) $((3 * no)) $((3 * nx4)) $((3 * nx8)) $((3 * nx8t)))") || st=1
+        verdict "S3.$f.port" "$tot" "$st" "${S3_GOLDEN[$f]}, every kind port, -m both: $r"
+        nc=$(grep -cE '^N=.* chain=ok \(' "$WORK/res/s3/$f.port.txt" 2> /dev/null || true)
+        check "S3.$f.chain" "$nc" "${S3_GOLDEN[$f]}, every kind port, chain mode (the composed schedule, compared after every call, nothing changed outside each call's region): $nc of $nch transforms ok" \
+            bash -c "[ '$nc' = '$nch' ] && [ \"\$(cat '$WORK/res/s3/$f.port.rc' 2> /dev/null)\" = 0 ] && grep -q '| chain $nch/$nch transforms |' '$WORK/res/s3/$f.port.txt'"
+        for k in $S3_KINDS; do
+            case $k in e) nk=$ne; c="$((2 * nk)) 0 0 0 0" ;; o) nk=$no; c="0 $((2 * nk)) 0 0 0" ;; x4) nk=$nx4; c="0 0 $((2 * nk)) 0 0" ;;
+                       x8) nk=$nx8; c="0 0 0 $((2 * nk)) 0" ;; *) nk=$nx8t; c="0 0 0 0 $((2 * nk))" ;; esac
+            # shellcheck disable=SC2086
+            st=0; r=$(s3_check "$f.iso_$k" "${KL_REF/ $k=ref / $k=port }" "$iso" 0 "$(canline $c)") || st=1
+            verdict "S3.$f.iso_$k" "$nk" "$st" "${S3_GOLDEN[$f]}, $k alone port (-k ${k/x8_t/x8t}=port), -m iso: $r"
+        done
+        st=0; r=$(s3_check "$f.ref" "$KL_REF" "$iso" "$nch" -) || st=1
+        verdict "S3.$f.ref" "$tot" "$st" "${S3_GOLDEN[$f]}, every kind ref (the C model oracle/ref.c), -m both: $r"
+        rc=$(cat "$WORK/res/s3/$f.e2e.rc" 2> /dev/null || echo missing); l=$(tail -n 1 "$WORK/res/s3/$f.e2e.txt" 2> /dev/null || true)
+        [ "$rc" = 0 ] && [ "$l" = "SUMMARY e2e: $nch/$nch transforms bit-identical" ] || s2e=1
+        ne2e=$((ne2e + $(grep -c ' end-to-end vs last golden pass: bit-identical ' "$WORK/res/s3/$f.e2e.txt" 2> /dev/null || true)))
+        d2e="$d2e; ${S3_GOLDEN[$f]}: exit $rc, $l"
+    done
+    verdict S3.e2e "$ne2e" "$s2e" "the reference e3 (AArch64 generic C of b22d839) end to end, through g1_e2e, equals the last golden pass of every transform${d2e}"
+    info "S3 oracle output: $(cat "$WORK"/res/s3/*.txt 2> /dev/null | wc -l) lines in res/s3 (one 'calling' line before every kernel call)"
+    info "S3 evaluation: $(since "$t")"
 fi
 
 # ==============================================================================================================
@@ -807,7 +1061,7 @@ if on S8; then
     check S8.refdrift 1 "one byte of the a32 hash file changed: --check-refs exits $s1 ($(grep -c 'FAILED' <<< "$r1" || true) file reported), the unchanged copy exits $s2" \
         bash -c "[ $s1 = 3 ] && [ $s2 = 0 ] && grep -q 'a32.txt: FAILED' <<< \"\$1\"" _ "$r1"
     # the expect check: a wrong count and a criterion that did not run must fail; the unchanged list passes
-    done_st=""; for s in H S0 S2 S5 S6 S7 R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
+    done_st=""; for s in H S0 S1 S2 S3 S5 S6 S7 R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
     cp "$RECORD" "$WORK/s8/record.txt"
     awk '$1 == "S6.a32" && $2 ~ /^[0-9]+$/ { $2 = $2 + 1 } { print }' "$EXPECT" > "$WORK/s8/expect_count.txt"
     { cat "$EXPECT"; echo "S6.never_ran 1"; } > "$WORK/s8/expect_missing.txt"
@@ -905,6 +1159,119 @@ if on S8; then
     md=${msg%;}
     check S8.stride 1 "offsets[] of the plan as int ($nch line changed in src/ffts_internal.h): the AArch64 compile exits $s1 with ${md:-no static assertion failed}; without the stride assert ($nrm line removed) it exits $s2" \
         bash -c "[ '$nch' = 1 ] && [ $s1 != 0 ] && [ \"\$1\" = 'static assertion failed: \"offsets[] entries are 8 bytes\";' ] && [ '$nrm' = 1 ] && [ $s2 = 0 ]" _ "$msg"
+    # --- the kernel gate
+    # bad arguments of g1_check: each is fatal before any check (a misspelt kind would otherwise test ref)
+    st=0; n=0; d=""
+    for a in "arg_kind|unknown kind 'x8_t' in -k" "arg_pair|bad -k entry 'x8t': expected kind=provider" \
+             "arg_mode|unknown mode 'isoo'" "arg_option|unknown option or missing argument: '-q'"; do
+        nm=${a%%|*}; msg=${a#*|}
+        rc=$(cat "$WORK/res/s3/s8.$nm.rc" 2> /dev/null || echo missing)
+        if [ "$rc" = 1 ] && grep -qF "g1_check: $msg" "$WORK/res/s3/s8.$nm.err" 2> /dev/null && ! grep -q '^kernels:' "$WORK/res/s3/s8.$nm.txt" 2> /dev/null
+        then n=$((n + 1)); else st=1; fi
+        d="$d; ${nm#arg_}: exit $rc, '$(head -n 1 "$WORK/res/s3/s8.$nm.err" 2> /dev/null | cut -c1-70)'"
+    done
+    verdict S8.oracle_args "$n" "$st" "g1_check with a misspelt kind (-k x8_t=port), a pair without '=' (-k x8t), an unknown mode (-m isoo) and an unknown option (-q) stops with exit 1 and its message before any check${d}"
+    # one changed byte in a golden file: gen_golden.sh --check exits 3; the generated files exit 0
+    mkdir -p "$WORK/s8/golden"
+    cp "$WORK/g/golden_n32-1024.g1v" "$WORK/g/manifest_n32-1024.txt" "$WORK/s8/golden/"
+    ln -sf "$WORK/g/golden_big.g1v" "$WORK/g/golden_huge.g1v" "$WORK/s8/golden/"
+    c=$(od -An -tu1 -j 1000 -N 1 "$WORK/s8/golden/golden_n32-1024.g1v" | tr -d ' ')
+    # shellcheck disable=SC2059
+    printf "$(printf '\\%03o' $((c ^ 1)))" | dd of="$WORK/s8/golden/golden_n32-1024.g1v" bs=1 seek=1000 conv=notrunc 2> /dev/null
+    nb=$({ cmp -l "$WORK/g/golden_n32-1024.g1v" "$WORK/s8/golden/golden_n32-1024.g1v" 2> /dev/null || true; } | wc -l)
+    s1=0; r1=$(bash "$HERE/oracle/gen_golden.sh" --check "$WORK/s8/golden" 2>&1) || s1=$?
+    s2=0; bash "$HERE/oracle/gen_golden.sh" --check "$WORK/g" > /dev/null 2>&1 || s2=$?
+    check S8.golden 1 "golden_n32-1024.g1v with $nb byte changed: gen_golden.sh --check exits $s1 ($(grep -c 'FAILED' <<< "$r1" || true) file reported); the generated files: exit $s2" \
+        bash -c "[ '$nb' = 1 ] && [ $s1 = 3 ] && [ $s2 = 0 ] && grep -q '^golden_n32-1024.g1v: FAILED' <<< \"\$1\"" _ "$r1"
+    # one planted defect per rule of the two kernel scans, in copies of the S1 kernel sources
+    for set in eo x; do
+        case $set in eo) plants=$KPLANT_EO; src=e ;; *) plants=$KPLANT_X; src=x ;; esac
+        st=0; n=0; d=""
+        while IFS='|' read -r nm bld fn op arg msg; do
+            [ -n "$nm" ] || continue
+            p=$WORK/s8/k_${set}_$nm
+            F=(); [ "$bld" = plain ] || F=(-mbranch-protection=standard)
+            s=0
+            if kplant "$WORK/s1/gen/neon64_static_$src.S" "$p.S" "$fn" "$op" "$arg" &&
+               aarch64-linux-gnu-gcc "${F[@]}" -c -I"$WORK/src/b/src" "$p.S" -o "$p.o" > "$p.as.log" 2>&1; then
+                if [ "$set" = eo ]; then scan_eo "$p.o" e "$p.log" || s=$?; else scan_x "$p.o" "$p.log" || s=$?; fi
+                if [ "$s" = 1 ] && grep -qF -- "$msg" "$p.log"; then n=$((n + 1)); else st=1; d="$d; $nm: exit $s, '$msg' not reported"; fi
+            else st=1; d="$d; $nm: the plant did not apply or did not assemble"; fi
+        done <<< "$plants"
+        case $set in
+            eo) verdict S8.kern_eo "$n" "$st" "static_check_eo.py on copies of the e kernel with one planted defect each ($(cut -d'|' -f1 <<< "$plants" | tr '\n' ' ' | sed 's/ $//')): $n of $(grep -c . <<< "$plants") reported with their own violation${d}" ;;
+            *) verdict S8.kern_x "$n" "$st" "static_check_x48.py on copies of the x kernel with one planted defect each ($(cut -d'|' -f1 <<< "$plants" | tr '\n' ' ' | sed 's/ $//')): $n of $(grep -c . <<< "$plants") reported with their own violation${d}" ;;
+        esac
+    done
+    # Armv8.0-A vocabulary: an Armv8.1 instruction (sqrdmlah, FEAT_RDM) and an Armv8.1 directive
+    s1=0; kplant "$WORK/s1/gen/neon64_static_x.S" "$WORK/s8/x_rdm.S" neon_static_x4_f insert 'sqrdmlah v0.4s, v1.4s, v2.4s' || s1=9
+    [ "$s1" = 9 ] || { arch_ok "$WORK/s8/x_rdm.S" "$WORK/src/b/src" "$WORK/log/s8_arch_rdm.log" || s1=$?; }
+    s2=0; kplant "$WORK/s1/gen/neon64_static_x.S" "$WORK/s8/x_arch.S" neon_static_x4_f insert '.arch armv8.1-a' || s2=9
+    [ "$s2" = 9 ] || { arch_ok "$WORK/s8/x_arch.S" "$WORK/src/b/src" "$WORK/log/s8_arch_dir.log" || s2=$?; }
+    m1=$(grep -c 'selected processor does not support' "$WORK/log/s8_arch_rdm.log" 2> /dev/null || true)
+    m2=$(grep '^architecture directives:' "$WORK/log/s8_arch_dir.log" 2> /dev/null | sed 's/^architecture directives: //' || true)
+    check S8.kern_armv80 2 "the x kernel with an Armv8.1 instruction (sqrdmlah): the vocabulary check exits $s1, GNU as: $m1 'selected processor does not support'; with a '.arch armv8.1-a' directive: exits $s2, directives $m2" \
+        bash -c "[ $s1 = 1 ] && [ '$m1' -ge 1 ] && [ $s2 = 1 ] && [ '$m2' = '.arch armv8-a;.arch armv8.1-a;' ]"
+    # a changed instruction (one fadd of x4_f made an fsub): the .text pin of S1, and the data checks of S3
+    s=9; r=-
+    if [ -f "$WORK/s8/x_text.o" ]; then s=0; r=$(text_ok "$WORK/s8/x_text.o" x) || s=1; fi
+    check S8.text 1 "the x kernel with one fadd changed to fsub: the .text check of S1 exits $s ($r; pinned 2004 B, sha256 4a432a0535dbc95b)" \
+        bash -c "[ $s = 1 ] && [[ '$r' == '2004 B, sha256 '* ]]"
+    f=$WORK/res/s3/s8.data.txt
+    rc=$(cat "$WORK/res/s3/s8.data.rc" 2> /dev/null || echo missing)
+    sum=$(grep '^SUMMARY ' "$f" 2> /dev/null || true)
+    xp=$(sed -nE 's/.* x4 ([0-9]+)\/([0-9]+) .*/\1 \2/p' <<< "$sum"); read -r xa xb <<< "${xp:-- -}"
+    nfx=$({ [ "$xb" = - ] || echo $((xb - xa)); } 2> /dev/null || true)
+    nfl=$(grep -c ' chain=FAIL first@#' "$f" 2> /dev/null || true); nx4=$(grep -c ' chain=FAIL first@#[0-9]*(x4 ' "$f" 2> /dev/null || true)
+    check S8.oracle_data "${nfx:--}" "the same changed x4_f, -k x4=port -m both: exit $rc; $sum; $nfl transforms fail in chain mode, $nx4 first at an x4 call" \
+        bash -c "[ '$rc' = 5 ] && [[ \"\$1\" == 'SUMMARY iso: e 6/6  o 6/6  x4 '*'/114  x8 96/96  x8_t 12/12 | chain '*'/12 transforms | '*' | 0 provider violations | MISMATCHES' ]] && [ -n '$nfx' ] && [ '$nfx' -gt 0 ] && [ '$nfl' -gt 0 ] && [ '$nx4' = '$nfl' ]" _ "$sum"
+    # the pins of S0 and S1 and the plan-field cross-check of S2: a changed byte in copies of oracle/ref.c and
+    # src/neon_static.s, and FFTS_PLAN_EO_WS changed by 8 in a copy of src/ffts_asm_offsets.h
+    mkdir -p "$WORK/s8/pins/src"
+    cp "$HERE/oracle/ref.c" "$HERE/oracle/ref.h" "$WORK/s8/pins/"
+    sed -i '1s/$/ /' "$WORK/s8/pins/ref.c"
+    s1=0; (cd "$WORK/s8/pins" && printf '%s\n' "$REF_SHA" | sha256sum --check --strict > "$WORK/log/s8_ref_sha.log" 2>&1) || s1=$?
+    check S8.oracle_ref 1 "oracle/ref.c with one byte added: the sha256 check of S0 exits $s1 ($(grep -c 'FAILED' "$WORK/log/s8_ref_sha.log" || true) file reported)" \
+        bash -c "[ $s1 = 1 ] && grep -q '^ref.c: FAILED' '$WORK/log/s8_ref_sha.log' && grep -q '^ref.h: OK' '$WORK/log/s8_ref_sha.log'"
+    sed '1s/^/ /' "$WORK/src/b/src/neon_static.s" > "$WORK/s8/pins/neon_static.s"
+    h=$(sha256sum < "$WORK/s8/pins/neon_static.s" | cut -c1-64)
+    check S8.neon_static 1 "src/neon_static.s with one byte added: sha256 ${h:0:16}..., the S1 check against ${NEON_STATIC_SHA:0:16}... fails" \
+        [ "$h" != "$NEON_STATIC_SHA" ]
+    plan_plus8 FFTS_PLAN_EO_WS < "$WORK/src/b/src/ffts_asm_offsets.h" > "$WORK/s8/pins/src/ffts_asm_offsets.h"
+    pe=$(plan_offsets aarch64-linux-gnu-gcc "$WORK/s8/pins/src" | awk -v want=" $PLAN_E " 'index(want, " " $1 " ") { print $2 }' | sort -n | tr '\n' ' ' | sed 's/ $//')
+    check S8.kern_plan 1 "FFTS_PLAN_EO_WS changed by 8 in a copy of src/ffts_asm_offsets.h: the e plan fields lie at $pe, the S2 cross-check against $PLAN_E_OFFS fails" \
+        bash -c "[ -n '$pe' ] && [ '$pe' != '$PLAN_E_OFFS' ]"
+    # kernels that the data oracle alone does not see: d9 written (callee-saved), FPCR.FZ set
+    kdata="SUMMARY iso: e 6/6  o 6/6  x4 114/114  x8 96/96  x8_t 12/12 | chain 12/12 transforms | "
+    for p in d9:x4:d9 fz:x8:FPCR; do
+        IFS=: read -r nm kk reg <<< "$p"
+        f=$WORK/res/s3/s8.$nm.txt
+        rc=$(cat "$WORK/res/s3/s8.$nm.rc" 2> /dev/null || echo missing)
+        cl=$(grep '^CANARY port:' "$f" 2> /dev/null || true)
+        nv=$(sed -nE "s/.*\), ([0-9]+) violations \(.*/\1/p" <<< "$cl")
+        kv=$(sed -nE "s/.* violations \(.*[(, ]$kk ([0-9]+)[,)].*/\1/p" <<< "$cl")
+        sum=$(grep '^SUMMARY ' "$f" 2> /dev/null || true)
+        fl=$(grep -m 1 '^CANARY: violation' "$f" 2> /dev/null || true)
+        check "S8.${nm}_canary" "${nv:--}" "the x kernels with $([ "$nm" = d9 ] && echo 'd9 written in x4_f' || echo 'FPCR.FZ set in x8_f'), every kind port, -m both: exit $rc; data: $(grep -c '^N=.* chain=ok (' "$f" 2> /dev/null || true) transforms ok, $(sed -E 's/.*\| ([A-Z -]+)$/\1/' <<< "$sum"); canary: $nv violations, all in $kk ($kv), first: ${fl:0:120}" \
+            bash -c "[ '$rc' = 5 ] && [[ \"\$1\" == '$kdata'*' provider violations | VIOLATIONS' ]] && [ -n '$nv' ] && [ '$nv' -gt 0 ] && [ '$kv' = '$nv' ] && [[ \"\$2\" == *'$reg'* ]]" _ "$sum" "$fl"
+    done
+    s=0; scan_x "$WORK/s8/x_fz.o" "$WORK/log/s8_fz_scan.txt" || s=$?
+    r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/s8/x_fz.o" || true); read -r _ _ cf _ <<< "$r"
+    check S8.fz_scan 2 "the same FPCR.FZ kernel in the static checks: static_check_x48.py exits $s ($(grep -c 'S2 system register access' "$WORK/log/s8_fz_scan.txt" 2> /dev/null || true) system register accesses reported); the instruction scan of S2 counts $cf FPCR accesses" \
+        bash -c "[ $s = 1 ] && [ \"\$(grep -c 'S2 system register access' '$WORK/log/s8_fz_scan.txt')\" -ge 2 ] && [ '$cf' = 2 ]"
+    # a read past the region (iso: the inaccessible page above faults, the crash names the record) and a write past it
+    # (chain: blamed on the call that makes it, as a change outside its region)
+    f=$WORK/res/s3/s8.overread.txt
+    rc=$(cat "$WORK/res/s3/s8.overread.rc" 2> /dev/null || echo missing)
+    cr=$(grep -m 1 '^CRASH:' "$f" 2> /dev/null || true)
+    check S8.overread 1 "x4_f reading 16 bytes past its region, -k x4=port -m iso: exit $rc; ${cr:-no CRASH line}" \
+        bash -c "[ '$rc' = 139 ] && [[ \"\$1\" == 'CRASH: signal 11 in the kernel call iso x4 N='*' place=above '* ]] && [ \"\$(grep '^calling ' '$f' | tail -n 1)\" = \"calling \${1#CRASH: signal 11 in the kernel call }\" ]" _ "$cr"
+    f=$WORK/res/s3/s8.oorwrite.txt
+    rc=$(cat "$WORK/res/s3/s8.oorwrite.rc" 2> /dev/null || echo missing)
+    nfl=$(grep -c ' chain=FAIL first@#' "$f" 2> /dev/null || true); nx4=$(grep -c ' chain=FAIL first@#[0-9]*(x4 ' "$f" 2> /dev/null || true)
+    nov=$(grep -cE '^    chain: first divergence at call #[0-9]+ \(x4 .*: meta ok, 0/32 words differ, 4 words changed outside the region$' "$f" 2> /dev/null || true)
+    check S8.oorwrite "$nfl" "x4_f writing 16 bytes past its region, -k x4=port -v -m chain: exit $rc; $nfl transforms fail, $nx4 first at an x4 call, $nov of them as 4 words changed outside the region with the region itself bit-exact; $(grep -c '^CRASH:' "$f" 2> /dev/null || true) crash" \
+        bash -c "[ '$rc' = 5 ] && [ '$nfl' -gt 0 ] && [ '$nx4' = '$nfl' ] && [ '$nov' = '$nfl' ] && ! grep -q '^CRASH:' '$f'"
     if [ "$FULL" = 1 ]; then
         # the library under test built without CMake's -ffp-contract=off, that is with GCC's default contraction
         r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/b/contract/libffts.a" || true); read -r _ nf _ _ <<< "$r"

@@ -17,8 +17,8 @@
 #   golden_huge.g1v                                 N = 2^17, 2^18, both signs (no footprint check)
 # Every generator process must exit 0 (no write outside a call's region, no leaf word left unwritten) and report no
 # sentinel word left after its transforms. Then the four files must equal SHA256SUMS (next to this script,
-# sha256sum --check --strict): the published hashes, which belong to exactly these size ranges; the small file's pin
-# is the hash of the published file.
+# sha256sum --check --strict): pins that belong to exactly these size ranges; the small file's pin is the hash of the
+# reference copy with which the oracle was first validated.
 # --check <dir>: only that hash check, of the four files in <dir> (for files restored from a cache, and for the
 # gate's negative control).
 # <out-dir> must lie outside every git work tree; the build goes to <out-dir>/build, the files to <out-dir>.
