@@ -387,7 +387,8 @@ if(MSVC)
   set(CMAKE_DEBUG_POSTFIX "d")
 
   add_definitions(-D_USE_MATH_DEFINES)
-elseif(CMAKE_COMPILER_IS_GNUCC)
+elseif(CMAKE_COMPILER_IS_GNUCC OR (FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
+  # GCC everywhere; Clang on AArch64 (Android NDK) too, so that it gets the warnings and hidden visibility
   include(CheckCCompilerFlag)
   include(CheckLibraryExists)
 
