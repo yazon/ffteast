@@ -88,6 +88,7 @@ static const FFTS_ALIGN(64) float w_data[16] = {
 };
 #endif
 
+#ifndef DYNAMIC_DISABLED
 static FFTS_INLINE int
 ffts_allow_execute(void *start, size_t len)
 {
@@ -165,6 +166,7 @@ ffts_vmem_free(void *addr, size_t length)
     munmap(addr, length);
 #endif
 }
+#endif /* !DYNAMIC_DISABLED */
 
 FFTS_API void
 ffts_execute(ffts_plan_t *p, const void *in, void *out)

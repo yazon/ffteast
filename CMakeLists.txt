@@ -66,6 +66,12 @@ check_c_source_compiles("
 #endif
 int main(void) { return 0; }" FFTS_TARGET_AARCH64)
 
+if(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
+  # codegen.c has no AArch64 emitter; it would generate x86 code
+  message(WARNING "Dynamic code is not supported on AArch64, disabling dynamic code.")
+  set(DISABLE_DYNAMIC_CODE ON)
+endif(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
+
 # check existence of various headers
 check_include_file(malloc.h    HAVE_MALLOC_H)
 check_include_file(mm_malloc.h HAVE_MM_MALLOC_H)
@@ -162,7 +168,7 @@ set(CMAKE_REQUIRED_FLAGS_SAVE ${CMAKE_REQUIRED_FLAGS})
 
 # Determinate if we are cross-compiling
 if(NOT CMAKE_CROSSCOMPILING)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT FFTS_TARGET_AARCH64)
     # Determinate ARM architecture
 
     # Try to execute quietly without messages
@@ -364,7 +370,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         endif(HAVE__MM_MOVELDUP_PS)
       endif(HAVE_INTRIN_H)
     endif(HAVE_PMMINTRIN_H)
-  endif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
+  endif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT FFTS_TARGET_AARCH64)
 else()
   # TODO: Add detections for compiler support and headers
 endif(NOT CMAKE_CROSSCOMPILING)

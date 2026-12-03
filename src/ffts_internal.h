@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -64,6 +69,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #endif
 
 #include <stdio.h>
+
+/* FFTS has no AArch64 code generator: codegen.c would emit x86 code there. */
+#if defined(__aarch64__) && !defined(DYNAMIC_DISABLED)
+#error "FFTS: no dynamic code generator for AArch64; define DYNAMIC_DISABLED (CMake: DISABLE_DYNAMIC_CODE=ON)"
+#endif
 
 #if defined(HAVE_DECL_ALIGNED_ALLOC) && !HAVE_DECL_ALIGNED_ALLOC
 extern void *aligned_alloc(size_t, size_t);
