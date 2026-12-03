@@ -7,7 +7,8 @@ generator and of the symbolic checker.
 Per function <prefix>_{x4,x8,x8_t}_{f,i}:
   S1 mnemonic set within {fadd, fsub, fmul, ld1, st1, st2, add, mov, subs, b.ne, ret} (+ ldp/stp q only if allowed);
      no fused op (fmla fmls fmadd fmsub fnmadd fnmsub fmlal fmlsl fcmla fcadd fnmul); a `bti c` landing pad (built
-     with branch protection) is allowed as the first instruction only and is not counted
+     with branch protection) is allowed as the first instruction only and is not counted, and it is required there
+     exactly when the object carries the GNU property note with BTI (src/neon64_asm.h emits both)
   S2 no msr/mrs (FPCR or any system register: the library never touches FPCR)
   S3 no x18/w18 operand; no x19-x30 / w19-w30 / sp operand at all (x30 only implicitly through ret)
   S4 GPRs written (destinations and post-indexed bases) reported; must be a subset of x0-x8, x12
@@ -15,7 +16,7 @@ Per function <prefix>_{x4,x8,x8_t}_{f,i}:
   S6 every vector operand is .4s (no .2s/.16b/.2d/.8b, no q/d/s scalar form)
   S7 exactly one ret, at the end; numeric branches only backwards to the function's own loop head
   S8 ELF (neon64_asm.h form): each symbol FUNC GLOBAL HIDDEN with a non-zero size (never exported from a shared
-     library); .note.GNU-stack present; no relocations in .text
+     library), and no other global symbol; .note.GNU-stack present; no relocations in .text
 usage: static_check_x48.py OBJ [--prefix P] [--objdump aarch64-linux-gnu-objdump] [--readelf aarch64-linux-gnu-readelf]
 """
 import argparse, collections, re, subprocess, sys
@@ -41,7 +42,7 @@ def main():
         m = re.match(r'^\s+([0-9a-f]+):\s+(\S+)\s*(.*?)\s*(?://.*)?$', line)
         if m and cur:
             funcs[cur].append((int(m.group(1), 16), m.group(2), m.group(3).split('<')[0].strip()))
-    viol, rep = [], []
+    viol, rep, pads = [], [], {}
     hist_all = collections.Counter()
     for k in ('x4', 'x8', 'x8_t'):
         for d in 'fi':
@@ -52,6 +53,7 @@ def main():
             while ins and ins[-1][1] == 'nop':       # trailing alignment padding
                 ins.pop()
             bti = bool(ins) and (ins[0][1], ins[0][2]) == ('bti', 'c')
+            pads[name] = bti
             if bti:                                  # landing pad of ffts_a64_func under branch protection
                 ins = ins[1:]
             hist = collections.Counter(mn for _, mn, _ in ins)
@@ -103,11 +105,24 @@ def main():
             m = re.search(r'\s(\d+)\s+FUNC\s+GLOBAL\s+HIDDEN\s+\d+\s+%s$' % name, syms, re.M)
             if not m or int(m.group(1)) == 0:
                 viol.append('S8 %s: not a FUNC GLOBAL HIDDEN with a size' % name)
+    names = {'%s_%s_%s' % (a.prefix, k, d) for k in ('x4', 'x8', 'x8_t') for d in 'fi'}
+    for line in syms.split('\n'):
+        p = line.split()
+        if len(p) >= 8 and p[0].endswith(':') and p[4] == 'GLOBAL' and p[6] != 'UND' and p[7] not in names:
+            viol.append('S8 %s: global symbol other than the six functions (%s %s)' % (p[7], p[3], p[5]))
     secs = subprocess.run([a.readelf, '-SW', a.obj], capture_output=True, text=True, check=True).stdout
     if '.note.GNU-stack' not in secs:
         viol.append('S8 no .note.GNU-stack section')
     if '.rela.text' in secs:
         viol.append('S8 relocations in .text')
+    notes = subprocess.run([a.readelf, '-nW', a.obj], capture_output=True, text=True, check=True).stdout
+    bti_note = re.search(r'AArch64 feature: BTI\b', notes) is not None
+    for name, bti in pads.items():
+        if bti_note and not bti:
+            viol.append('S1 %s: no bti c landing pad, but the object carries the BTI property note' % name)
+        if bti and not bti_note:
+            viol.append('S1 %s: bti c landing pad without the BTI property note' % name)
+    print('ELF: ' + ('BTI property note' if bti_note else 'no BTI property note'))
     for r in rep:
         print(r)
     print('mnemonics (6 functions): ' + ', '.join('%s %d' % kv for kv in sorted(hist_all.items(), key=lambda kv: (-kv[1], kv[0]))))
