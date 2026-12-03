@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Criteria of the gate's quick tier and their pinned counts (tests/gate/run_gate.sh --tier quick).
+# One line per criterion: <ID> <count> <what it counts>; '-' would accept any count. The driver fails a criterion
+# that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
+# coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
+# quick: H, S0, S6 (glibc, static and shared, numeric bound, in-place kinds), R, the cheap S8 controls.
+H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
+H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
+S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
+S0.qemu         2     qemu-aarch64 and qemu-arm >= 8.2 (cortex-a53 and max CPUs)
+S0.base         1     the upstream base b22d839 is in the repository
+S0.patch_0001     1     lines changed by patches/0001-ffts_trig-double_t-typo.patch
+S0.patch_a32n   4     lines changed by patches/a32n.patch
+S0.patch_e3z    2     lines changed by patches/e3z.patch
+S0.toolchains   2     toolchain files with their pinned emulator
+S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha256
+S6.build        2     libffts.a and libffts.so of the library under test
+S6.runs         1196  runs of the eight out-of-place kinds, all checks clean
+S6.a32          812   complex runs equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
+S6.a32n         252   real 1-D runs equal to a32n
+S6.e3           336   real 1-D and 2-D runs equal to e3 (252 + 84)
+S6.shared       1980  runs of the shared-library harness, byte-identical to the static one
+S6.bound        156   pattern-0 out-of-place runs with a reference within the numeric error bound (40 complex pow2 1-D, 22 pow2 2-D, 8 pow2 3-D on the formula; 86 on the relative metrics)
+S6.ip_c1d_small 56    in-place runs equal to out of place, complex 1-D N <= 16
+S6.ip_bluestein 280   in-place runs equal to out of place, Bluestein
+S6.ip_r1d       252   in-place runs equal to out of place, real 1-D
+S6.ip_c2d       196   in-place runs equal to out of place, complex 2-D
+S6.ip_a32       784   in-place runs equal to out of place on the reference a32
+S6.ip_e3        784   in-place runs equal to out of place on the reference e3
+R.allowed       13    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
+R.r2d           1     ARM32 real 2-D fault signature equal to a32
+R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
+S8.refdrift     1     reference hash file with one changed byte: exit 3
+S8.expect       2     planted expect errors (a wrong count, a criterion that never runs)
+S8.halfrun      28    runs printed by a harness that stops cleanly after half of the 56 c1d_small runs
+S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
+S8.allowed      4     planted changes outside the allowed-diff list
+S8.toolchain    1     toolchain emulator without -cpu cortex-a53

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Test-only patch of the gate's reference builds (patch -p1 --fuzz=0): the upstream base b22d839 does not
+# compile for ARM or AArch64 because src/ffts_trig.c declares a table as double_t instead of ffts_double_t.
+# The branch carries the same one-line fix; every reference build (a32, a32n, e3, e3z) starts from b22d839 + this.
+diff --git a/src/ffts_trig.c b/src/ffts_trig.c
+index 1094be4..6c1b944 100644
+--- a/src/ffts_trig.c
++++ b/src/ffts_trig.c
+@@ -881,7 +881,7 @@ int
+ ffts_generate_cosine_sine_pow2_32f(ffts_cpx_32f *const table, int table_size)
+ {
+     const ffts_cpx_64f *FFTS_RESTRICT ct;
+-    const double_t *FFTS_RESTRICT hs;
++    const ffts_double_t *FFTS_RESTRICT hs;
+     ffts_cpx_64f FFTS_ALIGN(16) w[32];
+     int i, log_2, offset;
+ 
