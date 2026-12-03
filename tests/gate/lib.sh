@@ -116,16 +116,60 @@ allowed_diff() {
         END { exit bad }' "$1"
 }
 
-# build <name> <source dir> <cmake args...>: configure and build in $WORK/b/<name>; status in $WORK/log/<name>.rc
+# build <name> <source dir> <cmake args...>: configure and build in $WORK/b/<name>; status in $WORK/log/<name>.rc.
+# The CMake executable is $BUILD_CMAKE (default cmake).
 build() {
-    local name=$1 src=$2 st=0
+    local name=$1 src=$2 st=0 cm=${BUILD_CMAKE:-cmake}
     shift 2
     rm -rf "$WORK/b/$name"
-    { cmake -S "$src" -B "$WORK/b/$name" "$@" > "$WORK/log/$name.cfg" 2>&1 &&
-      cmake --build "$WORK/b/$name" -j "$BUILD_JOBS" > "$WORK/log/$name.build" 2>&1; } || st=$?
+    { "$cm" -S "$src" -B "$WORK/b/$name" "$@" > "$WORK/log/$name.cfg" 2>&1 &&
+      "$cm" --build "$WORK/b/$name" -j "$BUILD_JOBS" > "$WORK/log/$name.build" 2>&1; } || st=$?
     echo "$st" > "$WORK/log/$name.rc"
 }
 built() { [ "$(cat "$WORK/log/$1.rc" 2>/dev/null)" = 0 ]; }
+
+# configure <name> <source dir> <cmake args...>: configure only, in $WORK/b/<name>; status in $WORK/log/<name>.cfgrc.
+# The CMake executable is $BUILD_CMAKE (default cmake).
+configure() {
+    local name=$1 src=$2 st=0 cm=${BUILD_CMAKE:-cmake}
+    shift 2
+    rm -rf "$WORK/b/$name"
+    "$cm" -S "$src" -B "$WORK/b/$name" "$@" > "$WORK/log/$name.cfg" 2>&1 || st=$?
+    echo "$st" > "$WORK/log/$name.cfgrc"
+}
+
+# build_k <name> <source dir> <cmake args...>: configure (status in $WORK/log/<name>.cfgrc) and build with make's
+# keep-going option, so that a failing build still compiles every source it can and its log lists every compiler
+# error; build status in $WORK/log/<name>.rc (the configure status if the configure failed)
+build_k() {
+    local name=$1 src=$2 st=0
+    shift 2
+    configure "$name" "$src" -G "Unix Makefiles" "$@"
+    st=$(cat "$WORK/log/$name.cfgrc")
+    : > "$WORK/log/$name.build"
+    if [ "$st" = 0 ]; then
+        "${BUILD_CMAKE:-cmake}" --build "$WORK/b/$name" -j "$BUILD_JOBS" -- -k > "$WORK/log/$name.build" 2>&1 || st=$?
+    fi
+    echo "$st" > "$WORK/log/$name.rc"
+}
+
+# cmake_clean <log>: a configure log without "CMake Warning", "CMake Deprecation Warning" or "CMake Error" messages
+cmake_clean() { ! grep -qE '^CMake (Warning|Deprecation Warning|Error)' "$1"; }
+
+# ndk_known_error <exit status> <build log> <build dir>: an NDK build (build_k) of the default configuration that
+# stops only at the known upstream error: it failed, its log has exactly one compiler error, the undeclared
+# 'cacheflush' at src/ffts.c:119 (bionic declares no cacheflush on arm64), and every other source that started
+# compiling produced its object. Prints a one-line account; returns 0 or 1.
+ndk_known_error() {
+    local rc=$1 log=$2 dir=$3 ne nk ns no nf
+    ne=$(grep -c 'error:' "$log" 2>/dev/null || true)
+    nk=$(grep -cE "/src/ffts\.c:119:[0-9]+: error: call to undeclared function 'cacheflush'" "$log" 2>/dev/null || true)
+    ns=$(grep -c 'Building C object' "$log" 2>/dev/null || true)
+    no=$(find "$dir/CMakeFiles" -path '*.dir/*' -name '*.c.o' 2>/dev/null | wc -l)
+    nf=$(find "$dir/CMakeFiles" -path '*.dir/*' -name 'ffts.c.o' 2>/dev/null | wc -l)
+    echo "exit $rc, ${ne:-0} compiler error(s), ${nk:-0} of them 'cacheflush' undeclared at src/ffts.c:119, $no of $ns sources compiled"
+    [ "$rc" != 0 ] && [ "$ne" = 1 ] && [ "$nk" = 1 ] && [ "$nf" = 0 ] && [ "$ns" -gt 1 ] && [ "$no" = $((ns - 1)) ]
+}
 
 # run_job "<name>|<q64|q32|native>|<binary>|<options>|<kind>": one harness process, from the work directory;
 # output in $WORK/res/<name>.<kind>.{txt,err,rc}. Exported for xargs.
