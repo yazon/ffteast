@@ -25,16 +25,21 @@
  *              "Region" = the 8 eighths of an x8/x8_t node, or the 4 split blocks of x4.
  *   memory:    L0: data and ws each END exactly at a PROT_NONE page, 256-byte red zone in front of data;
  *              L1: each STARTS right after a PROT_NONE page, red zone behind data. ws must be unchanged.
+ *              The ARM32 side runs with data 64-byte aligned (its :128 loads fault otherwise); the AArch64 side puts
+ *              data at the base offset given: 64 (64-byte aligned), or 16 or 4 bytes after a 64-byte boundary, which
+ *              moves it 64 - offset (L0) or offset (L1) bytes away from its PROT_NONE page. Every other byte of each
+ *              buffer's mapping (red zones, gaps) is 0xA5 and must stay so.
  *   ABI:       x18-x29 and d8-d15 seeded and checked, SP and FPCR checked; additionally the high halves of v8-v15
  *              and all of v24-v31 must be unchanged (register image: no callee-saved and no extra register).
  *              x3-x16 and v0-v31 hold garbage that differs between the two runs (outputs must not depend on it).
  *   FPCR (A64): 0 for FP-safe patterns, FZ|DN for P2/P6 (A32 NEON always uses StandardFPCR).
- * Info runs (A64 only, ref.c): P2/P6 under FPCR = 0 (words that are not NaN in both must agree), P4/P5/P7 under
- * RMode = RM (must agree exactly: same operations in the same order).
- * usage: ARM32 xh_x48 <dump-out> [maxlg_x8=17] [maxlg_x8t=18] [x4_reps=64]      AArch64 xh_x48 <dump-in>
- *        (the AArch64 side takes the arguments from the dump)
- * Exit status (AArch64): 0 every configuration passed, 1 a configuration failed, 2-4 a missing, short or inconsistent
- * dump, 139 a fault.
+ * The kernels work in place, so a word they leave unwritten keeps its input and shows as a difference to ARM32.
+ * Info runs (A64 only, base offset 64 only, ref.c): P2/P6 under FPCR = 0 (words that are not NaN in both must agree),
+ * P4/P5/P7 under RMode = RM (must agree exactly: same operations in the same order).
+ * usage: ARM32 xh_x48 <dump-out> [maxlg_x8=17] [maxlg_x8t=18] [x4_reps=64]
+ *        AArch64 xh_x48 <dump-in> [base offset 64|16|4]   (default 64; the other arguments come from the dump)
+ * Exit status (AArch64): 0 every configuration passed, 1 a configuration failed, 2-4 a usage error or a missing, short
+ * or inconsistent dump, 139 a fault.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -132,19 +137,36 @@ static void fill_tw(uint32_t *w, size_t nw, const uint32_t *real, int tw)
 }
 
 /* ---------------- guarded memory ---------------- */
-typedef struct { unsigned char *map; size_t total; void *p; const char *name; } gbuf;
+typedef struct { unsigned char *map, *lo, *hi, *p; size_t total, bytes; const char *name; } gbuf;
 static gbuf G_ALL[16]; static int nG;
 static size_t PG;
-static void *galloc(size_t bytes, size_t extra, int layout, const char *name)
+/* layout 0: [extra][bytes][gap] | PROT_NONE ; layout 1: PROT_NONE | [gap][bytes][extra]. mis = 0: no gap (the buffer
+ * is flush with the PROT_NONE page); mis = 16 or 4: the buffer starts mis bytes after a 64-byte boundary (bytes must be
+ * a multiple of 64), gap = 64 - mis (L0) or mis (L1). Every byte of the mapping outside the buffer is 0xA5. */
+static void *galloc(size_t bytes, size_t extra, int layout, size_t mis, const char *name)
 {
-    size_t total = ((bytes + extra + PG - 1) / PG) * PG + PG;
+    size_t gap = mis == 0 ? 0 : layout == 0 ? 64 - mis : mis;
+    size_t total = ((bytes + extra + gap + PG - 1) / PG) * PG + PG;
     unsigned char *b = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (b == MAP_FAILED) { perror("mmap"); exit(9); }
-    void *p;
-    if (layout == 0) { if (mprotect(b + total - PG, PG, PROT_NONE)) exit(9); p = b + total - PG - bytes; }
-    else             { if (mprotect(b, PG, PROT_NONE)) exit(9); p = b + PG; }
-    G_ALL[nG].map = b; G_ALL[nG].total = total; G_ALL[nG].p = p; G_ALL[nG].name = name; nG++;
-    return p;
+    if (b == MAP_FAILED || nG == 16) { perror("mmap"); exit(9); }
+    gbuf *g = &G_ALL[nG++];
+    g->map = b; g->total = total; g->bytes = bytes; g->name = name;
+    if (layout == 0) { if (mprotect(b + total - PG, PG, PROT_NONE)) exit(9); g->lo = b; g->hi = b + total - PG; g->p = g->hi - gap - bytes; }
+    else             { if (mprotect(b, PG, PROT_NONE)) exit(9); g->lo = b + PG; g->hi = b + total; g->p = g->lo + gap; }
+    if (mis && (bytes % 64 || ((uintptr_t) g->p & 63) != mis)) { printf("galloc: %s not at the base offset\n", name); exit(9); }
+    memset(g->lo, 0xa5, (size_t) (g->hi - g->lo));
+    return g->p;
+}
+/* the bytes of the mappings outside their buffers that are no longer 0xA5 (red zones, gaps); restores them */
+static size_t gcheck(void)
+{
+    size_t n = 0;
+    for (int i = 0; i < nG; i++) {
+        gbuf *g = &G_ALL[i];
+        for (unsigned char *c = g->lo; c < g->p; c++) if (*c != 0xa5) { n++; *c = 0xa5; }
+        for (unsigned char *c = g->p + g->bytes; c < g->hi; c++) if (*c != 0xa5) { n++; *c = 0xa5; }
+    }
+    return n;
 }
 static void gfree_all(void) { for (int i = 0; i < nG; i++) munmap(G_ALL[i].map, G_ALL[i].total); nG = 0; }
 static char CUR[160];
@@ -218,14 +240,17 @@ static void xread(void *p, size_t sz, size_t n)
 
 int main(int argc, char **argv)
 {
-    if (argc < 2) { printf("usage: xh_x48 <dump file> [maxlg_x8 maxlg_x8t x4_reps (ARM32 side)]\n"); return 2; }
+    if (argc < 2) { printf("usage: xh_x48 <dump file> [maxlg_x8 maxlg_x8t x4_reps (ARM32 side) | base offset 64|16|4 (AArch64 side)]\n"); return 2; }
     uint32_t args[4];
 #ifdef __aarch64__
+    size_t off = argc > 2 ? (size_t) atoi(argv[2]) : 64, mis = off % 64;
+    if (off != 64 && off != 16 && off != 4) { printf("xh_x48: the base offset must be 64, 16 or 4\n"); return 2; }
     DF = fopen(argv[1], "rb");
     if (!DF) { printf("%s missing\n", argv[1]); return 2; }
     xread(args, 4, 4);
     if (args[0] != XH_MAGIC) { printf("%s: not a dump of xh_x48\n", argv[1]); return 4; }
 #else
+    size_t mis = 0;                                    /* ARM32: data 64-byte aligned */
     args[0] = XH_MAGIC;
     args[1] = (uint32_t) (argc > 2 ? atoi(argv[2]) : 17); args[2] = (uint32_t) (argc > 3 ? atoi(argv[3]) : 18);
     args[3] = (uint32_t) (argc > 4 ? atoi(argv[4]) : 64);
@@ -273,8 +298,8 @@ int main(int argc, char **argv)
             if (woff + ntw > tlen[inv]) { printf("ws slice beyond the table\n"); return 3; }
             uint32_t *d[2], *w[2];
             for (int L = 0; L < 2; L++) {
-                d[L] = galloc(4 * nw, RZ, L, L ? "data_L1_start" : "data_L0_end");
-                w[L] = galloc(4 * ntw, 0, L, L ? "ws_L1_start" : "ws_L0_end");
+                d[L] = galloc(4 * nw, RZ, L, mis, L ? "data_L1_start" : "data_L0_end");
+                w[L] = galloc(4 * ntw, 0, L, 0, L ? "ws_L1_start" : "ws_L0_end");
             }
             uint32_t *in = malloc(4 * nw), *wc = malloc(4 * ntw), *o32 = malloc(4 * nw);
 #ifdef __aarch64__
@@ -297,7 +322,8 @@ int main(int argc, char **argv)
                     if (k == 0) ((fx4) KF[k][inv])((float *) d[L], (const float *) w[L]);
                     else ((fx8) KF[k][inv])((float *) d[L], n, (const float *) w[L]);
                     size_t rzb = 0; for (int i = 0; i < RZ; i++) rzb += rz[i] != 0xa5;
-                    a32_bad += rzb != 0 || memcmp(w[L], wc, 4 * ntw) != 0;
+                    size_t pd = gcheck();
+                    a32_bad += rzb != 0 || pd != 0 || memcmp(w[L], wc, 4 * ntw) != 0;
                 }
                 a32_bad += memcmp(d[0], d[1], 4 * nw) != 0;
                 a32_cfg++;
@@ -305,7 +331,7 @@ int main(int argc, char **argv)
 #else
                 xread(o32, 4, nw);
                 uint64_t fpcr = special ? 0x03000000u : 0;
-                size_t cd = 0, cb = 0, rzb = 0, wsb = 0; unsigned can = 0;
+                size_t cd = 0, cb = 0, rzb = 0, wsb = 0, pad = 0; unsigned can = 0;
                 for (int L = 0; L < 2; L++) {
                     memcpy(d[L], in, 4 * nw); memcpy(w[L], wc, 4 * ntw);
                     unsigned char *rz = L == 0 ? (unsigned char *) d[L] - RZ : (unsigned char *) (d[L] + nw);
@@ -316,6 +342,7 @@ int main(int argc, char **argv)
                     set_fpcr(0);
                     for (size_t i = 0; i < nw; i++) if (d[L][i] != o32[i]) { cd++; cb += (size_t) __builtin_popcount(d[L][i] ^ o32[i]); }
                     for (int i = 0; i < RZ; i++) rzb += rz[i] != 0xa5;
+                    pad += gcheck();
                     wsb += memcmp(w[L], wc, 4 * ntw) != 0;
                     words[k] += nw; runs[k]++;
                 }
@@ -324,18 +351,18 @@ int main(int argc, char **argv)
                 if (k == 0) ref_static_x4((float *) ref, (const float *) wc, inv); else ref_static_x8((float *) ref, n, (const float *) wc, inv, k == 2);
                 set_fpcr(0);
                 size_t rd = 0; for (size_t i = 0; i < nw; i++) { rd += ref[i] != o32[i]; sum_m0 += o32[i] == 0x80000000u; sum_nan += ISNAN(o32[i]); }
-                int bad = cd || rd || rzb || wsb || can;
+                int bad = cd || rd || rzb || pad || wsb || can;
                 cfg[k]++; fails[k] += bad; dw[k] += cd; db[k] += cb; refd[k] += rd != 0;
-                abi[k] += (can & 0x3fffffu) != 0; img[k] += (can & 0xc00000u) != 0; mem_bad[k] += rzb || wsb;
+                abi[k] += (can & 0x3fffffu) != 0; img[k] += (can & 0xc00000u) != 0; mem_bad[k] += rzb || pad || wsb;
                 s_cfg++; s_fail += bad; s_dw += cd; s_db += cb;
                 if (bad && printed[k] < 8) {           /* the first 8 failing configs of each kernel */
                     printed[k]++;
-                    printf("  FAIL %s FPCR=%08llx: words differing %zu (%zu bits), ref.c %zu, red zone %zu, ws changed %zu, canary %06x\n",
-                           CUR, (unsigned long long) fpcr, cd, cb, rd, rzb, wsb, can);
+                    printf("  FAIL %s FPCR=%08llx: words differing %zu (%zu bits), ref.c %zu, red zone %zu, pad %zu, ws changed %zu, canary %06x\n",
+                           CUR, (unsigned long long) fpcr, cd, cb, rd, rzb, pad, wsb, can);
                 }
                 /* info runs: ref.c vs A64 kernel outside the ARM32-comparable FPCR */
                 uint64_t ifp = special ? 0 : (pat == 4 || pat == 5 || pat == 7) ? 0x00800000u : (uint64_t) -1;
-                if (ifp != (uint64_t) -1 && rep == 0) {
+                if (ifp != (uint64_t) -1 && rep == 0 && mis == 0) {
                     memcpy(d[0], in, 4 * nw); memcpy(ref, in, 4 * nw);
                     set_fpcr(ifp);
                     run_canary(KF[k][inv], d[0], k == 0 ? (const void *) w[0] : (const void *) n, k == 0 ? (const void *) 0 : w[0], 7);
@@ -358,23 +385,26 @@ int main(int argc, char **argv)
     }
 #ifndef __aarch64__
     if (fclose(DF)) { fprintf(stderr, "cannot write %s\n", argv[1]); return 2; }
-    fprintf(stderr, "xh_x48 ARM32: reference written for %zu configs (2 layouts each); configs with red-zone writes, ws "
-            "changes or layout-dependent output: %zu\n", a32_cfg, a32_bad);
+    fprintf(stderr, "xh_x48 ARM32: reference written for %zu configs (2 layouts each); configs with red-zone or gap "
+            "writes, ws changes or layout-dependent output: %zu\n", a32_cfg, a32_bad);
     return a32_bad != 0;
 #else
     { int extra = fgetc(DF); if (extra != EOF) { printf("the dump of the ARM32 side has trailing data\n"); return 4; } }
     fclose(DF);
-    size_t T = 0, F = 0;
+    size_t T = 0, F = 0, R = 0, Wd = 0, DW = 0, DB = 0;
     for (int k = 0; k < 3; k++) {
         printf("SUMMARY %-4s: %zu configs, %zu kernel runs, %zu words compared with ARM32 (+ ref.c), differing words %zu, "
                "differing bits %zu, configs with ref.c != ARM32 %zu, ABI/FPCR canary %zu, image (v8-v15 high, v24-v31) %zu, "
-               "red zone/ws %zu, failing configs %zu\n", KN[k], cfg[k], runs[k], words[k], dw[k], db[k], refd[k], abi[k], img[k],
+               "red zone/gap/ws %zu, failing configs %zu\n", KN[k], cfg[k], runs[k], words[k], dw[k], db[k], refd[k], abi[k], img[k],
                mem_bad[k], fails[k]);
-        T += cfg[k]; F += fails[k];
+        T += cfg[k]; F += fails[k]; R += runs[k]; Wd += words[k]; DW += dw[k]; DB += db[k];
     }
-    printf("SUMMARY xh_x48: %zu configs, -0 words %zu, NaN words %zu (in the ARM32 outputs), failing configs %zu\n", T, sum_m0, sum_nan, F);
-    printf("SUMMARY info: %zu runs (P2/P6 under FPCR=0, P4/P5/P7 under RMode=RM): A64 != ref.c on non-NaN words in %zu, "
-           "RM runs with any difference %zu\n", info_cfg, info_bad, info_rm);
+    printf("SUMMARY xh_x48: base offset %zu B, %zu configs (x4 %zu, x8 %zu, x8_t %zu), %zu kernel runs, %zu words compared with "
+           "ARM32 (+ ref.c), differing words %zu, differing bits %zu, -0 words %zu, NaN words %zu, failing configs %zu\n",
+           off, T, cfg[0], cfg[1], cfg[2], R, Wd, DW, DB, sum_m0, sum_nan, F);
+    if (mis == 0)
+        printf("SUMMARY info: %zu runs (P2/P6 under FPCR=0, P4/P5/P7 under RMode=RM): A64 != ref.c on non-NaN words in %zu, "
+               "RM runs with any difference %zu\n", info_cfg, info_bad, info_rm);
     return F != 0;
 #endif
 }
