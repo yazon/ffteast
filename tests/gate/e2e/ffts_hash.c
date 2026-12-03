@@ -1,0 +1,467 @@
+/*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+/* ffts_hash.c -- end-to-end hash harness of the gate (stage S6) for the FFTS public API.
+ *
+ * One source, built for ARM32 (qemu-arm), AArch64 (qemu-aarch64 -cpu cortex-a53) and x86-64 (native).
+ * For every (kind, shape, sign, pattern) it fills the input from its own PRNG (splitmix64, seeded from the run key),
+ * runs ffts_execute through the public API, and prints one line:
+ *     <kind> <shape> <sign> <pattern> <hash64> nz=<-0 words> nan=<NaN words> chk=<flags>
+ * hash64 = own 64-bit multiply/xorshift hash of every output word (bit patterns, so +0/-0 and NaN payloads count).
+ * chk flags (any letter = a defect of that build; "-" = clean):
+ *     P plan NULL, G guard words before/after the output overwritten, I input modified (out of place only),
+ *     R a second execute of the same plan gave different bits (state leak, e.g. a kernel writing plan state),
+ *     F (only with -f) the floating-point control register differs after the run from the value the harness set
+ * The PRNG, the hash, the seven input patterns, the kinds c1d ... c1d_ip and the checks are those of the hash files the
+ * gate's reference digests were first taken from; changing any of them changes every hash and is reference drift.
+ *
+ * Kinds (one line per run; 7 patterns x 2 signs per shape unless noted):
+ *     c1d        complex 1-D, N = 2^5 ... 2^20           c1d_small  complex 1-D, N = 2, 4, 8, 16
+ *     bluestein  complex 1-D, 20 sizes 3 ... 10007        c2d        complex 2-D, 14 shapes
+ *     c3d        complex 3-D, 4 shapes                    r1d        real 1-D, N = 2^3 ... 2^20
+ *     r2d        real 2-D, 6 shapes (faults on ARM32 and x86 upstream: run it on AArch64 only)
+ *     c1d_ip     complex 1-D in place, N = 2^5 ... 2^12, patterns 0-2 only (unsupported upstream: wrong results)
+ *     c1d_small_ip, bluestein_ip, r1d_ip, c2d_ip
+ *                in place (ffts_execute(p, buf, buf)) with the shapes, patterns and inputs of c1d_small, bluestein,
+ *                r1d and c2d: the input of each run is seeded from the out-of-place kind's name, so a correct
+ *                in-place transform prints the out-of-place hash. The real buffer holds max(in, out) floats.
+ *
+ * Options (before the kinds; default: every kind):
+ *     -e         error mode: for pattern 0 of every out-of-place run, the error against a double-precision DFT
+ *                computed here (radix-2 FFT for powers of two, direct O(N^2) DFT otherwise, skipped above 5000
+ *                points per non-pow2 axis, and for the inverse real 2-D transform), appended to the line as
+ *                    err=<relRMS> max=<max|err|/peak> f=<formula ratio or -> r=<relative ratio>
+ *                relRMS = ||y - Y||_2 / ||Y||_2; max|err|/peak = max_k |y_k - Y_k| / max_k |Y_k| with the complex
+ *                modulus for complex outputs and the absolute value for real outputs.
+ *                Numeric error bound: complex transforms whose every dimension is a power of two (1-D, 2-D, 3-D;
+ *                N = the product of the dimensions) are gated by the formula
+ *                    f = (relRMS / 2^-24) / (1.0 + 0.15 * log2 N) <= 1;
+ *                all other runs with a reference (Bluestein, real 1-D and 2-D, N-D with a non-pow2 dimension) by
+ *                both relative metrics, r = max(relRMS, max|err|/peak) / 1e-6 <= 1. A run over its bound is marked
+ *                ERR-FAIL and counts as a defect. c1d_ip is reported only ("(in-place, info)"); the other in-place
+ *                kinds are not measured (they are gated by hash equality with their out-of-place kind).
+ *     -o <bytes> place in and out (and the re-execute buffer) <bytes> after a 64-byte boundary; a multiple of 4,
+ *                0 ... 60 (default 0). The guard words follow the output wherever it starts.
+ *     -f 0|fzdn  set the floating-point control register in the harness before the first plan (never in the
+ *                library): 0 = IEEE (FZ = DN = 0, round to nearest), fzdn = flush-to-zero and default NaN.
+ *                AArch64 FPCR, AArch32 FPSCR control bits; refused on other architectures. Adds the F check.
+ *     -z         canonicalise NaNs before hashing: every NaN word is hashed as 0x7fc00000 (nan= still counts them)
+ *     -s         special-value patterns instead of patterns 0-6, printed as s0-s6 (no error mode):
+ *                s0 uniform x 2^-120 (results near and below the smallest normal), s1 random subnormals,
+ *                s2 a quiet NaN with payload in a uniform background, s3 a signalling NaN likewise, s4 two quiet
+ *                NaNs with different payloads, s5 +Inf and -Inf, s6 uniform x 2^126 (overflow to Inf, then NaN)
+ * Exit status: 0 no defect, 1 a defect (a chk flag or ERR-FAIL), 2 usage. The last line is
+ *     END ffts_hash defects=<n>
+ * Input patterns: 0 uniform [-1,1)  1 narrow exponents +-[1,2)  2 exact small {+-0,+-0.5,+-1,+-1.5,+-2} (exact
+ *     cancellations -> signed zeros)  3 sparse: 95 % +-0 (random sign), 5 % uniform  4 impulse: +0 background,
+ *     one random element = 1  5 impulse at 0 on a -0 background, element = (1,-1)  6 wide: +-2^[-20,20]
+ * Planted defects for the gate's negative controls (compile-time only; never in a normal build):
+ *     -DFFTS_HASH_PLANT_STOP=<n>  stop cleanly (exit 0) after n runs
+ *     -DFFTS_HASH_PLANT_ERROR     the error mode sees every output word multiplied by (1 + 2^-19)
+ */
+#include <ffts.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define NPAT 7
+#define GUARD_FLOATS 64           /* 256 bytes of guard before and after the output */
+#define GUARD_WORD 0xA5C3E1F7u
+#define EPS24 5.9604644775390625e-08   /* 2^-24 */
+#define REL_BOUND 1e-6
+
+static uint64_t sm_state;
+static uint64_t sm_next(void)
+{
+    uint64_t z = (sm_state += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+static uint64_t key_hash(const char *s, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
+{
+    uint64_t h = 0x243F6A8885A308D3ull;
+    while (*s) h = (h ^ (unsigned char) *s++) * 0x100000001B3ull;
+    h = (h ^ a) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    h = (h ^ b) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    h = (h ^ c) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    h = (h ^ d) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    return h;
+}
+static float uni(void) { return (float) ((int64_t) (sm_next() >> 40) - (1 << 23)) / (float) (1 << 23); } /* [-1,1) exact */
+static float fbits(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+static uint32_t ubits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+static float gen_value(int pat, size_t i, size_t pos_impulse)
+{
+    uint64_t r;
+    switch (pat) {
+    case 0: return uni();
+    case 1: r = sm_next(); return fbits((uint32_t) ((r >> 63) << 31) | (127u << 23) | (uint32_t) (r & 0x7FFFFF));
+    case 2: { static const float v[5] = { 0.0f, 0.5f, 1.0f, 1.5f, 2.0f }; r = sm_next();
+              float x = v[(r >> 8) % 5]; return (r & 1) ? -x : x; }
+    case 3: r = sm_next(); if ((r >> 32) % 100 < 95) return (r & 1) ? -0.0f : 0.0f; return uni();
+    case 4: return i == pos_impulse ? 1.0f : 0.0f;
+    case 5: if (i == 0) return 1.0f; if (i == 1) return -1.0f; return -0.0f;
+    case 6: { r = sm_next(); int e = (int) ((r >> 32) % 41) - 20;
+              return fbits((uint32_t) ((r >> 63) << 31) | (uint32_t) (127 + e) << 23 | (uint32_t) (r & 0x7FFFFF)); }
+    }
+    return 0.0f;
+}
+
+/* special-value patterns (-s); pos/pos2 are two input positions drawn from the run key */
+static float gen_special(int pat, size_t i, size_t pos, size_t pos2)
+{
+    uint64_t r;
+    switch (pat) {
+    case 0: return uni() * 0x1p-120f;
+    case 1: r = sm_next(); return fbits((uint32_t) ((r >> 63) << 31) | (uint32_t) (r & 0x7FFFFF));
+    case 2: { float x = uni(); return i == pos ? fbits(0x7FC12345u) : x; }
+    case 3: { float x = uni(); return i == pos ? fbits(0x7F812345u) : x; }
+    case 4: { float x = uni(); return i == pos ? fbits(0x7FC11111u) : i == pos2 ? fbits(0xFFC22222u) : x; }
+    case 5: { float x = uni(); return i == pos ? fbits(0x7F800000u) : i == pos2 ? fbits(0xFF800000u) : x; }
+    case 6: return uni() * 0x1p126f;
+    }
+    return 0.0f;
+}
+
+static void *amalloc(size_t bytes)
+{
+    void *p = NULL;
+    if (posix_memalign(&p, 64, bytes)) return NULL;
+    return p;
+}
+
+/* ---------------- floating-point control register (-f) ---------------- */
+static int fp_set = 0;
+static uint64_t fp_want;
+#if defined(__aarch64__)
+static uint64_t fp_get(void) { uint64_t v; __asm__ __volatile__("mrs %0, fpcr" : "=r"(v)); return v; }
+static int fp_put(uint64_t v) { __asm__ __volatile__("msr fpcr, %0" : : "r"(v)); return 0; }
+#define FP_FZ (1ull << 24)
+#define FP_DN (1ull << 25)
+#define FP_MASK (~0ull)
+#elif defined(__arm__) && (defined(__ARM_FP) || defined(__VFP_FP__)) && !defined(__SOFTFP__)
+/* FPSCR also holds the condition flags and the cumulative exception bits; only the control bits are compared */
+static uint64_t fp_get(void) { uint32_t v; __asm__ __volatile__("vmrs %0, fpscr" : "=r"(v)); return v; }
+static int fp_put(uint64_t v)
+{
+    uint32_t cur, w;
+    __asm__ __volatile__("vmrs %0, fpscr" : "=r"(cur));
+    w = (cur & ~0x07FFFF00u) | (uint32_t) v;
+    __asm__ __volatile__("vmsr fpscr, %0" : : "r"(w));
+    return 0;
+}
+#define FP_FZ (1ull << 24)
+#define FP_DN (1ull << 25)
+#define FP_MASK 0x07FFFF00ull
+#else
+static uint64_t fp_get(void) { return 0; }
+static int fp_put(uint64_t v) { (void) v; return -1; }
+#define FP_FZ 0
+#define FP_DN 0
+#define FP_MASK 0
+#endif
+
+/* ---------------- double-precision reference (independent of FFTS) ---------------- */
+static int is_pow2(size_t n) { return n && !(n & (n - 1)); }
+/* in-place complex transform of x[0..n) with stride 1, sign s, unnormalised */
+static int dft1(double *x, size_t n, int s)
+{
+    size_t i, j, k, m;
+    if (is_pow2(n)) {
+        for (i = 1, j = 0; i < n; i++) {           /* bit reversal */
+            size_t bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) { double t;
+                t = x[2*i]; x[2*i] = x[2*j]; x[2*j] = t; t = x[2*i+1]; x[2*i+1] = x[2*j+1]; x[2*j+1] = t; }
+        }
+        for (m = 2; m <= n; m <<= 1) {
+            for (k = 0; k < m / 2; k++) {
+                double a = s * 2.0 * M_PI * (double) k / (double) m, wr = cos(a), wi = sin(a);
+                for (i = k; i < n; i += m) {
+                    size_t q = i + m / 2;
+                    double tr = x[2*q] * wr - x[2*q+1] * wi, ti = x[2*q] * wi + x[2*q+1] * wr;
+                    x[2*q] = x[2*i] - tr; x[2*q+1] = x[2*i+1] - ti; x[2*i] += tr; x[2*i+1] += ti;
+                }
+            }
+        }
+        return 0;
+    }
+    if (n > 5000) return -1;
+    {
+        double *y = calloc(2 * n, sizeof(double)), *c = malloc(n * sizeof(double)), *sn = malloc(n * sizeof(double));
+        for (k = 0; k < n; k++) { double a = s * 2.0 * M_PI * (double) k / (double) n; c[k] = cos(a); sn[k] = sin(a); }
+        for (k = 0; k < n; k++) {
+            double re = 0, im = 0; size_t idx = 0;
+            for (j = 0; j < n; j++) {
+                re += x[2*j] * c[idx] - x[2*j+1] * sn[idx]; im += x[2*j] * sn[idx] + x[2*j+1] * c[idx];
+                idx += k; if (idx >= n) idx -= n;
+            }
+            y[2*k] = re; y[2*k+1] = im;
+        }
+        memcpy(x, y, 2 * n * sizeof(double)); free(y); free(c); free(sn);
+        return 0;
+    }
+}
+/* complex N-D transform, row-major (last dimension contiguous) */
+static int dftnd(double *x, int rank, const size_t *Ns, int s)
+{
+    size_t total = 1, d, i, j, k;
+    for (d = 0; d < (size_t) rank; d++) total *= Ns[d];
+    for (d = 0; d < (size_t) rank; d++) {
+        size_t n = Ns[d], stride = 1, outer;
+        for (k = d + 1; k < (size_t) rank; k++) stride *= Ns[k];
+        outer = total / (n * stride);
+        double *line = malloc(2 * n * sizeof(double));
+        for (i = 0; i < outer; i++)
+            for (j = 0; j < stride; j++) {
+                double *base = x + 2 * (i * n * stride + j);
+                for (k = 0; k < n; k++) { line[2*k] = base[2*k*stride]; line[2*k+1] = base[2*k*stride+1]; }
+                if (dft1(line, n, s)) { free(line); return -1; }
+                for (k = 0; k < n; k++) { base[2*k*stride] = line[2*k]; base[2*k*stride+1] = line[2*k+1]; }
+            }
+        free(line);
+    }
+    return 0;
+}
+
+/* ---------------- error accumulation ---------------- */
+struct errsum { double num, den, emax2, pmax2; };
+#ifdef FFTS_HASH_PLANT_ERROR
+#define OUTV(v) ((double) (v) * (1.0 + 0x1p-19))
+#else
+#define OUTV(v) ((double) (v))
+#endif
+/* one output element: y (re, im) against the reference (xr, xi); im = 0 for real outputs. The sums are formed in the
+ * order of the original error mode (word by word for complex outputs, per element for the real forward transform),
+ * so that its relRMS values are reproduced exactly. */
+static void err_add(struct errsum *s, int per_word, double yr, double yi, double xr, double xi)
+{
+    double er = yr - xr, ei = yi - xi, e2 = er * er + ei * ei, p2 = xr * xr + xi * xi;
+    if (per_word) { s->num += er * er; s->num += ei * ei; s->den += xr * xr; s->den += xi * xi; }
+    else { s->num += e2; s->den += p2; }
+    if (s->emax2 == s->emax2 && !(e2 <= s->emax2)) s->emax2 = e2;   /* a NaN error sticks */
+    if (p2 > s->pmax2) s->pmax2 = p2;
+}
+
+/* ---------------- one run ---------------- */
+#define NKINDS 12
+static const char *kinds[NKINDS] = { "c1d", "c1d_small", "bluestein", "c2d", "c3d", "r1d", "r2d", "c1d_ip",
+                                     "c1d_small_ip", "bluestein_ip", "r1d_ip", "c2d_ip" };
+/* the out-of-place kind whose shapes, inputs and semantics an in-place kind repeats (itself for kinds 0-7) */
+static const int base_kind[NKINDS] = { 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 5, 3 };
+static int errmode = 0, special = 0, canon = 0, nfail = 0;
+static size_t offset = 0;
+static long nruns = 0;
+static double worst_err[NKINDS], worst_max[NKINDS], worst_f[NKINDS], worst_r[NKINDS];
+
+static uint64_t hash_words(const float *o, size_t n, size_t *nz, size_t *nn)
+{
+    uint64_t h = 0x6A09E667F3BCC909ull ^ n;
+    size_t i;
+    *nz = *nn = 0;
+    for (i = 0; i < n; i++) {
+        uint32_t u = ubits(o[i]);
+        if (u == 0x80000000u) (*nz)++;
+        if ((u & 0x7F800000u) == 0x7F800000u && (u & 0x7FFFFFu)) { (*nn)++; if (canon) u = 0x7FC00000u; }
+        h ^= u; h *= 0xFF51AFD7ED558CCDull; h ^= h >> 32;
+    }
+    h ^= h >> 33; h *= 0xC4CEB9FE1A85EC53ull; h ^= h >> 33;
+    return h;
+}
+
+static void worst(double *w, double v) { if (w[0] == w[0] && !(v <= w[0])) w[0] = v; }   /* a NaN sticks */
+
+/* kind index kx; rank/Ns shape; sign; input pattern */
+static void run(int kx, int rank, size_t *Ns, int sign, int pat)
+{
+    const char *kind = kinds[kx];
+    int bk = base_kind[kx];
+    int real = (bk == 5 || bk == 6), inplace = (kx >= 7);
+    /* c1d_ip keeps its own seed (its hashes predate the other in-place kinds); those repeat their base kind's input */
+    const char *seed_name = kx >= 8 ? kinds[bk] : kind;
+    size_t total = 1, half_last, nin, nout, i, d, gstart, lead = GUARD_FLOATS + offset / 4;
+    char shape[64], patname[8]; int sl = 0;
+    for (d = 0; d < (size_t) rank; d++) { total *= Ns[d]; sl += snprintf(shape + sl, sizeof shape - sl, d ? "x%zu" : "%zu", Ns[d]); }
+    if (special) snprintf(patname, sizeof patname, "s%d", pat); else snprintf(patname, sizeof patname, "%d", pat);
+    half_last = Ns[rank - 1] / 2 + 1;
+    /* float counts */
+    if (!real) nin = nout = 2 * total;
+    else {
+        size_t cplx = total / Ns[rank - 1] * half_last;
+        if (sign < 0) { nin = total; nout = 2 * cplx; } else { nin = 2 * cplx; nout = total; }
+    }
+    sm_state = key_hash(seed_name, total, (uint64_t) (sign + 2), (uint64_t) (special ? 0x100 + pat : pat), Ns[0]);
+    size_t pos = (size_t) (sm_next() % nin), pos2 = 0;
+    if (special) { pos2 = (size_t) (sm_next() % nin); if (pos2 == pos) pos2 = (pos + 1) % nin; }
+    float *ibase = amalloc(nin * 4 + 64), *in_copy = amalloc(nin * 4 + 64), *in = (float *) ((char *) ibase + offset);
+    size_t obytes = (nout > nin ? nout : nin) * 4;
+    float *obase = amalloc(obytes + 2 * GUARD_FLOATS * 4 + 64), *out = obase + lead;
+    float *o2base = amalloc(obytes + 64), *out2 = (float *) ((char *) o2base + offset);
+    for (i = 0; i < nin; i++) in[i] = special ? gen_special(pat, i, pos, pos2) : gen_value(pat, i, pos);
+    if (real && sign > 0) {                    /* complex-to-real input: zero imag of DC and Nyquist in every row */
+        size_t rows = total / Ns[rank - 1];
+        for (i = 0; i < rows; i++) { in[2 * (i * half_last) + 1] = 0.0f; in[2 * (i * half_last + half_last - 1) + 1] = 0.0f; }
+    }
+    memcpy(in_copy, in, nin * 4);
+    for (i = 0; i < lead; i++) { obase[i] = fbits(GUARD_WORD); }
+    for (i = 0; i < obytes / 4 + GUARD_FLOATS; i++) out[i] = fbits(GUARD_WORD);
+
+    ffts_plan_t *p;
+    if (!real) p = rank == 1 ? ffts_init_1d(Ns[0], sign) : rank == 2 ? ffts_init_2d(Ns[0], Ns[1], sign) : ffts_init_nd(rank, Ns, sign);
+    else p = rank == 1 ? ffts_init_1d_real(Ns[0], sign) : ffts_init_2d_real(Ns[0], Ns[1], sign);
+    char chk[8]; int cl = 0;
+    nruns++;
+    if (!p) {
+        printf("%s %s %+d %s plan-NULL nz=0 nan=0 chk=P\n", kind, shape, sign, patname);
+        nfail++;
+        free(ibase); free(in_copy); free(obase); free(o2base);
+        fflush(stdout); return;
+    }
+    if (inplace) { memcpy(out, in, nin * 4); ffts_execute(p, out, out); }
+    else ffts_execute(p, in, out);
+    for (i = 0; i < lead; i++) if (ubits(obase[i]) != GUARD_WORD) break;
+    int gbad = i != lead;
+    gstart = inplace ? obytes / 4 : nout;      /* in place, the buffer itself ends at max(in, out) */
+    for (i = gstart; i < gstart + GUARD_FLOATS; i++) if (ubits(out[i]) != GUARD_WORD) { gbad = 1; break; }
+    if (gbad) chk[cl++] = 'G';
+    if (!inplace && memcmp(in, in_copy, nin * 4)) chk[cl++] = 'I';
+    /* rerun: same plan, fresh output buffer */
+    if (inplace) { memcpy(out2, in_copy, nin * 4); ffts_execute(p, out2, out2); }
+    else { memcpy(in, in_copy, nin * 4); ffts_execute(p, in, out2); }
+    if (memcmp(out, out2, nout * 4)) chk[cl++] = 'R';
+    if (fp_set && (fp_get() & FP_MASK) != fp_want) chk[cl++] = 'F';
+    if (!cl) chk[cl++] = '-';
+    chk[cl] = 0;
+    size_t nz, nn;
+    uint64_t h = hash_words(out, nout, &nz, &nn);
+    printf("%s %s %+d %s %016llx nz=%zu nan=%zu chk=%s", kind, shape, sign, patname, (unsigned long long) h, nz, nn, chk);
+    if (chk[0] != '-') nfail++;
+
+    if (errmode && !special && pat == 0 && kx <= 7) {
+        /* double reference on the same input */
+        size_t ctot = total;
+        double *x = calloc(2 * ctot, sizeof(double));
+        int ok = 0, pow2 = !real;
+        struct errsum es = { 0, 0, 0, 0 };
+        for (d = 0; d < (size_t) rank; d++) pow2 = pow2 && is_pow2(Ns[d]);
+        if (!real) {
+            for (i = 0; i < 2 * ctot; i++) x[i] = in_copy[i];
+            ok = dftnd(x, rank, Ns, sign) == 0;
+            if (ok) for (i = 0; i < ctot; i++) err_add(&es, 1, OUTV(out[2*i]), OUTV(out[2*i+1]), x[2*i], x[2*i+1]);
+        } else if (sign < 0) {
+            for (i = 0; i < ctot; i++) x[2*i] = in_copy[i];
+            ok = dftnd(x, rank, Ns, sign) == 0;
+            size_t rows = total / Ns[rank - 1], last = Ns[rank - 1];
+            if (ok) for (i = 0; i < rows; i++) for (d = 0; d < half_last; d++)
+                err_add(&es, 0, OUTV(out[2*(i*half_last+d)]), OUTV(out[2*(i*half_last+d)+1]), x[2*(i*last+d)], x[2*(i*last+d)+1]);
+        } else if (rank == 1) {                 /* 1-D complex-to-real: rebuild the Hermitian spectrum */
+            size_t n = Ns[0];
+            for (d = 0; d < half_last; d++) { x[2*d] = in_copy[2*d]; x[2*d+1] = in_copy[2*d+1]; }
+            for (d = 1; d < n / 2; d++) { x[2*(n-d)] = in_copy[2*d]; x[2*(n-d)+1] = -in_copy[2*d+1]; }
+            ok = dft1(x, n, +1) == 0;
+            if (ok) for (i = 0; i < n; i++) err_add(&es, 1, OUTV(out[i]), 0.0, x[2*i], 0.0);
+        }
+        if (ok && es.den > 0) {
+            double rel = sqrt(es.num / es.den), mx = sqrt(es.emax2 / es.pmax2);
+            double r = (mx > rel || mx != mx ? mx : rel) / REL_BOUND, f = -1.0, gate;
+            if (pow2) f = rel / EPS24 / (1.0 + 0.15 * log2((double) total));
+            gate = pow2 ? f : r;
+            worst(&worst_err[kx], rel); worst(&worst_max[kx], mx); worst(&worst_r[kx], r);
+            if (pow2) worst(&worst_f[kx], f);
+            int bad = !(gate <= 1.0);             /* a NaN error counts as a failure */
+            printf(" err=%.3e max=%.3e", rel, mx);
+            if (pow2) printf(" f=%.3f", f); else printf(" f=-");
+            printf(" r=%.3f", r);
+            if (bad) printf(inplace ? " (in-place, info)" : " ERR-FAIL");
+            if (bad && !inplace) nfail++;
+        } else printf(" err=-");
+        free(x);
+    }
+    printf("\n");
+    fflush(stdout);
+    ffts_free(p);
+    free(ibase); free(in_copy); free(obase); free(o2base);
+#ifdef FFTS_HASH_PLANT_STOP
+    if (nruns >= FFTS_HASH_PLANT_STOP) { printf("END ffts_hash defects=0\n"); fflush(stdout); exit(0); }
+#endif
+}
+
+static int want(int argc, char **argv, int first, const char *k)
+{
+    int i, any = 0;
+    for (i = first; i < argc; i++) { any = 1; if (!strcmp(argv[i], k)) return 1; }
+    return !any;
+}
+
+static int usage(void)
+{
+    fprintf(stderr, "usage: ffts_hash [-e] [-o <bytes>] [-f 0|fzdn] [-z] [-s] [kind ...]\n"
+                    "kinds: c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip c1d_small_ip bluestein_ip r1d_ip c2d_ip\n");
+    return 2;
+}
+
+int main(int argc, char **argv)
+{
+    int a = 1, s, pat, i, k;
+    size_t Ns[3];
+    static const size_t bs[] = { 3, 5, 6, 7, 11, 12, 24, 31, 48, 100, 127, 129, 243, 500, 1000, 1023, 1025, 3000, 4097, 10007 };
+    static const size_t d2[][2] = { {8,8}, {8,32}, {32,8}, {16,64}, {64,16}, {64,64}, {128,32}, {32,256}, {256,256},
+                                    {512,64}, {16,1024}, {24,16}, {16,40}, {40,24} };
+    static const size_t d3[][3] = { {8,8,8}, {8,16,32}, {32,16,8}, {16,16,64} };
+    static const size_t r2[][2] = { {8,8}, {16,32}, {32,16}, {64,64}, {8,256}, {256,64} };
+    for (; a < argc && argv[a][0] == '-'; a++) {
+        if (!strcmp(argv[a], "-e")) errmode = 1;
+        else if (!strcmp(argv[a], "-z")) canon = 1;
+        else if (!strcmp(argv[a], "-s")) special = 1;
+        else if (!strcmp(argv[a], "-o") && a + 1 < argc) {
+            char *end; long v = strtol(argv[++a], &end, 10);
+            if (*end || v < 0 || v > 60 || v % 4) return usage();
+            offset = (size_t) v;
+        } else if (!strcmp(argv[a], "-f") && a + 1 < argc) {
+            a++;
+            if (!strcmp(argv[a], "0")) fp_want = 0;
+            else if (!strcmp(argv[a], "fzdn")) fp_want = FP_FZ | FP_DN;
+            else return usage();
+            if (fp_put(fp_want)) { fprintf(stderr, "ffts_hash: -f is not supported on this architecture\n"); return 2; }
+            if ((fp_get() & FP_MASK) != fp_want) { fprintf(stderr, "ffts_hash: the control register did not take the value\n"); return 2; }
+            fp_set = 1;
+        } else return usage();
+    }
+    for (i = a; i < argc; i++) {
+        for (k = 0; k < NKINDS; k++) if (!strcmp(argv[i], kinds[k])) break;
+        if (k == NKINDS) return usage();
+    }
+    for (s = -1; s <= 1; s += 2) {
+        for (k = 0; k < NKINDS; k++) {
+            if (!want(argc, argv, a, kinds[k])) continue;
+            switch (base_kind[k]) {
+            case 0: for (i = 5; i <= 20; i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = (size_t) 1 << i; run(k, 1, Ns, s, pat); } break;
+            case 1: for (i = 1; i <= 4; i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = (size_t) 1 << i; run(k, 1, Ns, s, pat); } break;
+            case 2: for (i = 0; i < (int) (sizeof bs / sizeof bs[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = bs[i]; run(k, 1, Ns, s, pat); } break;
+            case 3: for (i = 0; i < (int) (sizeof d2 / sizeof d2[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = d2[i][0]; Ns[1] = d2[i][1]; run(k, 2, Ns, s, pat); } break;
+            case 4: for (i = 0; i < 4; i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = d3[i][0]; Ns[1] = d3[i][1]; Ns[2] = d3[i][2]; run(k, 3, Ns, s, pat); } break;
+            case 5: for (i = 3; i <= 20; i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = (size_t) 1 << i; run(k, 1, Ns, s, pat); } break;
+            case 6: for (i = 0; i < 6; i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = r2[i][0]; Ns[1] = r2[i][1]; run(k, 2, Ns, s, pat); } break;
+            case 7: for (i = 5; i <= 12; i++) for (pat = 0; pat < 3; pat++) { Ns[0] = (size_t) 1 << i; run(k, 1, Ns, s, pat); } break;
+            }
+        }
+    }
+    if (errmode) {
+        printf("ERRSUMMARY");
+        for (k = 0; k <= 7; k++)
+            if (want(argc, argv, a, kinds[k])) {
+                printf(" %s=%.3e/%.3e/", kinds[k], worst_err[k], worst_max[k]);
+                if (worst_f[k] > 0) printf("%.3f", worst_f[k]); else printf("-");
+                printf("/%.3f", worst_r[k]);
+            }
+        printf("\n");
+    }
+    printf("END ffts_hash defects=%d\n", nfail);
+    return nfail ? 1 : 0;
+}
