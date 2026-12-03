@@ -1,21 +1,38 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
-"""static_check_eo.py -- independent static ABI/hygiene scan of an AArch64 object (`objdump -d --no-show-raw-insn`
-text), written for the e/o kernels.
-usage: static_check_eo.py <objdump.txt> <offsets.txt> [expect=FIELD,FIELD,...] [dsplit]
-  offsets.txt: lines "field offset" (offsetof of the real struct _ffts_plan_t, e.g. printed by a small C program).
+"""static_check_eo.py -- independent static ABI/hygiene scan of an assembled AArch64 object (`objdump -d
+--no-show-raw-insn` text, and with obj= the object itself), written for the e/o kernels.
+usage: static_check_eo.py <objdump.txt> <offsets.txt> [expect=FIELD,FIELD,...] [dsplit] [sp=N] [obj=FILE] [readelf=CMD]
+  offsets.txt: lines "field offset" (the plan field offsets the kernels read, e.g. the FFTS_PLAN_* values of
+               src/ffts_asm_offsets.h, or offsetof of the real struct _ffts_plan_t).
   expect=...  the set of plan fields each function must load (exactly; e.g. e must never load oe_ws);
-  dsplit      every vector operand must be 64-bit (.2s/.8b or a d register): no .4s/.2d/.16b/q operand.
+  dsplit      every vector operand must be 64-bit (.2s/.8b or a d register): no .4s/.2d/.16b/q operand; and every
+              FP instruction operates on .2s vectors only: no scalar and no by-element form;
+  sp=N        the only SP adjustments are -N and +N, and they balance (one frame of N bytes);
+  obj=FILE    ELF checks of the object itself (readelf=CMD, default aarch64-linux-gnu-readelf): every global symbol
+              is a FUNC GLOBAL HIDDEN with a non-zero size, and every function is one; .note.GNU-stack present; no
+              relocations in .text; a 'bti c' landing pad is the first instruction of every function exactly when
+              the object carries the GNU property note with BTI (src/neon64_asm.h emits both under
+              -mbranch-protection), and there is no other bti.
 Per function: instruction count; forbidden mnemonics (fused FP, msr/mrs, any system-register access);
-x18/w18 use; callee-saved registers written (x19-x29, x30, d8-d15 low halves) and whether each is saved
-before its first write and restored on every ret path (straight-line scan: these kernels have a single ret);
-SP arithmetic (must be multiples of 16); plan loads [x0, #imm] mapped to field names via offsetof.
+x18/w18 use; x0 (the plan pointer) neither written nor used outside a memory operand; callee-saved registers
+written (x19-x29, x30, d8-d15 low halves): each d8-d15 that is written is stored before its first write, and its
+last write is the reload from the stack (straight-line scan: these kernels have a single ret, at the end);
+SP adjustments (multiples of 16, or exactly sp=N); plan loads ldr/ldp [x0, #imm] mapped to field names via
+offsets.txt, and no other access through x0.
 Exit 1 on any violation."""
-import re, sys
+import re, subprocess, sys
 dis, offs = sys.argv[1], sys.argv[2]
-expect = next((set(a[7:].split(',')) for a in sys.argv[3:] if a.startswith('expect=')), None)
-dsplit = 'dsplit' in sys.argv[3:]
+opts = sys.argv[3:]
+expect = next((set(a[7:].split(',')) for a in opts if a.startswith('expect=')), None)
+dsplit = 'dsplit' in opts
+sp_frame = next((int(a[3:]) for a in opts if a.startswith('sp=')), None)
+obj = next((a[4:] for a in opts if a.startswith('obj=')), None)
+readelf = next((a[8:] for a in opts if a.startswith('readelf=')), 'aarch64-linux-gnu-readelf')
+for a in opts:
+    if not (a.startswith(('expect=', 'sp=', 'obj=', 'readelf=')) or a == 'dsplit'):
+        sys.exit('static_check_eo.py: unknown option %r' % a)
 field_at = {}
 for l in open(offs):
     f, o = l.split()
@@ -27,29 +44,54 @@ for l in open(dis):
     m = re.match(r'^\s+[0-9a-f]+:\s+(\S+)\s*(.*)$', l)
     if m and cur: funcs[cur].append((m.group(1), m.group(2).split('//')[0].strip()))
 FUSED = {'fmla', 'fmls', 'fmadd', 'fmsub', 'fnmadd', 'fnmsub', 'fmlal', 'fmlsl', 'fcmla', 'fcadd'}
+SYSREG = {'msr', 'mrs', 'sys', 'sysl'}
 bad = 0
+elf_viol = []
+bti_note = False
+if obj is not None:
+    def readelf_out(*args):
+        return subprocess.run([readelf, *args, obj], capture_output=True, text=True, check=True).stdout
+    gsyms = {}
+    for l in readelf_out('-sW').split('\n'):
+        p = l.split()
+        if len(p) >= 8 and p[0].endswith(':') and p[4] == 'GLOBAL' and p[6] != 'UND':
+            gsyms[p[7]] = (p[3], p[5], int(p[2]))
+    for name, (typ, vis, size) in sorted(gsyms.items()):
+        if (typ, vis) != ('FUNC', 'HIDDEN') or size == 0:
+            elf_viol.append('%s: global symbol %s %s with size %d, not a FUNC GLOBAL HIDDEN with a size' % (name, typ, vis, size))
+    for fn in funcs:
+        if fn not in gsyms:
+            elf_viol.append('%s: not a global symbol (only FUNC GLOBAL HIDDEN functions may be defined)' % fn)
+    secs = readelf_out('-SW')
+    if '.note.GNU-stack' not in secs: elf_viol.append('no .note.GNU-stack section')
+    if '.rela.text' in secs: elf_viol.append('relocations in .text')
+    bti_note = re.search(r'AArch64 feature: BTI\b', readelf_out('-nW')) is not None
 def vreg_num(tok):
     m = re.match(r'^[vqdsbh](\d+)', tok)
     return int(m.group(1)) if m else None
 for fn, ins in funcs.items():
     viol = []
-    written_x, written_v, saved, restored = set(), set(), set(), set()
-    sp_ops, plan_loads = [], []
-    first_write = {}
+    pad = bool(ins) and ins[0] == ('bti', 'c')
+    if pad: ins = ins[1:]
+    if obj is not None:
+        if bti_note and not pad: viol.append('no bti c landing pad, but the object carries the BTI property note')
+        if pad and not bti_note: viol.append('bti c landing pad without the BTI property note')
+    written_x, written_v, saved = set(), set(), set()
+    sp_ops, sp_adj, plan_loads = [], [], []
+    first_write, last_is_reload = {}, {}
     for i, (mn, ops) in enumerate(ins):
         toks = [t.strip() for t in re.split(r',(?![^\[]*\])(?![^{]*\})', ops)] if ops else []
+        if mn == 'bti': viol.append(f'bti outside the function entry: {mn} {ops}')
         if mn in FUSED: viol.append(f'fused op: {mn} {ops}')
-        if mn in ('msr', 'mrs'): viol.append(f'system register access: {mn} {ops}')
+        if mn in SYSREG: viol.append(f'system register access: {mn} {ops}')
         if re.search(r'\b[xw]18\b', ops): viol.append(f'x18 used: {mn} {ops}')
         # stores of callee-saved FP regs (prologue saves)
         if mn in ('stp', 'str') and toks and re.match(r'^d(\d+)$', toks[0]):
             for t in toks[:2 if mn == 'stp' else 1]:
                 n = vreg_num(t)
                 if n is not None and 8 <= n <= 15 and n not in first_write: saved.add(n)
-        if mn in ('ldp', 'ldr') and toks and re.match(r'^d(\d+)$', toks[0]):
-            for t in toks[:2 if mn == 'ldp' else 1]:
-                n = vreg_num(t)
-                if n is not None: restored.add(n)
+        reload = mn in ('ldp', 'ldr') and bool(toks) and re.match(r'^d(\d+)$', toks[0]) is not None \
+            and re.search(r'\[sp\b', ops) is not None
         # destination registers
         dests = []
         if mn.startswith('st') or mn in ('cmp', 'cmn', 'tst', 'b', 'ret', 'nop') or mn.startswith('b.') or mn in ('cbz', 'cbnz'):
@@ -70,34 +112,64 @@ for fn, ins in funcs.items():
             d = d.split('.')[0].split('[')[0]
             if d == 'sp':
                 sp_ops.append(f'{mn} {ops}')
+                m3 = re.search(r'\[sp, #(-?\d+)\]!', ops) or re.search(r'\[sp\], #(-?\d+)', ops)
+                if m3: sp_adj.append(int(m3.group(1)))
+                elif mn in ('add', 'sub') and re.match(r'^sp, sp, #(\d+)$', ops):
+                    sp_adj.append(int(ops.split('#')[1]) * (1 if mn == 'add' else -1))
+                else: sp_adj.append(None)
             elif re.match(r'^[xw]\d+$', d):
                 n = int(d[1:]); written_x.add(n); first_write.setdefault(('x', n), i)
             elif re.match(r'^[vqdsbh]\d+$', d):
                 n = int(d[1:]); written_v.add(n); first_write.setdefault(n, i)
-        m4 = re.match(r'^\[x0(?:, #(\d+))?\]$', toks[1] if mn == 'ldr' and len(toks) > 1 else '')
-        if m4: plan_loads.append((toks[0], int(m4.group(1) or 0)))
+                last_is_reload[n] = reload
+        # the plan pointer x0: read only through ldr/ldp [x0, #imm], never written or copied
+        outside = re.sub(r'\[[^\]]*\]', '', ops)
+        if re.search(r'\b[xw]0\b', outside): viol.append(f'plan pointer x0 used outside a memory operand: {mn} {ops}')
+        if re.search(r'\[x0\b', ops):
+            m4 = re.search(r'\[x0(?:, #(\d+))?\]$', ops)
+            if mn == 'ldr' and m4 and re.match(r'^x\d+$', toks[0]):
+                plan_loads.append(int(m4.group(1) or 0))
+            elif mn == 'ldp' and m4 and re.match(r'^x\d+$', toks[0]) and re.match(r'^x\d+$', toks[1]):
+                plan_loads += [int(m4.group(1) or 0), int(m4.group(1) or 0) + 8]
+            else:
+                viol.append(f'access through the plan pointer other than a 64-bit ldr/ldp: {mn} {ops}')
     cs_x = sorted(n for n in written_x if 19 <= n <= 30)
     cs_v = sorted(n for n in written_v if 8 <= n <= 15)
-    unsaved = [n for n in cs_v if n not in saved or n not in restored]
+    unsaved = [n for n in cs_v if n not in saved or not last_is_reload.get(n)]
+    if 0 in written_x: viol.append('plan pointer x0 written')
     if cs_x: viol.append(f'callee-saved GPRs written: {cs_x}')
     if unsaved: viol.append(f'callee-saved d-regs written without save/restore: {unsaved}')
-    sp_bad = []
-    for s in sp_ops:
-        for imm in re.findall(r'#(-?\d+)', s):
-            if int(imm) % 16: sp_bad.append(s)
-    if sp_bad: viol.append(f'SP adjustment not a multiple of 16: {sp_bad}')
-    pl = sorted(set((o, field_at.get(o, '??')) for _, o in plan_loads))
+    if sp_frame is None:
+        sp_bad = [s for s, a in zip(sp_ops, sp_adj) if a is None or a % 16]
+        if sp_bad: viol.append(f'SP adjustment not a multiple of 16: {sp_bad}')
+    else:
+        sp_bad = [s for s, a in zip(sp_ops, sp_adj) if a is None or abs(a) != sp_frame]
+        if sp_bad: viol.append(f'SP adjustment other than -{sp_frame}/+{sp_frame}: {sp_bad}')
+        elif sum(sp_adj): viol.append(f'SP adjustments do not balance: {sp_adj}')
+    pl = sorted(set((o, field_at.get(o, '??')) for o in plan_loads))
     if any(f == '??' for _, f in pl): viol.append(f'plan load at unknown offset: {pl}')
     if expect is not None and set(f for _, f in pl) != expect:
         viol.append(f'plan fields loaded {sorted(set(f for _, f in pl))} != expected {sorted(expect)}')
     wide = [f'{m} {o}' for m, o in ins if re.search(r'\.(4s|2d|16b|8h|4h)\b|\bq\d+\b', o)]
+    fpnot2s = [f'{m} {o}' for m, o in ins if m.startswith('f')
+               and (not o or any(not re.match(r'^v\d+\.2s$', t.strip()) for t in o.split(',')))]
     if dsplit and wide: viol.append(f'128-bit or non-.2s vector operands: {wide[:3]} ({len(wide)})')
-    print(f'{fn}: {len(ins)} instructions (incl. padding nops: {sum(1 for m, _ in ins if m == "nop")})')
+    if dsplit and fpnot2s:
+        viol.append(f'FP instructions with an operand other than a .2s vector (scalar or by-element): {fpnot2s[:3]} ({len(fpnot2s)})')
+    print(f'{fn}: {len(ins)} instructions (incl. padding nops: {sum(1 for m, _ in ins if m == "nop")})'
+          + ('; bti c landing pad' if pad else ''))
     print(f'  GPRs written: {sorted(written_x)}; V regs written: {sorted(written_v)} ({len(written_v)})')
-    print(f'  callee-saved written: x{cs_x or "-"} v{cs_v or "-"}; d-regs saved {sorted(saved) or "-"} restored {sorted(restored) or "-"}')
+    print(f'  callee-saved written: x{cs_x or "-"} v{cs_v or "-"}; d-regs saved {sorted(saved) or "-"}'
+          f' restored last {sorted(n for n in cs_v if last_is_reload.get(n)) or "-"}')
     print(f'  SP writes: {sp_ops or "none"}')
     print(f'  plan loads [x0,#imm]: ' + ', '.join(f'#{o}={f}' for o, f in pl))
-    if dsplit: print(f'  128-bit/non-.2s vector operands: {len(wide)}')
+    if dsplit: print(f'  128-bit/non-.2s vector operands: {len(wide)}; FP instructions not on .2s vectors: {len(fpnot2s)}')
     print(f'  violations: {viol or "none"}')
     bad |= bool(viol)
+if obj is not None:
+    print(f'ELF: {"BTI property note" if bti_note else "no BTI property note"}; violations: {elf_viol or "none"}')
+    bad |= bool(elf_viol)
+if not funcs:
+    print('no function found')
+    bad = 1
 sys.exit(1 if bad else 0)
