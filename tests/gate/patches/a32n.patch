@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Test-only patch for the reference a32n (applied after 0001-ffts_trig-double_t-typo.patch, patch -p1 --fuzz=0): ARM32 config A with
+# the four "#ifdef __ARM_NEON__" blocks of src/ffts_real.c turned off, so that the real-transform post- and
+# pre-processing runs the scalar C path. That path sums in the same order as AArch64 generic C; the inline asm does
+# not. a32n is the real 1-D reference of the AArch64 library; its complex transforms equal a32.
+--- a/src/ffts_real.c
++++ b/src/ffts_real.c
+@@ -93,7 +93,7 @@
+     const int N = (const int) p->N;
+     int i;
+ 
+-#ifdef __ARM_NEON__
++#if 0
+     float *p_buf0 = buf;
+     float *p_buf1 = buf + N - 2;
+     float *p_out = out;
+@@ -109,7 +109,7 @@
+     buf[N + 1] = buf[1];
+ #endif
+ 
+-#ifdef __ARM_NEON__
++#if 0
+     for (i = 0; i < N; i += 4) {
+         __asm__ __volatile__ (
+             "vld1.32 {q8},  [%[pa]]!\n\t"
+@@ -356,7 +356,7 @@
+     const int N = (const int) p->N;
+     int i;
+ 
+-#ifdef __ARM_NEON__
++#if 0
+     float *p_buf0 = in;
+     float *p_buf1 = in + N - 2;
+     float *p_out = buf;
+@@ -365,7 +365,7 @@
+     /* we know this */
+     FFTS_ASSUME(N/2 > 0);
+ 
+-#ifdef __ARM_NEON__
++#if 0
+     for (i = 0; i < N/2; i += 2) {
+         __asm__ __volatile__ (
+             "vld1.32 {q8},  [%[pa]]!\n\t"

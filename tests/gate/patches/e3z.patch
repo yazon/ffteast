@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Test-only patch for the reference e3z (applied after 0001-ffts_trig-double_t-typo.patch, patch -p1 --fuzz=0): AArch64 generic C with
+# ffts_constants_32f[12] and ffts_constants_inv_32f[13] set to -0.0f. With these two signed-zero constants the
+# generic C path produces the zero signs of the ARM32 NEON assembly, so e3z is the special-value reference of
+# the AArch64 NEON build (from the NEON plumbing step on; the patch is checked to apply from now on).
+--- a/src/ffts_static.c
++++ b/src/ffts_static.c
+@@ -186,7 +186,7 @@
+      0.7071067811865475244008443621048490392848359376884740f,
+      0.7071067811865475244008443621048490392848359376884740f,
+ 
+-     0.0f,
++    -0.0f,
+      0.0f,
+     -0.7071067811865475244008443621048490392848359376884740f,
+      0.7071067811865475244008443621048490392848359376884740f
+@@ -231,7 +231,7 @@
+      0.7071067811865475244008443621048490392848359376884740f,
+ 
+      0.0f,
+-     0.0f,
++    -0.0f,
+      0.7071067811865475244008443621048490392848359376884740f,
+     -0.7071067811865475244008443621048490392848359376884740f
+ };
