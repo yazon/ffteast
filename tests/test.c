@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
  This file is part of FFTS.
 
@@ -42,6 +47,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+
+#if !defined(HAVE_SSE) && defined(__ANDROID__) && defined(__LP64__)
+/* LP64 bionic has no valloc() */
+#include <malloc.h>
+#define valloc(size) memalign(4096, (size))
+#endif
 
 #ifndef M_PI
 #define M_PI 3.1415926535897932384626433832795028841971693993751058209

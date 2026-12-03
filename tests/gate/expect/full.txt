@@ -5,7 +5,8 @@
 # One line per criterion: <ID> <count> <what it counts>; '-' would accept any count. The driver fails a criterion
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
-# full: quick + the install smoke test (S6) + NDK API 21 (S7) + the floating-point contraction control (S8).
+# full: quick + NDK API 21 (S2, S7) + the guards (S2) + S5 + the offset replays and the install smoke test (S6) + the
+# bionic end to end (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the contraction and allocator controls (S8).
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -17,7 +18,19 @@ S0.patch_e3z    2     lines changed by patches/e3z.patch
 S0.toolchains   2     toolchain files with their pinned emulator
 S0.ndk          1     Android NDK revision 30.0.16248370 (r30) with clang 21.0.0
 S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha256
+S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the library under test and of NDK API 21 and 37
+S2.fpcr         27    the same objects without an FPCR/FPSR access
+S2.x18          18    NDK API 21 and 37 objects (libffts.a 8, libffts.so 1 each) without an x18 use
+S2.warn_gcc     4     distinct GCC warnings of the library under test, all in the pinned set (the four unused double-precision tables)
+S2.warn_ndk     8     distinct clang warnings of the NDK builds, all in the pinned set (the four unused double-precision tables at API 21 and at API 37)
+S2.dynsym       3     shared libraries (glibc, NDK API 21 and 37) that export exactly the 8 API functions
+S2.guard_cmake  6     refused flags that stop the AArch64 configure (-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on)
+S2.guard_cmake_config 1 refused flag in CMAKE_C_FLAGS_RELEASE that stops the AArch64 configure
+S2.guard_cc     3     #error guards of ffts.c that stop the compile (-ffast-math, -fno-signed-zeros, no DYNAMIC_DISABLED)
+S5.fpcr0        1980  special-value runs (-s, every kind) under FPCR = 0, the library under test equal to e3
+S5.fzdn         1980  special-value runs (-s, every kind) under FZ|DN, the library under test equal to e3
 S6.build        2     libffts.a and libffts.so of the library under test
+S6.configure    3     default AArch64 configure: the dynamic-code warning alone, no codegen.c, -ffp-contract=off
 S6.runs         1196  runs of the eight out-of-place kinds, all checks clean
 S6.a32          812   complex runs equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
 S6.a32n         252   real 1-D runs equal to a32n
@@ -30,18 +43,32 @@ S6.ip_r1d       252   in-place runs equal to out of place, real 1-D
 S6.ip_c2d       196   in-place runs equal to out of place, complex 2-D
 S6.ip_a32       784   in-place runs equal to out of place on the reference a32
 S6.ip_e3        784   in-place runs equal to out of place on the reference e3
+S6.offset4      1148  out-of-place runs with the buffers 4 bytes after a 64-byte boundary equal to the aligned runs
+S6.offset16     1148  out-of-place runs with the buffers 16 bytes after a 64-byte boundary equal to the aligned runs
 S6.install      1     install smoke test
-S7.configure    2     configures of the work tree with the NDK r30 toolchain file and default options, API 21 and 37
-S7.known_error  2     NDK builds (API 21, 37) that stop only at the known upstream error, 'cacheflush' undeclared at src/ffts.c:119
-R.allowed       13    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+S7.configure    2     NDK r30 configures of the work tree, default options and the shared library, API 21 and 37, with only the AArch64 dynamic-code warning
+S7.build        6     NDK API 21 and 37 build products (libffts.a, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
+S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against bionic API 21, equal to glibc, no aligned_alloc failure
+S7.bionic37     1196  runs of the eight out-of-place kinds, harness static against bionic API 37, equal to glibc, no aligned_alloc failure
+R.allowed       16    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
+R.a32_text      11    ARM32 config A objects compared by .text (libffts.a 10, ffts_test 1); exactly the six that inline the allocator differ
+R.fused         4     build pairs with equal fused multiply-add counts, b22d839 against the work tree (ARM32 config A and neon-vfpv4, x86-64 default and haswell)
+R.a32_vfpv4     1112  runs of the ARM32 -mfpu=neon-vfpv4 build of the work tree equal to b22d839 built the same way
+R.x86_haswell   1112  runs of the x86-64 -march=haswell build of the work tree equal to b22d839 built the same way
 S8.refdrift     1     reference hash file with one changed byte: exit 3
 S8.expect       2     planted expect errors (a wrong count, a criterion that never runs)
 S8.halfrun      28    runs printed by a harness that stops cleanly after half of the 56 c1d_small runs
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
 S8.toolchain    1     toolchain emulator without -cpu cortex-a53
-S8.ndk          2     NDK build logs unlike the known failure (a build that succeeds, a second compiler error)
-S8.contract     2     comparisons that go red with GCC's default contraction (Bluestein vs a32, real 1-D vs a32n)
+S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
+S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning)
+S8.contract     2     comparisons that go red without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
+S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, NDK API 37
+S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, NDK API 37
+S8.alloc37_r2d  84    NULL plans of the 84 real 2-D runs without the aligned_alloc size rounding, NDK API 37
+S8.alloc37_log  518   bionic 'aligned_alloc(' log lines on stderr without the size rounding, NDK API 37 (one per NULL plan)
+S8.alloc21      616   Bluestein, real 1-D and real 2-D runs without the size rounding at NDK API 21, equal to glibc, no log line

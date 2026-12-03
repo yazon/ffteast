@@ -138,37 +138,99 @@ configure() {
     echo "$st" > "$WORK/log/$name.cfgrc"
 }
 
-# build_k <name> <source dir> <cmake args...>: configure (status in $WORK/log/<name>.cfgrc) and build with make's
-# keep-going option, so that a failing build still compiles every source it can and its log lists every compiler
-# error; build status in $WORK/log/<name>.rc (the configure status if the configure failed)
-build_k() {
-    local name=$1 src=$2 st=0
-    shift 2
-    configure "$name" "$src" -G "Unix Makefiles" "$@"
-    st=$(cat "$WORK/log/$name.cfgrc")
-    : > "$WORK/log/$name.build"
-    if [ "$st" = 0 ]; then
-        "${BUILD_CMAKE:-cmake}" --build "$WORK/b/$name" -j "$BUILD_JOBS" -- -k > "$WORK/log/$name.build" 2>&1 || st=$?
-    fi
-    echo "$st" > "$WORK/log/$name.rc"
+# cmake_warnings <log>: "<other> <aarch64>" for a configure log: the number of "CMake Warning", "CMake Deprecation
+# Warning" and "CMake Error" messages other than the expected AArch64 one, and the number of that one (CMakeLists.txt
+# switches dynamic code off on AArch64 with the warning "Dynamic code is not supported on AArch64, disabling dynamic
+# code.")
+cmake_warnings() {
+    awk 'function done() { if (inb) { if (known) a++; else o++ } inb = 0; known = 0 }
+         /^CMake (Warning|Deprecation Warning|Error)/ { done(); inb = 1; next }
+         inb && /^[^[:space:]]/ { done() }
+         inb && index($0, "Dynamic code is not supported on AArch64, disabling dynamic code.") { known = 1 }
+         END { done(); print o + 0, a + 0 }' "$1" 2>/dev/null || echo "1 0"
 }
 
-# cmake_clean <log>: a configure log without "CMake Warning", "CMake Deprecation Warning" or "CMake Error" messages
-cmake_clean() { ! grep -qE '^CMake (Warning|Deprecation Warning|Error)' "$1"; }
+# ndk_linker_warnings <build log>: the number of linker warnings (lld) in a build log
+ndk_linker_warnings() { grep -cE '(^|[/[:space:]])(ld|ld\.lld|lld)(\.exe)?: warning:' "$1" 2>/dev/null || true; }
 
-# ndk_known_error <exit status> <build log> <build dir>: an NDK build (build_k) of the default configuration that
-# stops only at the known upstream error: it failed, its log has exactly one compiler error, the undeclared
-# 'cacheflush' at src/ffts.c:119 (bionic declares no cacheflush on arm64), and every other source that started
-# compiling produced its object. Prints a one-line account; returns 0 or 1.
-ndk_known_error() {
-    local rc=$1 log=$2 dir=$3 ne nk ns no nf
-    ne=$(grep -c 'error:' "$log" 2>/dev/null || true)
-    nk=$(grep -cE "/src/ffts\.c:119:[0-9]+: error: call to undeclared function 'cacheflush'" "$log" 2>/dev/null || true)
-    ns=$(grep -c 'Building C object' "$log" 2>/dev/null || true)
-    no=$(find "$dir/CMakeFiles" -path '*.dir/*' -name '*.c.o' 2>/dev/null | wc -l)
-    nf=$(find "$dir/CMakeFiles" -path '*.dir/*' -name 'ffts.c.o' 2>/dev/null | wc -l)
-    echo "exit $rc, ${ne:-0} compiler error(s), ${nk:-0} of them 'cacheflush' undeclared at src/ffts.c:119, $no of $ns sources compiled"
-    [ "$rc" != 0 ] && [ "$ne" = 1 ] && [ "$nk" = 1 ] && [ "$nf" = 0 ] && [ "$ns" -gt 1 ] && [ "$no" = $((ns - 1)) ]
+# s2_scan <objdump> <file...>: disassemble the files (each member of an archive is one object) and print
+# "<objects> <fused> <fpcr> <x18>": the number of objects, and the instructions that are fused multiply-adds (fmla
+# fmls fmadd fmsub fnmadd fnmsub fmlal fmlal2 fmlsl fmlsl2 fcmla fcadd), that read or write FPCR or FPSR (mrs, msr),
+# and that use x18 or w18. Prints "0 0 0 0" and returns 1 if the disassembler fails.
+s2_scan() {
+    local od=$1 out
+    shift
+    out=$("$od" -d --no-show-raw-insn "$@" 2>/dev/null) || { echo "0 0 0 0"; return 1; }
+    awk -F'\t' '/ file format / { nobj++; next }
+        /^[[:space:]]*[0-9a-f]+:\t/ { m = $2; o = $3
+            if (m ~ /^(fmla|fmls|fmadd|fmsub|fnmadd|fnmsub|fmlal2?|fmlsl2?|fcmla|fcadd)$/) nf++
+            if (m ~ /^(mrs|msr)$/ && o ~ /(^|[^a-z0-9_])(fpcr|fpsr)([^a-z0-9_]|$)/) nc++
+            if (o ~ /(^|[^a-z0-9_])[xw]18([^0-9]|$)/) nx++ }
+        END { print nobj + 0, nf + 0, nc + 0, nx + 0 }' <<< "$out"
+}
+
+# fused_count <objdump> <mnemonic regex> <file...>: the number of instructions whose mnemonic matches the regex
+fused_count() {
+    local od=$1 re=$2 out
+    shift 2
+    out=$("$od" -d --no-show-raw-insn "$@" 2>/dev/null) || { echo -; return 1; }
+    awk -F'\t' -v re="$re" '/^[[:space:]]*[0-9a-f]+:\t/ && $2 ~ re { n++ } END { print n + 0 }' <<< "$out"
+}
+
+# The pinned compiler warning sets of the AArch64 builds ("<file>: <message> [<option>]", without line and column).
+# GCC: the four unused double-precision constant tables of ffts_static.c and, in NEON builds, MULI_SIGN of ffts.c.
+# Clang (NDK): the four unused tables.
+WARN_GCC="src/ffts_static.c: 'ffts_constants_small_64f' defined but not used [-Wunused-const-variable=]
+src/ffts_static.c: 'ffts_constants_small_inv_64f' defined but not used [-Wunused-const-variable=]
+src/ffts_static.c: 'ffts_constants_64f' defined but not used [-Wunused-const-variable=]
+src/ffts_static.c: 'ffts_constants_inv_64f' defined but not used [-Wunused-const-variable=]
+src/ffts.c: variable 'MULI_SIGN' set but not used [-Wunused-but-set-variable]"
+WARN_CLANG="src/ffts_static.c: unused variable 'ffts_constants_small_64f' [-Wunused-const-variable]
+src/ffts_static.c: unused variable 'ffts_constants_small_inv_64f' [-Wunused-const-variable]
+src/ffts_static.c: unused variable 'ffts_constants_64f' [-Wunused-const-variable]
+src/ffts_static.c: unused variable 'ffts_constants_inv_64f' [-Wunused-const-variable]"
+
+# warn_set <build log> <source dir>: the distinct compiler warnings of a build log, one "<file>: <message> [<option>]"
+# per line (the source directory, line and column removed), sorted; any other line that contains "warning:" (a
+# linker or driver warning, a warning without an option) is printed as "UNEXPECTED: <line>"
+warn_set() {
+    awk -v pre="$2/" '/warning:/ { l = $0; if (index(l, pre) == 1) l = substr(l, length(pre) + 1)
+        if (l ~ /^[^: ]+:[0-9]+:[0-9]+: warning: .* \[-W[^]]+\]$/) { sub(/:[0-9]+:[0-9]+: warning: /, ": ", l); print l }
+        else print "UNEXPECTED: " l }' "$1" 2>/dev/null | sort -u
+}
+
+# warn_check <build log> <source dir> gcc|clang: prints "<n> <m>": the n distinct warnings of the log, m of them
+# outside the pinned set (or unexpected); then the m lines, indented. Returns 0 if m = 0 and the log exists.
+warn_check() {
+    local got pin bad
+    [ -f "$1" ] || { echo "0 1"; echo "  missing build log"; return 1; }
+    got=$(warn_set "$1" "$2")
+    case $3 in gcc) pin=$WARN_GCC ;; *) pin=$WARN_CLANG ;; esac
+    bad=$(comm -23 <(printf '%s\n' "$got" | sed '/^$/d') <(printf '%s\n' "$pin" | sort -u))
+    echo "$(printf '%s\n' "$got" | grep -c . || true) $(printf '%s\n' "$bad" | grep -c . || true)"
+    [ -z "$bad" ] || printf '%s\n' "$bad" | indent
+    [ -z "$bad" ]
+}
+
+# api_funcs <ffts.h>: the names of the FFTS_API functions declared in the public header, sorted
+api_funcs() { awk '/^FFTS_API / { if ((getline l) > 0) { sub(/\(.*/, "", l); gsub(/[^A-Za-z0-9_]/, "", l); print l } }' "$1" | sort -u; }
+# dynsym_funcs <shared library>: the functions that its dynamic symbol table defines, sorted
+dynsym_funcs() { readelf --dyn-syms -W "$1" 2>/dev/null | awk '$4 == "FUNC" && $7 != "UND" { sub(/@.*/, "", $8); print $8 }' | sort -u; }
+
+# text_diff <objdump> <build dir A> <build dir B>: compares the .text section (disassembly with relocations) of every
+# object file under CMakeFiles/ of two build trees, matched by path; prints "<objects compared> <names of the objects
+# that differ or exist in one tree only, comma-separated, or ->"
+text_diff() {
+    local od=$1 a=$2 b=$3 f n=0 diffs=
+    while IFS= read -r f; do
+        n=$((n + 1))
+        if [ ! -f "$a/$f" ] || [ ! -f "$b/$f" ] ||
+           ! cmp -s <("$od" -dr -j .text "$a/$f" 2>&1 | grep -v 'file format') <("$od" -dr -j .text "$b/$f" 2>&1 | grep -v 'file format'); then
+            diffs="$diffs,$(basename "$f" .o)"
+        fi
+    done < <( { (cd "$a" && find CMakeFiles -name '*.o'); (cd "$b" && find CMakeFiles -name '*.o'); } 2>/dev/null | sort -u)
+    diffs=${diffs#,}
+    echo "$n ${diffs:--}"
 }
 
 # run_job "<name>|<q64|q32|native>|<binary>|<options>|<kind>": one harness process, from the work directory;

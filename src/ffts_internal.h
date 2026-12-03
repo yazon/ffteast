@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -64,6 +69,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #endif
 
 #include <stdio.h>
+
+/* FFTS has no AArch64 code generator: codegen.c would emit x86 code there. */
+#if defined(__aarch64__) && !defined(DYNAMIC_DISABLED)
+#error "FFTS: no dynamic code generator for AArch64; define DYNAMIC_DISABLED (CMake: DISABLE_DYNAMIC_CODE=ON)"
+#endif
 
 #if defined(HAVE_DECL_ALIGNED_ALLOC) && !HAVE_DECL_ALIGNED_ALLOC
 extern void *aligned_alloc(size_t, size_t);
@@ -209,7 +219,9 @@ ffts_aligned_malloc(size_t size)
 
     /* various ways to allocate aligned memory in order of preferance */
 #if defined(HAVE_ALIGNED_ALLOC)
-    p = aligned_alloc(32, size);
+    /* The C standard wants a size that is a multiple of the alignment; bionic (API >= 28)
+     * returns NULL otherwise. A size that the rounding would wrap around gets NULL. */
+    p = (size > (size_t) -1 - 31) ? NULL : aligned_alloc(32, (size + 31) & ~(size_t) 31);
 #elif defined(__ICC) || defined(__INTEL_COMPILER) || defined(HAVE__MM_MALLOC)
     p = (void*) _mm_malloc(size, 32);
 #elif defined(HAVE_POSIX_MEMALIGN)

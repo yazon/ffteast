@@ -59,6 +59,19 @@ include(CheckSymbolExists)
 # another project). Used to export functions from Windows DLL.
 add_definitions(-DFFTS_BUILD)
 
+# AArch64 target? Ask the compiler, so that native, cross and NDK builds agree.
+check_c_source_compiles("
+#if !defined(__aarch64__)
+#error not AArch64
+#endif
+int main(void) { return 0; }" FFTS_TARGET_AARCH64)
+
+if(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
+  # codegen.c has no AArch64 emitter; it would generate x86 code
+  message(WARNING "Dynamic code is not supported on AArch64, disabling dynamic code.")
+  set(DISABLE_DYNAMIC_CODE ON)
+endif(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
+
 # check existence of various headers
 check_include_file(malloc.h    HAVE_MALLOC_H)
 check_include_file(mm_malloc.h HAVE_MM_MALLOC_H)
@@ -155,7 +168,7 @@ set(CMAKE_REQUIRED_FLAGS_SAVE ${CMAKE_REQUIRED_FLAGS})
 
 # Determinate if we are cross-compiling
 if(NOT CMAKE_CROSSCOMPILING)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT FFTS_TARGET_AARCH64)
     # Determinate ARM architecture
 
     # Try to execute quietly without messages
@@ -357,7 +370,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         endif(HAVE__MM_MOVELDUP_PS)
       endif(HAVE_INTRIN_H)
     endif(HAVE_PMMINTRIN_H)
-  endif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
+  endif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT FFTS_TARGET_AARCH64)
 else()
   # TODO: Add detections for compiler support and headers
 endif(NOT CMAKE_CROSSCOMPILING)
@@ -374,7 +387,8 @@ if(MSVC)
   set(CMAKE_DEBUG_POSTFIX "d")
 
   add_definitions(-D_USE_MATH_DEFINES)
-elseif(CMAKE_COMPILER_IS_GNUCC)
+elseif(CMAKE_COMPILER_IS_GNUCC OR (FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
+  # GCC everywhere; Clang on AArch64 (Android NDK) too, so that it gets the warnings and hidden visibility
   include(CheckCCompilerFlag)
   include(CheckLibraryExists)
 
@@ -403,6 +417,19 @@ elseif(CMAKE_COMPILER_IS_GNUCC)
     add_definitions(-msse)
   endif(HAVE_PMMINTRIN_H)
 endif(MSVC)
+
+# Floating-point policy, AArch64 only: no contracted (fused) operation in any object, so results do
+# not depend on the compiler's default; AArch64 GCC folds the -0.0f sign masks of ffts.c away under
+# -fno-signed-zeros (-ffast-math, -Ofast), which turns inverse transforms into forward ones.
+# x86 and ARM32 flags stay as upstream.
+if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" FFTS_BUILD_TYPE_UC)
+  set(FFTS_ALL_C_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FFTS_BUILD_TYPE_UC}}")
+  if(FFTS_ALL_C_FLAGS MATCHES "(-ffast-math|-Ofast|-fno-signed-zeros|-funsafe-math-optimizations|-ffp-contract=(fast|on))")
+    message(FATAL_ERROR "FFTS: '${CMAKE_MATCH_1}' is not supported on AArch64 (wrong or non-reproducible results)")
+  endif()
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffp-contract=off")
+endif(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 
 include_directories(include)
 include_directories(src)

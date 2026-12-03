@@ -25,6 +25,8 @@ and push (`.github/workflows/gate.yml`), and the same command runs it locally.
   The gate looks for it in `ANDROID_NDK_ROOT`, then `ANDROID_NDK_HOME`, then in `ndk/30.0.16248370` under
   `ANDROID_HOME` or `ANDROID_SDK_ROOT`.
 - A clone with the full history: the reference builds and stage H need the upstream base `b22d839`.
+- For the full and release tiers: an x86-64 host with AVX2 and FMA, because stage R runs an x86-64 `-march=haswell`
+  build natively.
 - For the release tier only: GCC 14 for AArch64 (`sudo apt-get install gcc-14-aarch64-linux-gnu`, or set `GATE_GCC14`
   to another GCC 14 cross compiler) and CMake 4 (set `GATE_CMAKE4` to its `cmake` executable). CMake 4 is not put on
   `PATH`: everything else runs with the distribution's CMake.
@@ -57,8 +59,8 @@ harness process, default 1800), the NDK variables above, `GATE_GCC14` and `GATE_
 
 | Tier | CI | Content |
 |---|---|---|
-| quick | every push to `main`; job `gate (quick tier)` | H; S0; S6 (end to end, static and shared, numeric bound, in-place kinds); S7 (NDK, API 37); R; the S8 controls of these stages |
-| full | every pull request into `main` and nightly; job `gate (full tier)` | quick + the install smoke test, S7 for API 21 as well, and the floating-point contraction control |
+| quick | every push to `main`; job `gate (quick tier)` | H; S0; S2 (static checks of the AArch64 objects, glibc and NDK API 37); S6 (end to end, static and shared, numeric bound, in-place kinds); S7 (NDK builds, API 37); R (ARM32 config A, x86-64 default, `.text` of the ARM32 objects, allowed changes); the S8 controls of these stages |
+| full | every pull request into `main` and nightly; job `gate (full tier)` | quick + the build guards (S2); S5 (special values against e3 under both FPCR modes); the offset replays and the install smoke test (S6); API 21 as well and the bionic end to end (S7); x86-64 `-march=haswell` and ARM32 `-mfpu=neon-vfpv4` (R); the contraction and Android allocator controls (S8) |
 | release | manual dispatch; job `gate (release tier)` | full + RT: the library built with GCC 14 and its end-to-end comparison, and CMake 4 configures and builds |
 
 `expect/<tier>.txt` pins the criteria of each tier and their counts. A criterion that is listed and does not run,
@@ -67,9 +69,10 @@ adds, removes or re-counts a criterion updates the expect files in the same comm
 
 Without GCC 14 or CMake 4 the release tier stops with exit 2 before any stage runs: it never passes without them.
 
-The Android stage S7 pins a known failure for now: upstream does not compile for Android (`cacheflush` is undeclared
-at `src/ffts.c:119`). The criterion passes only while that is the build's only error, so the change that fixes it
-must replace the criterion with the real Android checks.
+The library under test (S2, S5, S6) is the work tree built with the default AArch64 configure. On AArch64,
+`CMakeLists.txt` switches dynamic code off with a warning, which the configure checks expect, and adds
+`-ffp-contract=off`. The Android stage S7 builds the same default configuration with the NDK. In the full tier, the
+end-to-end harness, linked statically against bionic, must print the glibc hash file under qemu.
 
 ## Stage H and the deny-list
 
