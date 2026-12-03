@@ -1,35 +1,36 @@
-# Please see more recently updated forks:
+<!--
+SPDX-License-Identifier: BSD-3-Clause
+Copyright (c) 2025–2026 Wojciech Czaplejewicz
+-->
 
-https://github.com/linkotec/ffts
+# ffteast
 
-https://github.com/ValveSoftware/ffts 
+ffteast is a C library that computes complex and real discrete Fourier transforms in single precision, in one or
+more dimensions. It has SIMD code for x86 (SSE) and 32-bit ARM (NEON), and portable C code.
 
-Sorry, but I haven't been able to touch this for many years!
+ffteast is derived from FFTS at commit `b22d839`.
 
-# FFTS -- The Fastest Fourier Transform in the South
+The library, its header and its pkg-config file keep their names: `libffts`, `ffts.h` and `ffts.pc`.
 
-[![Build Status](https://travis-ci.org/linkotec/ffts.svg?branch=master)](https://travis-ci.org/linkotec/ffts)
+## Status
 
-To build for Android, edit and run build_android.sh
+An AArch64 port of the NEON code is in progress. It targets the ARMv8.0-A baseline, Linux and Android first. Until it
+is complete, AArch64 builds need `-DDISABLE_DYNAMIC_CODE=ON`, which selects the portable C code, and they do not
+compile for Android yet.
 
-To build for iOS, edit and run build_iphone.sh 
+## Build
 
-To build for Linux or OS X on x86, run 
-  ./configure --enable-sse --enable-single --prefix=/usr/local
-  make
-  make install
+The build uses CMake:
 
-Optionally build for Windows and Linux with CMake, run
-  mkdir build
-  cd build
-  cmake ..
-  
-FFTS dynamically generates code at runtime. This can be disabled with 
---disable-dynamic-code
+    mkdir build
+    cd build
+    cmake .. -DCMAKE_BUILD_TYPE=Release
+    cmake --build .
 
-Note that 32 bit x86 dynamic machine code generation is not supported at the moment.
+The options are listed at the top of `CMakeLists.txt`: `ENABLE_NEON`, `ENABLE_VFP`, `DISABLE_DYNAMIC_CODE`,
+`GENERATE_POSITION_INDEPENDENT_CODE`, `ENABLE_SHARED` and `ENABLE_STATIC`. For a cross build, pass a toolchain file
+with `-DCMAKE_TOOLCHAIN_FILE=<file>`.
 
-For JNI targets: --enable-jni will build the jni stuff automatically for
-the host target, and --enable-shared must also be added manually for it to
-work.
+## Licence
 
+BSD 3-Clause, see `LICENSE`. The files under `src/arch/` keep their MIT licence (`src/arch/LICENSE`).
