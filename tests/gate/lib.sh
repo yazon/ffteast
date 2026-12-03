@@ -8,6 +8,13 @@
 # Callers set HERE (tests/gate), WORK (the work directory) and RECORD (the criteria record file) first.
 
 GATE_BASE=b22d839b61c5bd8a993e24ae3e01f39d9b5084fb
+# ARM32 config A: NEON static assembly; a32_args <ARM32 toolchain file> sets the array A32 to the CMake options of
+# the reference a32 (run_gate.sh) and of the golden vectors' generator (oracle/gen_golden.sh)
+FL32="-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm"
+a32_args() {
+    A32=(-DCMAKE_TOOLCHAIN_FILE="$1" -DCMAKE_BUILD_TYPE=Release -DENABLE_NEON=ON -DDISABLE_DYNAMIC_CODE=ON
+         "-DCMAKE_C_FLAGS=$FL32" "-DCMAKE_ASM_FLAGS=$FL32" -DCMAKE_EXE_LINKER_FLAGS=-static)
+}
 NPASS=0
 NFAIL=0
 declare -A CNT=()

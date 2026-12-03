@@ -209,7 +209,6 @@ IPKIND="c1d_small_ip bluestein_ip r1d_ip c2d_ip"
 IPPAIR="c1d_small=c1d_small_ip bluestein=bluestein_ip r1d=r1d_ip c2d=c2d_ip"
 KIND12="$KIND8 $IPKIND"
 KIND_A32="$KIND7 $IPKIND"
-FL32="-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm"
 FL32V4="-march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -marm"
 # the six objects that inline ffts_aligned_malloc (src/ffts_internal.h), whose .text the allocator change alters
 ALLOC6="ffts.c,ffts_chirp_z.c,ffts_nd.c,ffts_real.c,ffts_real_nd.c,ffts_trig.c"
@@ -326,8 +325,7 @@ if on S8 && [ "$FULL" = 1 ]; then
     PLANT_CONTRACT=$(diff "$WORK/src/b/CMakeLists.txt" "$WORK/src/contract/CMakeLists.txt" | grep -c '^[<>]' || true)
     PLANT_ALLOC=$(diff "$WORK/src/b/src/ffts_internal.h" "$WORK/src/noalloc/src/ffts_internal.h" | grep -c '^[<>]' || true)
 fi
-A32=(-DCMAKE_TOOLCHAIN_FILE="$TC32" -DCMAKE_BUILD_TYPE=Release -DENABLE_NEON=ON -DDISABLE_DYNAMIC_CODE=ON
-     "-DCMAKE_C_FLAGS=$FL32" "-DCMAKE_ASM_FLAGS=$FL32" -DCMAKE_EXE_LINKER_FLAGS=-static)
+a32_args "$TC32"                         # sets A32 (lib.sh)
 A32V4=(-DCMAKE_TOOLCHAIN_FILE="$TC32" -DCMAKE_BUILD_TYPE=Release -DENABLE_NEON=ON -DDISABLE_DYNAMIC_CODE=ON
        "-DCMAKE_C_FLAGS=$FL32V4" "-DCMAKE_ASM_FLAGS=$FL32V4" -DCMAKE_EXE_LINKER_FLAGS=-static)
 E3=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DCMAKE_BUILD_TYPE=Release -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=-ffp-contract=off"
