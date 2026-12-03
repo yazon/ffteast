@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
 #
-# The gate (tests/gate/run_gate.sh, full tier) on every pull request into main and on every
-# push to main: stage H (publication hygiene and its self-test), the reference builds, the
-# end-to-end comparison, the regression stage and the negative controls. The exit status of
-# run_gate.sh is the verdict.
+# The gate (tests/gate/run_gate.sh) in CI. One job; the event selects its tier and its name:
+#   pull request into main   full tier      "gate (full tier)"      the check that guards merges: keep the name
+#   nightly schedule         full tier      "gate (full tier)"
+#   push to main             quick tier     "gate (quick tier)"
+#   manual dispatch          release tier   "gate (release tier)"   full + GCC 14 and CMake 4, installed only here
+# Every tier has the Android stage, so every run needs the Android NDK r30: the runner image's copy if it has that
+# revision, else the cached one, else one installed with the runner's sdkmanager (then cached, keyed on the version).
+# The exit status of run_gate.sh is the verdict. Its log is uploaded as an artefact; golden files and work
+# directories never are. The workflow uses no secrets.
 
 name: gate
 
@@ -13,27 +18,43 @@ on:
     branches: [main]
   push:
     branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  NDK_VERSION: 30.0.16248370
+  CMAKE4_VERSION: 4.5.1
+  # sha256 of cmake-4.5.1-linux-x86_64.tar.gz, as published in the release's cmake-4.5.1-SHA-256.txt
+  CMAKE4_SHA256: 83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d
+
 jobs:
   gate:
-    name: gate (full tier)
+    name: gate (${{ github.event_name == 'push' && 'quick' || github.event_name == 'workflow_dispatch' && 'release' || 'full' }} tier)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      GATE_TIER: ${{ github.event_name == 'push' && 'quick' || github.event_name == 'workflow_dispatch' && 'release' || 'full' }}
     steps:
       - name: Check out the full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # the reference builds and stage H need the upstream base b22d839
           fetch-depth: 0
-          # Pull requests: the head commit, not the synthetic merge ref. Pushes: the
-          # expression is empty and the pushed commit is checked out.
+          # Pull requests: the head commit, not the synthetic merge ref. Other events: the
+          # expression is empty and the commit of the event is checked out.
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Install the toolchains
+        timeout-minutes: 15
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -46,17 +67,92 @@ jobs:
         # Ubuntu 24.04 tools, as on a developer host
         run: echo /usr/bin >> "$GITHUB_PATH"
 
+      - name: Locate the Android NDK r30
+        id: ndk
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          # the gate reads ANDROID_NDK_ROOT; the image's own ANDROID_NDK_* point to another NDK
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          rev=$(sed -nE 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*([^[:space:]]+).*/\1/p' "$ndk/source.properties" 2> /dev/null || true)
+          if [ "$rev" = "$NDK_VERSION" ]; then
+            echo "the runner image has the NDK $NDK_VERSION"
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "the runner image does not have the NDK $NDK_VERSION"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore the Android NDK r30 from the cache
+        id: ndk-cache
+        if: steps.ndk.outputs.present != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ANDROID_NDK_ROOT }}
+          key: android-ndk-${{ env.NDK_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install the Android NDK r30 with sdkmanager
+        if: steps.ndk.outputs.present != 'true' && steps.ndk-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        run: |
+          # the image's SDK has its licences accepted and is writable by the runner user
+          if ! "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" \
+               > "$RUNNER_TEMP/sdkmanager.log" 2>&1; then
+            tail -n 40 "$RUNNER_TEMP/sdkmanager.log"
+            exit 1
+          fi
+          grep '^Pkg.Revision' "$ANDROID_NDK_ROOT/source.properties"
+
+      - name: Save the Android NDK r30 to the cache
+        if: steps.ndk.outputs.present != 'true' && steps.ndk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ANDROID_NDK_ROOT }}
+          key: ${{ steps.ndk-cache.outputs.cache-primary-key }}
+
+      - name: Install GCC 14 and CMake 4 (release tier)
+        if: env.GATE_TIER == 'release'
+        timeout-minutes: 15
+        run: |
+          sudo apt-get install -y --no-install-recommends gcc-14-aarch64-linux-gnu
+          # CMake 4 from the pinned release archive, checked against its pinned sha256; never put on PATH
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmake4.tar.gz" \
+            "https://github.com/Kitware/CMake/releases/download/v$CMAKE4_VERSION/cmake-$CMAKE4_VERSION-linux-x86_64.tar.gz"
+          echo "$CMAKE4_SHA256  $RUNNER_TEMP/cmake4.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/cmake4"
+          tar -xzf "$RUNNER_TEMP/cmake4.tar.gz" -C "$RUNNER_TEMP/cmake4" --strip-components=1
+          echo "GATE_GCC14=aarch64-linux-gnu-gcc-14" >> "$GITHUB_ENV"
+          echo "GATE_CMAKE4=$RUNNER_TEMP/cmake4/bin/cmake" >> "$GITHUB_ENV"
+
       - name: Tool versions
         run: |
+          echo "tier: $GATE_TIER"
           echo "nproc: $(nproc)"
-          aarch64-linux-gnu-gcc --version | head -n 1
-          arm-linux-gnueabihf-gcc --version | head -n 1
-          gcc --version | head -n 1
-          qemu-aarch64 --version | head -n 1
-          qemu-arm --version | head -n 1
-          cmake --version | head -n 1
+          aarch64-linux-gnu-gcc --version | sed -n 1p
+          arm-linux-gnueabihf-gcc --version | sed -n 1p
+          gcc --version | sed -n 1p
+          qemu-aarch64 --version | sed -n 1p
+          qemu-arm --version | sed -n 1p
+          cmake --version | sed -n 1p
           python3 --version
           pkg-config --version
+          grep '^Pkg.Revision' "$ANDROID_NDK_ROOT/source.properties"
+          "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version | sed -n 1p
+          if [ "$GATE_TIER" = release ]; then
+            "$GATE_GCC14" --version | sed -n 1p
+            "$GATE_CMAKE4" --version | sed -n 1p
+          fi
 
-      - name: The gate, full tier
-        run: bash tests/gate/run_gate.sh --tier full "$RUNNER_TEMP/gate"
+      - name: The gate, ${{ env.GATE_TIER }} tier
+        run: |
+          set -o pipefail
+          bash tests/gate/run_gate.sh --tier "$GATE_TIER" "$RUNNER_TEMP/gate" 2>&1 | tee "$RUNNER_TEMP/gate-$GATE_TIER.log"
+
+      - name: Upload the gate log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-log-${{ env.GATE_TIER }}
+          path: ${{ runner.temp }}/gate-${{ env.GATE_TIER }}.log
+          if-no-files-found: warn
+          retention-days: 30
