@@ -423,10 +423,7 @@ if on S6; then
         st=0; r=$(bash "$HERE/e2e/install_smoke.sh" "$WORK/b/lut" "$WORK/stage" aarch64-linux-gnu-gcc \
                   qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu 2>&1) || st=$?
         printf '%s\n' "$r" | sed "s|$WORK|<work>|g" | indent
-        verdict S6.install 1 "$st" "install smoke test (cmake --install into a staging prefix, pkg-config, a program linked against the staged libffts.so under qemu-aarch64 -cpu cortex-a53): $(tail -n 1 <<< "$r")"
-        if grep -q 'plain query gives' <<< "$r"; then
-            info "S6.install: the installed ffts.pc does not resolve exec_prefix, libdir and includedir by itself (upstream ffts.pc.cmake.in); the smoke test defines them on the pkg-config command line"
-        fi
+        verdict S6.install 1 "$st" "install smoke test (cmake --install into a staging prefix, a plain pkg-config query of the staged ffts.pc and its version, a program linked against the staged libffts.so under qemu-aarch64 -cpu cortex-a53): $(tail -n 1 <<< "$r")"
     fi
     info "S6 evaluation: $(since "$t")"
 fi

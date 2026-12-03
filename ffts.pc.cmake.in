@@ -1,10 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+
 prefix=@CMAKE_INSTALL_PREFIX@
-exec_prefix=${exec_prefix}
-libdir=${libdir}
-includedir=${includedir}
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
 
 Name: @CMAKE_PROJECT_NAME@
 Description: fast Fourier transform library
-Version: @FFTS_VERSION@
+Version: @FFTS_MAJOR@.@FFTS_MINOR@.@FFTS_MICRO@
 Libs: -L${libdir} -lffts -lm
 Cflags: -I${includedir}/ffts

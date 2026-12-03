@@ -3,8 +3,8 @@
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
 #
 # install_smoke.sh - install smoke test of the gate (stage S6): install a configured and built FFTS tree into its
-# staging prefix with "cmake --install", then compile a small program with the flags pkg-config reads from the staged
-# ffts.pc, link it against the staged libffts, run it and check its result.
+# staging prefix with "cmake --install", then compile a small program with the flags a plain "pkg-config --cflags
+# --libs ffts" reads from the staged ffts.pc, link it against the staged libffts, run it and check its result.
 #
 #   bash install_smoke.sh <build-dir> <stage-dir> <cc> [<emulator> <args>...]
 #        <build-dir>  a CMake build tree configured with -DCMAKE_INSTALL_PREFIX=<stage-dir> and built
@@ -13,11 +13,9 @@
 #        <cc>         the C compiler of the build's target; the emulator words run the target's executables
 # Output: indented detail lines; the last line is the result. Exit 0 the test passed, 1 it failed, 2 usage.
 #
-# The ffts.pc that CMakeLists.txt generates from ffts.pc.cmake.in defines exec_prefix, libdir and includedir in terms
-# of themselves, so a plain "pkg-config --cflags --libs ffts" resolves them to empty strings ("-I/ffts -L -lffts
-# -lm"). The test reports that, and then reads the same Cflags and Libs with the four path variables defined on the
-# pkg-config command line (--define-variable) as the staged prefix. When the plain query resolves to the staged
-# directories, the plain flags are used and the report says so.
+# The plain query must give exactly "-I<stage>/include/ffts -L<stage>/lib -lffts -lm", with no variable defined on the
+# pkg-config command line, and the version of ffts.pc must be the version of the installed shared library
+# (libffts.so -> libffts.so.<version>).
 set -euo pipefail
 export LC_ALL=C
 
@@ -37,20 +35,16 @@ done
 echo "  installed: include/ffts/ffts.h, lib/libffts.a, lib/libffts.so -> $(readlink "$S/lib/libffts.so"), lib/pkgconfig/ffts.pc ($(find "$S" -type f | wc -l) files)"
 
 export PKG_CONFIG_LIBDIR="$S/lib/pkgconfig" PKG_CONFIG_PATH=
-PC=(pkg-config)
-plain=$(pkg-config --cflags --libs ffts 2>&1) || fail "pkg-config --cflags --libs ffts failed: $plain"
 want="-I$S/include/ffts -L$S/lib -lffts -lm"
-if [ "$(echo $plain)" = "$want" ]; then
-    echo "  pkg-config: the plain query resolves to the staged prefix"
-else
-    echo "  pkg-config: the plain query gives '$(echo $plain | sed "s|$S|<stage>|g")' (ffts.pc defines exec_prefix, libdir and includedir in terms of themselves); using --define-variable for prefix, exec_prefix, libdir and includedir"
-    PC=(pkg-config --define-variable=prefix="$S" --define-variable=exec_prefix="$S"
-        --define-variable=libdir="$S/lib" --define-variable=includedir="$S/include")
-fi
-cflags=$("${PC[@]}" --cflags ffts 2>&1) || fail "pkg-config --cflags failed: $cflags"
-libs=$("${PC[@]}" --libs ffts 2>&1) || fail "pkg-config --libs failed: $libs"
-[ "$(echo $cflags $libs)" = "$want" ] || fail "Cflags and Libs of ffts.pc are not '-I\${includedir}/ffts' and '-L\${libdir} -lffts -lm': '$cflags' '$libs'"
-echo "  version: $(pkg-config --modversion ffts); cflags '$(echo $cflags | sed "s|$S|<stage>|g")', libs '$(echo $libs | sed "s|$S|<stage>|g")'"
+cflags=$(pkg-config --cflags ffts 2>&1) || fail "pkg-config --cflags ffts failed: $cflags"
+libs=$(pkg-config --libs ffts 2>&1) || fail "pkg-config --libs ffts failed: $libs"
+# shellcheck disable=SC2086
+[ "$(echo $cflags $libs)" = "$want" ] ||
+    fail "the plain query gives '$(echo $cflags $libs | sed "s|$S|<stage>|g")', not '-I<stage>/include/ffts -L<stage>/lib -lffts -lm'"
+ver=$(pkg-config --modversion ffts 2>&1) || fail "pkg-config --modversion ffts failed: $ver"
+sover=$(readlink "$S/lib/libffts.so" | sed -n 's/^libffts\.so\.//p')
+[ -n "$sover" ] && [ "$ver" = "$sover" ] || fail "ffts.pc has the version '$ver', the shared library '${sover:-none}'"
+echo "  pkg-config: the plain query resolves to the staged prefix; version $ver, as the shared library; cflags '$(echo $cflags | sed "s|$S|<stage>|g")', libs '$(echo $libs | sed "s|$S|<stage>|g")'"
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/ffts-install-smoke.XXXXXX")
 trap 'rm -rf "$W"' EXIT
