@@ -4,13 +4,13 @@
 #
 # run_gate.sh - the gate of ffteast. Its exit status is the verdict.
 #
-#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S2,S5,S6,S7,R,S8,RT] <work-dir>
+#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S5,S6,S7,R,S8,RT] <work-dir>
 #        --tier     quick (default; CI: every push to main), full (CI: every pull request into main, and nightly) or
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
 #        --stages   run only these stages (comma-separated); S2, S5, S6, S7 and R add S0 (the references and the tool
-#                   checks), S5 adds S6, S2, S8 and RT (release tier only) add S6 and S7; S5 is in the full and release
-#                   tiers only. Only the expect entries of the stages that ran are checked.
+#                   checks), S5 adds S6, S2, S8 and RT (release tier only) add S6 and S7, S8 adds R; S5 is in the full
+#                   and release tiers only. Only the expect entries of the stages that ran are checked.
 #        <work-dir> build, run and log directory; it must not lie inside a git work tree. Its subdirectories of
 #                   earlier runs are replaced. Nothing is written into the repository.
 #   Internal entry points of the stage S8 controls (they run the same code as the main flow):
@@ -27,12 +27,18 @@
 #         a32   ARM32 config A: NEON static assembly, -march=armv7-a -mfpu=neon -mfloat-abi=hard -marm, static, qemu-arm
 #         a32n  a32 + patches/a32n.patch (the real-transform reference)
 #         e3    AArch64 generic C, -DDISABLE_DYNAMIC_CODE=ON -ffp-contract=off, static, qemu-aarch64 -cpu cortex-a53
+#   S1  kernel regeneration (preview; the generated kernels are not committed yet): tools/neon64/regen.sh of the work
+#       tree with its default include directory src/ writes the three AArch64 kernel sources, each checker reports
+#       EQUIVALENT, and each source equals its pinned sha256 (REGEN_SHA below)
 #   S2  static checks of the AArch64 objects of the library under test (glibc) and of the NDK builds (static and shared
 #       libraries): no fused multiply-add, no FPCR/FPSR access, no x18 in the NDK objects; the compiler warnings of
 #       these builds are within the pinned sets (lib.sh) and they have no linker warning; each shared library exports
-#       exactly the API functions of include/ffts.h. Full tier: the guards stop the build: the AArch64 configure with
-#       each refused floating-point flag (CMake FATAL_ERROR), and the #error of ffts.c under -ffast-math, under
-#       -fno-signed-zeros and without DYNAMIC_DISABLED
+#       exactly the API functions of include/ffts.h. The plan-layout asserts of src/ffts_static.c compile for AArch64
+#       with the library's flags and HAVE_NEON, and the library's own compile has none; a stub kernel source that
+#       includes src/neon64_asm.h carries the GNU property note (BTI, PAC) and a BTI landing pad only when GCC or the
+#       NDK's clang builds it with -mbranch-protection=standard. Full tier: the guards stop the build: the AArch64
+#       configure with each refused floating-point flag (CMake FATAL_ERROR), and the #error of ffts.c under
+#       -ffast-math, under -fno-signed-zeros and without DYNAMIC_DISABLED
 #   S5  special values end to end (full tier): the harness's special-value patterns (-s) on the library under test and
 #       on e3 give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean
 #   S6  end to end: the library under test is the work tree built with the default AArch64 configure (generic C;
@@ -49,13 +55,17 @@
 #   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
 #       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
 #       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
-#       against b22d839 are within the allowed list. Full tier: the x86-64 -march=haswell and ARM32 -mfpu=neon-vfpv4
-#       builds equal b22d839's run by run, with as many fused multiply-adds
+#       against b22d839 are within the allowed list; the ARM32 config A build compiles the plan-layout asserts of
+#       src/ffts_static.c. Full tier: the x86-64 -march=haswell and ARM32 -mfpu=neon-vfpv4 builds equal b22d839's run
+#       by run, with as many fused multiply-adds
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
 #       numeric error, changes outside the allowed-diff list, a toolchain emulator without -cpu cortex-a53, planted
 #       objects with a fused multiply-add, an FPCR access and an x18 use and a shared library with an extra exported
-#       function (S2), a planted compiler and a planted linker warning (S2, S7). Full tier: the library under test
+#       function (S2), a planted compiler and a planted linker warning (S2, S7), each plan offset of
+#       src/ffts_asm_offsets.h changed by 8 (the AArch64 compile of S2 and the ARM32 config A compile of R stop with
+#       that field's assert), and 4-byte offsets[] entries in the plan (the AArch64 compile stops with the stride
+#       assert, which is the only assert that sees them). Full tier: the library under test
 #       built without CMake's -ffp-contract=off (GCC's default contraction), and the work tree without the
 #       aligned_alloc size rounding on Android: NULL plans and bionic log lines at API 37, none at API 21
 #   RT  release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
@@ -79,7 +89,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib.sh"
 
 usage() {
-    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S2,S5,S6,S7,R,S8,RT] <work-dir>" >&2
+    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S5,S6,S7,R,S8,RT] <work-dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-refs <dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-expect <expect> <record> <stages>" >&2
     exit 2
@@ -109,9 +119,9 @@ while [ $# -gt 1 ]; do
 done
 [ $# = 1 ] || usage
 case $TIER in
-    quick) FULL=0; ALL_STAGES="H S0 S2 S6 S7 R S8" ;;
-    full) FULL=1; ALL_STAGES="H S0 S2 S5 S6 S7 R S8" ;;
-    release) FULL=1; ALL_STAGES="H S0 S2 S5 S6 S7 R S8 RT" ;;
+    quick) FULL=0; ALL_STAGES="H S0 S1 S2 S6 S7 R S8" ;;
+    full) FULL=1; ALL_STAGES="H S0 S1 S2 S5 S6 S7 R S8" ;;
+    release) FULL=1; ALL_STAGES="H S0 S1 S2 S5 S6 S7 R S8 RT" ;;
     *) usage ;;
 esac
 if [ -z "$STAGE_ARG" ]; then
@@ -120,6 +130,7 @@ else
     sel=" ${STAGE_ARG//,/ } "
     for s in $sel; do case " $ALL_STAGES " in *" $s "*) ;; *) usage ;; esac; done
     case $sel in *" S2 "* | *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
+    case $sel in *" S8 "*) sel="$sel R " ;; esac
     case $sel in *" S5 "*) sel="$sel S6 " ;; esac
     case $sel in *" S2 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
     STAGES=
@@ -140,8 +151,8 @@ if [ "$(git -C "$anc" rev-parse --is-inside-work-tree 2>/dev/null || true)" = tr
 fi
 mkdir -p "$WORK" || die "cannot create $WORK"
 cd "$WORK"
-for d in src b h res ref log stage s2 s8 rt h-selftest; do rm -rf "${WORK:?}/$d"; done
-mkdir -p src b h res ref log s2 s8 rt
+for d in src b h res ref log stage s1 s2 s8 rt h-selftest; do rm -rf "${WORK:?}/$d"; done
+mkdir -p src b h res ref log s1 s2 s8 rt
 RECORD=$WORK/criteria.txt
 : > "$RECORD"
 ulimit -c 0
@@ -204,6 +215,10 @@ FL32V4="-march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -marm"
 ALLOC6="ffts.c,ffts_chirp_z.c,ffts_nd.c,ffts_real.c,ffts_real_nd.c,ffts_trig.c"
 # the floating-point flags that CMakeLists.txt refuses on AArch64
 GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on"
+# the sha256 of the three kernel sources that tools/neon64/regen.sh writes from src/neon_static.s (S1)
+REGEN_SHA="a16038d580b3b6655d5484bacb0181f1b304b62f46308cb41b302b5449c9a6c1  neon64_static_e.S
+e9e414c30bfea68c2f46e2bb9e744a388edcacbbf028ea865e578cd1e74ec3af  neon64_static_o.S
+8aeeaeeb3b1f4adc701e1a3fb024b88bcbd5096912b61b64213f0e69e1ecd922  neon64_static_x.S"
 TC64=$HERE/toolchains/aarch64-gnu.cmake
 TC32=$HERE/toolchains/arm32-gnueabihf.cmake
 EMU64="qemu-aarch64;-cpu;cortex-a53;-L;/usr/aarch64-linux-gnu"
@@ -285,14 +300,20 @@ fi
 
 # ==============================================================================================================
 # sources of the work tree, builds, harness binaries, runs (all stages at once, in parallel)
-if on S0 || on S6 || on S7 || on R || on S8 || on RT; then
+if on S0 || on S1 || on S6 || on S7 || on R || on S8 || on RT; then
 echo "== builds and harness runs"
 t=$(date +%s)
-if on S6 || on S7 || on R; then
+if on S1 || on S6 || on S7 || on R; then
     mkdir -p "$WORK/src/b"
     (cd "$REPO" && git ls-files -z --cached --others --exclude-standard |
         while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
         tar --null --no-recursion -T - -cf -) | tar -x -C "$WORK/src/b" || die "cannot copy the work tree"
+fi
+if on S1; then
+    # the kernel regeneration of S1 (the copy's regen.sh, so its default include directory is the copy's src/), in the
+    # background while the builds run
+    { st=0; bash "$WORK/src/b/tools/neon64/regen.sh" "$WORK/s1/gen" > "$WORK/log/s1_regen.txt" 2>&1 || st=$?
+      echo "$st" > "$WORK/log/s1_regen.rc"; } &
 fi
 PLANT_CONTRACT=-; PLANT_ALLOC=-
 if on S8 && [ "$FULL" = 1 ]; then
@@ -481,6 +502,22 @@ if on S0; then
 fi
 
 # ==============================================================================================================
+if on S1; then
+    echo "== S1 kernel regeneration (preview): tools/neon64/regen.sh of the work tree, default include directory src/"
+    rc=$(cat "$WORK/log/s1_regen.rc" 2> /dev/null || echo missing)
+    cut -c1-160 "$WORK/log/s1_regen.txt" 2> /dev/null | indent || true
+    r=$(cd "$WORK/s1/gen" 2> /dev/null && printf '%s\n' "$REGEN_SHA" | sha256sum --check --strict 2>&1) || true
+    printf '%s\n' "$r" | indent
+    n=0
+    for f in e o x; do
+        if grep -q "^check-asm neon64_static_$f\.S .*: EQUIVALENT " "$WORK/log/s1_regen.txt" 2> /dev/null &&
+           grep -qx "neon64_static_$f\.S: OK" <<< "$r"; then n=$((n + 1)); fi
+    done
+    check S1.regen "$n" "regen.sh (exit $rc) wrote the e, o and x kernel sources with the include directory src/ of the work tree; $n of 3 are EQUIVALENT by their checker and equal their pinned sha256" \
+        bash -c "[ '$rc' = 0 ] && [ $n = 3 ]"
+fi
+
+# ==============================================================================================================
 if on S2; then
     echo "== S2 static checks of the AArch64 objects: the library under test (glibc) and the NDK builds"
     t=$(date +%s)
@@ -520,6 +557,37 @@ if on S2; then
         d="$d; ${so#$WORK/b/}: $(grep -c . <<< "$ds" || true) defined functions${x:+, differences: $x}"
     done
     verdict S2.dynsym "$nso" "$st" "the functions each shared library exports are exactly the $na FFTS_API functions of include/ffts.h${d}"
+    # the plan-layout asserts of ffts_static.c (they sit under HAVE_NEON and DYNAMIC_DISABLED): compiled for AArch64
+    # with the library under test's flags and -DHAVE_NEON; the library's own compile (no HAVE_NEON) has none
+    f64=$(static_flags "$WORK/b/lut")
+    ndyn=$(grep -o -- '-DDYNAMIC_DISABLED' <<< "$f64" | wc -l)
+    # shellcheck disable=SC2086
+    { s1=0; aarch64-linux-gnu-gcc $f64 -DHAVE_NEON -c "$WORK/src/b/src/ffts_static.c" -o "$WORK/s2/ffts_static.neon.o" > "$WORK/log/s2_asserts.log" 2>&1 || s1=$?
+      read -r na nm <<< "$(plan_asserts aarch64-linux-gnu-gcc $f64 -DHAVE_NEON "$WORK/src/b/src/ffts_static.c")"
+      read -r n0 _ <<< "$(plan_asserts aarch64-linux-gnu-gcc $f64 "$WORK/src/b/src/ffts_static.c")"; }
+    st=0; r=$(warn_check "$WORK/log/s2_asserts.log" "$WORK/src/b" gcc) || st=1
+    read -r nw mw <<< "$(head -n 1 <<< "$r")"
+    [ -z "$(tail -n +2 <<< "$r")" ] || tail -n +2 <<< "$r"
+    check S2.asserts "$na" "aarch64-linux-gnu-gcc -c src/ffts_static.c with the library's flags and -DHAVE_NEON: exit $s1, $na _Static_assert with $nm distinct plan-layout messages (the 7 plan offsets of src/ffts_asm_offsets.h, pointer-sized ptrdiff_t, 8-byte offsets[] entries), $nw warnings, $mw outside the pinned set; the library's own compile: $n0 _Static_assert" \
+        bash -c "[ '$ndyn' = 1 ] && [ $s1 = 0 ] && [ $st = 0 ] && [ '$na' = 9 ] && [ '$nm' = 9 ] && [ '$n0' = 0 ]"
+    # src/neon64_asm.h: a stub kernel source assembled with and without branch protection, by GCC and by the NDK's clang
+    printf '#include "neon64_asm.h"\n\t.arch armv8-a\n\tffts_a64_func ffts_gate_stub\n\tret\n\tffts_a64_endfunc ffts_gate_stub\n' > "$WORK/s2/stub.S"
+    st=0; n=0; d=""
+    for a in gcc:off gcc:standard clang:off clang:standard; do
+        cc=${a%%:*}; bp=${a#*:}
+        case $cc in gcc) C=(aarch64-linux-gnu-gcc) ;; *) C=("$NDKCC" --target=aarch64-linux-android21) ;; esac
+        F=(); [ "$bp" = off ] || F=(-mbranch-protection=standard)
+        o=$WORK/s2/stub.$cc.$bp.o
+        s=0; "${C[@]}" "${F[@]}" -I"$WORK/src/b/src" -c "$WORK/s2/stub.S" -o "$o" > "$WORK/log/s2_stub.$cc.$bp" 2>&1 || s=$?
+        nn=$(readelf -n -W "$o" 2> /dev/null | grep -c 'NT_GNU_PROPERTY_TYPE_0' || true)
+        np=$(readelf -n -W "$o" 2> /dev/null | grep -c 'Properties: AArch64 feature: BTI, PAC$' || true)
+        ns=$(readelf -S -W "$o" 2> /dev/null | grep -c ' \.note\.gnu\.property ' || true)
+        i0=$(aarch64-linux-gnu-objdump -d --no-show-raw-insn "$o" 2> /dev/null | awk -F'\t' '/^[[:space:]]*0:\t/ { print $2 ($3 == "" ? "" : " " $3); exit }')
+        if [ "$bp" = off ]; then w="0 0 0"; wi=ret; else w="1 1 1"; wi="bti c"; fi
+        if [ "$s" = 0 ] && [ "$nn $np $ns" = "$w" ] && [ "$i0" = "$wi" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $cc, branch protection $bp: exit $s, $nn property note(s), $np BTI+PAC, $ns .note.gnu.property section(s), first instruction '$i0'"
+    done
+    verdict S2.bti_note "$n" "$st" "a stub kernel source with #include \"neon64_asm.h\" and one ffts_a64_func/ffts_a64_endfunc pair, assembled: the GNU property note (AArch64 feature: BTI, PAC) and a 'bti c' landing pad with -mbranch-protection=standard, neither without it${d}"
     if [ "$FULL" = 1 ]; then
         # guards: each refused floating-point flag stops the AArch64 configure; ffts.c stops with #error
         st=0; i=0; d=""
@@ -693,6 +761,16 @@ if on R; then
     read -r n dl <<< "$(text_diff arm-linux-gnueabihf-objdump "$WORK/b/a32" "$WORK/b/ra32")"
     check R.a32_text "$n" "ARM32 config A, .text (with relocations) of the $n objects of libffts.a and ffts_test, work tree against b22d839: differing ${dl//,/ }; allowed to differ: exactly the six that inline ffts_aligned_malloc (${ALLOC6//,/ })" \
         bash -c "[ '$n' -gt 0 ] && [ '$dl' = '$ALLOC6' ]"
+    # the plan-layout asserts of ffts_static.c in the ARM32 config A build of the work tree, which defines HAVE_NEON
+    # and DYNAMIC_DISABLED: its compile of ffts_static.c, preprocessed, holds them
+    f32=$(static_flags "$WORK/b/ra32")
+    nd=$(grep -oE -- '-D(HAVE_NEON|DYNAMIC_DISABLED)( |$)' <<< "$f32" | wc -l)
+    # shellcheck disable=SC2086
+    read -r na nm <<< "$(plan_asserts arm-linux-gnueabihf-gcc $f32 "$WORK/src/b/src/ffts_static.c")"
+    no=$(find "$WORK/b/ra32" -name 'ffts_static.c.o' 2> /dev/null | wc -l)
+    rc=$(cat "$WORK/log/ra32.rc" 2> /dev/null || echo missing)
+    check R.asserts "$na" "ARM32 config A of the work tree (exit $rc, $no ffts_static.c object, $nd of HAVE_NEON and DYNAMIC_DISABLED defined): its ffts_static.c compile holds $na _Static_assert with $nm distinct plan-layout messages (the 7 plan offsets, pointer-sized ptrdiff_t)" \
+        bash -c "[ '$rc' = 0 ] && [ '$no' = 1 ] && [ '$nd' = 2 ] && [ '$na' = 8 ] && [ '$nm' = 8 ]"
     info "R: x86-64 default, .text of the objects that differ from b22d839: $(text_diff objdump "$WORK/b/x86p" "$WORK/b/x86b" | cut -d' ' -f2 | tr ',' ' ')"
     # fused multiply-add counts, b22d839 against the work tree, for every pair of R builds
     fx() { fused_count objdump '^vfn?m(add|sub)' "$WORK/b/$1/libffts.a"; }
@@ -791,6 +869,44 @@ if on S8; then
     s0=0; { warn_check "$WORK/log/lut.build" "$WORK/src/b" gcc && warn_check "$WORK/log/ndk37.build" "$WORK/src/b" clang; } > /dev/null || s0=$?
     check S8.warn 2 "a planted compiler warning in the glibc build log: S2 check exits $s1; a planted linker warning in the NDK API 37 log: S2 check exits $s2, S7 counts $l2 linker warning(s); the real logs: exit $s0" \
         bash -c "[ $s1 = 1 ] && [ $s2 = 1 ] && [ '$l2' = 1 ] && [ $s0 = 0 ]"
+    # the plan-layout asserts, in a copy of the work tree's src/: each FFTS_PLAN_* value of ffts_asm_offsets.h changed
+    # by 8 (on both architecture lines) must stop the AArch64 compile of S2.asserts and the ARM32 config A compile of
+    # R.asserts with exactly that field's message
+    mkdir -p "$WORK/s8/plant"; cp -a "$WORK/src/b/src" "$WORK/s8/plant/"
+    P=$WORK/s8/plant/src
+    f64="$(static_flags "$WORK/b/lut") -DHAVE_NEON"; f32=$(static_flags "$WORK/b/ra32")
+    st=0; n=0; d=""
+    for fld in OFFSETS:offsets OE_WS:oe_ws EO_WS:eo_ws EE_WS:ee_ws I0:i0 I1:i1 N:N; do
+        m=${fld%%:*}; nm=${fld#*:}
+        plan_plus8 "FFTS_PLAN_$m" < "$WORK/src/b/src/ffts_asm_offsets.h" > "$P/ffts_asm_offsets.h"
+        nch=$(diff "$WORK/src/b/src/ffts_asm_offsets.h" "$P/ffts_asm_offsets.h" | grep -c '^>' || true)
+        for a in a64 a32; do
+            case $a in a64) cc=aarch64-linux-gnu-gcc; fl=$f64 ;; *) cc=arm-linux-gnueabihf-gcc; fl=$f32 ;; esac
+            # shellcheck disable=SC2086
+            { s=0; $cc $fl -c "$P/ffts_static.c" -o "$WORK/s8/plant.o" > "$WORK/log/s8_offsets.$m.$a" 2>&1 || s=$?; }
+            msg=$(grep -oE 'static assertion failed: "[^"]*"' "$WORK/log/s8_offsets.$m.$a" | sort -u | tr '\n' ';' || true)
+            if [ "$nch" = 2 ] && [ -n "$fl" ] && [ "$s" != 0 ] && [ "$msg" = "static assertion failed: \"plan offset: $nm\";" ]; then
+                n=$((n + 1))
+            else st=1; d="$d; FFTS_PLAN_$m $a: $nch lines changed, exit $s, ${msg:-no static assertion failed}"; fi
+        done
+    done
+    cp "$WORK/src/b/src/ffts_asm_offsets.h" "$P/ffts_asm_offsets.h"
+    verdict S8.offsets "$n" "$st" "each of the 7 FFTS_PLAN_* values of src/ffts_asm_offsets.h changed by 8: $n of 14 compiles (AArch64 with the library's flags and -DHAVE_NEON, ARM32 config A) stop with exactly that field's 'plan offset' assertion${d}"
+    # the stride assert: the plan's offsets[] as 4-byte entries (int) must stop the AArch64 compile with the stride
+    # message alone; the same plant without the stride assert compiles, so no other assert sees the defect
+    sed 's/^    ptrdiff_t \*offsets;$/    int *offsets;/' "$WORK/src/b/src/ffts_internal.h" > "$P/ffts_internal.h"
+    nch=$(diff "$WORK/src/b/src/ffts_internal.h" "$P/ffts_internal.h" | grep -c '^>' || true)
+    # shellcheck disable=SC2086
+    { s1=0; aarch64-linux-gnu-gcc $f64 -c "$P/ffts_static.c" -o "$WORK/s8/plant.o" > "$WORK/log/s8_stride.log" 2>&1 || s1=$?; }
+    msg=$(grep -oE 'static assertion failed: "[^"]*"' "$WORK/log/s8_stride.log" | sort -u | tr '\n' ';' || true)
+    sed '/^_Static_assert(sizeof(((ffts_plan_t \*) 0)->offsets\[0\]) == 8, /d' "$WORK/src/b/src/ffts_static.c" > "$P/ffts_static.c"
+    nrm=$(diff "$WORK/src/b/src/ffts_static.c" "$P/ffts_static.c" | grep -c '^<' || true)
+    # shellcheck disable=SC2086
+    { s2=0; aarch64-linux-gnu-gcc $f64 -c "$P/ffts_static.c" -o "$WORK/s8/plant.o" > "$WORK/log/s8_stride_noassert.log" 2>&1 || s2=$?; }
+    cp "$WORK/src/b/src/ffts_internal.h" "$WORK/src/b/src/ffts_static.c" "$P/"
+    md=${msg%;}
+    check S8.stride 1 "offsets[] of the plan as int ($nch line changed in src/ffts_internal.h): the AArch64 compile exits $s1 with ${md:-no static assertion failed}; without the stride assert ($nrm line removed) it exits $s2" \
+        bash -c "[ '$nch' = 1 ] && [ $s1 != 0 ] && [ \"\$1\" = 'static assertion failed: \"offsets[] entries are 8 bytes\";' ] && [ '$nrm' = 1 ] && [ $s2 = 0 ]" _ "$msg"
     if [ "$FULL" = 1 ]; then
         # the library under test built without CMake's -ffp-contract=off, that is with GCC's default contraction
         r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/b/contract/libffts.a" || true); read -r _ nf _ _ <<< "$r"
