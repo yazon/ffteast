@@ -217,6 +217,32 @@ api_funcs() { awk '/^FFTS_API / { if ((getline l) > 0) { sub(/\(.*/, "", l); gsu
 # dynsym_funcs <shared library>: the functions that its dynamic symbol table defines, sorted
 dynsym_funcs() { readelf --dyn-syms -W "$1" 2>/dev/null | awk '$4 == "FUNC" && $7 != "UND" { sub(/@.*/, "", $8); print $8 }' | sort -u; }
 
+# static_flags <build dir>: the C_DEFINES, C_INCLUDES and C_FLAGS with which a CMake build (Makefile generator)
+# compiles the sources of its ffts_static target; empty if the build has no such file
+static_flags() {
+    local f=$1/CMakeFiles/ffts_static.dir/flags.make
+    [ -f "$f" ] || return 0
+    printf '%s ' "$(sed -n 's/^C_DEFINES = //p' "$f")" "$(sed -n 's/^C_INCLUDES = //p' "$f")" "$(sed -n 's/^C_FLAGS = //p' "$f")"
+}
+
+# plan_asserts <compiler and flags...> <source>: preprocesses the source (-E) and prints "<n> <m>": the number of
+# _Static_assert in the translation unit and the number of distinct plan-layout messages in it ("plan offset:
+# <field>", "offsets[] entries are ..."); prints "0 0" and returns 1 if the preprocessor fails
+plan_asserts() {
+    local out
+    out=$("$@" -E 2> /dev/null) || { echo "0 0"; return 1; }
+    echo "$(grep -o '_Static_assert' <<< "$out" | wc -l) $(grep -oE '"(plan offset: [A-Za-z0-9_]+|offsets\[\] entries are [a-z0-9 -]+)"' <<< "$out" | sort -u | wc -l)"
+}
+
+# plan_plus8 <macro>: copies src/ffts_asm_offsets.h from stdin to stdout with the number of every "#define <macro>
+# <number>" line increased by 8 (the line of each architecture)
+plan_plus8() {
+    awk -v m="$1" '$1 == "#define" && $2 == m && $3 ~ /^[0-9]+$/ {
+            match($0, /^#define[[:space:]]+[A-Za-z0-9_]+[[:space:]]+/); pre = substr($0, 1, RLENGTH); rest = substr($0, RLENGTH + 1)
+            match(rest, /^[0-9]+/); $0 = pre (substr(rest, 1, RLENGTH) + 8) substr(rest, RLENGTH + 1) }
+         { print }'
+}
+
 # text_diff <objdump> <build dir A> <build dir B>: compares the .text section (disassembly with relocations) of every
 # object file under CMakeFiles/ of two build trees, matched by path; prints "<objects compared> <names of the objects
 # that differ or exist in one tree only, comma-separated, or ->"

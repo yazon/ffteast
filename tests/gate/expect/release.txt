@@ -17,12 +17,15 @@ S0.patch_e3z    2     lines changed by patches/e3z.patch
 S0.toolchains   2     toolchain files with their pinned emulator
 S0.ndk          1     Android NDK revision 30.0.16248370 (r30) with clang 21.0.0
 S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha256
+S1.regen        3     kernel sources (e, o, x) written by tools/neon64/regen.sh with the include directory src/, each EQUIVALENT by its checker and equal to its pinned sha256
 S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the library under test and of NDK API 21 and 37
 S2.fpcr         27    the same objects without an FPCR/FPSR access
 S2.x18          18    NDK API 21 and 37 objects (libffts.a 8, libffts.so 1 each) without an x18 use
 S2.warn_gcc     4     distinct GCC warnings of the library under test, all in the pinned set (the four unused double-precision tables)
 S2.warn_ndk     8     distinct clang warnings of the NDK builds, all in the pinned set (the four unused double-precision tables at API 21 and at API 37)
 S2.dynsym       3     shared libraries (glibc, NDK API 21 and 37) that export exactly the 8 API functions
+S2.asserts      9     plan-layout _Static_assert of src/ffts_static.c compiled for AArch64 with the library's flags and -DHAVE_NEON (7 offsets, pointer-sized ptrdiff_t, 8-byte offsets[] entries); none in the library's own compile
+S2.bti_note     4     stub assemblies with src/neon64_asm.h (GCC and NDK clang, with and without -mbranch-protection=standard): property note BTI, PAC and bti c only with it
 S2.guard_cmake  6     refused flags that stop the AArch64 configure (-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on)
 S2.guard_cmake_config 1 refused flag in CMAKE_C_FLAGS_RELEASE that stops the AArch64 configure
 S2.guard_cc     3     #error guards of ffts.c that stop the compile (-ffast-math, -fno-signed-zeros, no DYNAMIC_DISABLED)
@@ -49,11 +52,12 @@ S7.configure    2     NDK r30 configures of the work tree, default options and t
 S7.build        6     NDK API 21 and 37 build products (libffts.a, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against bionic API 21, equal to glibc, no aligned_alloc failure
 S7.bionic37     1196  runs of the eight out-of-place kinds, harness static against bionic API 37, equal to glibc, no aligned_alloc failure
-R.allowed       16    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.allowed       19    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
 R.a32_text      11    ARM32 config A objects compared by .text (libffts.a 10, ffts_test 1); exactly the six that inline the allocator differ
+R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)
 R.fused         4     build pairs with equal fused multiply-add counts, b22d839 against the work tree (ARM32 config A and neon-vfpv4, x86-64 default and haswell)
 R.a32_vfpv4     1112  runs of the ARM32 -mfpu=neon-vfpv4 build of the work tree equal to b22d839 built the same way
 R.x86_haswell   1112  runs of the x86-64 -march=haswell build of the work tree equal to b22d839 built the same way
@@ -65,6 +69,8 @@ S8.allowed      4     planted changes outside the allowed-diff list
 S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning)
+S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
+S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.contract     2     comparisons that go red without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
 S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, NDK API 37
 S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, NDK API 37

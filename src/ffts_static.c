@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -41,6 +46,23 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #endif
 
 #include <assert.h>
+
+#if defined(HAVE_NEON) && defined(DYNAMIC_DISABLED)
+/* The static kernels read the plan through fixed offsets: check them against the struct. */
+#include "ffts_asm_offsets.h"
+_Static_assert(offsetof(ffts_plan_t, offsets) == FFTS_PLAN_OFFSETS, "plan offset: offsets");
+_Static_assert(offsetof(ffts_plan_t, oe_ws)   == FFTS_PLAN_OE_WS,   "plan offset: oe_ws");
+_Static_assert(offsetof(ffts_plan_t, eo_ws)   == FFTS_PLAN_EO_WS,   "plan offset: eo_ws");
+_Static_assert(offsetof(ffts_plan_t, ee_ws)   == FFTS_PLAN_EE_WS,   "plan offset: ee_ws");
+_Static_assert(offsetof(ffts_plan_t, i0)      == FFTS_PLAN_I0,      "plan offset: i0");
+_Static_assert(offsetof(ffts_plan_t, i1)      == FFTS_PLAN_I1,      "plan offset: i1");
+_Static_assert(offsetof(ffts_plan_t, N)       == FFTS_PLAN_N,       "plan offset: N");
+_Static_assert(sizeof(ptrdiff_t) == sizeof(void*), "offsets[] entries are pointer-sized");
+#if defined(__aarch64__)
+/* The AArch64 e and o kernels step through offsets[] 8 bytes at a time. */
+_Static_assert(sizeof(((ffts_plan_t *) 0)->offsets[0]) == 8, "offsets[] entries are 8 bytes");
+#endif
+#endif
 
 static const FFTS_ALIGN(16) float ffts_constants_small_32f[24] = {
      1.0f,

@@ -5,8 +5,8 @@
 # One line per criterion: <ID> <count> <what it counts>; '-' would accept any count. The driver fails a criterion
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
-# quick: H, S0, S2 (glibc and NDK API 37), S6 (glibc, static and shared, numeric bound, in-place kinds), S7 (NDK API
-# 37 builds), R, the cheap S8 controls.
+# quick: H, S0, S1 (kernel regeneration), S2 (glibc and NDK API 37, plan-layout asserts, the BTI stub), S6 (glibc,
+# static and shared, numeric bound, in-place kinds), S7 (NDK API 37 builds), R, the cheap S8 controls.
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -18,12 +18,15 @@ S0.patch_e3z    2     lines changed by patches/e3z.patch
 S0.toolchains   2     toolchain files with their pinned emulator
 S0.ndk          1     Android NDK revision 30.0.16248370 (r30) with clang 21.0.0
 S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha256
+S1.regen        3     kernel sources (e, o, x) written by tools/neon64/regen.sh with the include directory src/, each EQUIVALENT by its checker and equal to its pinned sha256
 S2.fused        18    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the library under test and of NDK API 37
 S2.fpcr         18    the same objects without an FPCR/FPSR access
 S2.x18          9     NDK API 37 objects (libffts.a 8, libffts.so 1) without an x18 use
 S2.warn_gcc     4     distinct GCC warnings of the library under test, all in the pinned set (the four unused double-precision tables)
 S2.warn_ndk     4     distinct clang warnings of the NDK API 37 build, all in the pinned set (the four unused double-precision tables)
 S2.dynsym       2     shared libraries (glibc, NDK API 37) that export exactly the 8 API functions
+S2.asserts      9     plan-layout _Static_assert of src/ffts_static.c compiled for AArch64 with the library's flags and -DHAVE_NEON (7 offsets, pointer-sized ptrdiff_t, 8-byte offsets[] entries); none in the library's own compile
+S2.bti_note     4     stub assemblies with src/neon64_asm.h (GCC and NDK clang, with and without -mbranch-protection=standard): property note BTI, PAC and bti c only with it
 S6.build        2     libffts.a and libffts.so of the library under test
 S6.configure    3     default AArch64 configure: the dynamic-code warning alone, no codegen.c, -ffp-contract=off
 S6.runs         1196  runs of the eight out-of-place kinds, all checks clean
@@ -40,11 +43,12 @@ S6.ip_a32       784   in-place runs equal to out of place on the reference a32
 S6.ip_e3        784   in-place runs equal to out of place on the reference e3
 S7.configure    1     NDK r30 configure of the work tree, default options and the shared library, API 37, with only the AArch64 dynamic-code warning
 S7.build        3     NDK API 37 build products (libffts.a, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
-R.allowed       16    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.allowed       19    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
 R.a32_text      11    ARM32 config A objects compared by .text (libffts.a 10, ffts_test 1); exactly the six that inline the allocator differ
+R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)
 R.fused         2     build pairs with equal fused multiply-add counts, b22d839 against the work tree (ARM32 config A, x86-64 default)
 S8.refdrift     1     reference hash file with one changed byte: exit 3
 S8.expect       2     planted expect errors (a wrong count, a criterion that never runs)
@@ -54,3 +58,5 @@ S8.allowed      4     planted changes outside the allowed-diff list
 S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning)
+S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
+S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
