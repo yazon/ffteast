@@ -4,13 +4,13 @@
 #
 # run_gate.sh - the gate of ffteast. Its exit status is the verdict.
 #
-#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S6,S7,R,S8,RT] <work-dir>
+#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S2,S5,S6,S7,R,S8,RT] <work-dir>
 #        --tier     quick (default; CI: every push to main), full (CI: every pull request into main, and nightly) or
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
-#        --stages   run only these stages (comma-separated); S6, S7 and R add S0 (the references and the tool checks),
-#                   S8 adds S6 and S7, RT (release tier only) adds S6 and S7. Only the expect entries of the stages
-#                   that ran are checked.
+#        --stages   run only these stages (comma-separated); S2, S5, S6, S7 and R add S0 (the references and the tool
+#                   checks), S5 adds S6, S2, S8 and RT (release tier only) add S6 and S7; S5 is in the full and release
+#                   tiers only. Only the expect entries of the stages that ran are checked.
 #        <work-dir> build, run and log directory; it must not lie inside a git work tree. Its subdirectories of
 #                   earlier runs are replaced. Nothing is written into the repository.
 #   Internal entry points of the stage S8 controls (they run the same code as the main flow):
@@ -27,34 +27,50 @@
 #         a32   ARM32 config A: NEON static assembly, -march=armv7-a -mfpu=neon -mfloat-abi=hard -marm, static, qemu-arm
 #         a32n  a32 + patches/a32n.patch (the real-transform reference)
 #         e3    AArch64 generic C, -DDISABLE_DYNAMIC_CODE=ON -ffp-contract=off, static, qemu-aarch64 -cpu cortex-a53
-#   S6  end to end: the library under test is the work tree built as AArch64 generic C with -DDISABLE_DYNAMIC_CODE=ON
-#       -DCMAKE_C_FLAGS=-ffp-contract=off, static and shared; e2e/ffts_hash.c run through the public API under
-#       qemu-aarch64 -cpu cortex-a53 and compared run by run: complex kinds = a32, real 1-D = a32n, real 1-D and 2-D
-#       = e3; every check clean; the shared library gives the static hash file; the numeric error bound; in place
-#       = out of place (N <= 16, Bluestein, real 1-D, complex 2-D; also on a32 and e3); full tier: install smoke test
-#   S7  Android: the work tree configured with the NDK r30 toolchain file and default options (arm64-v8a; API 37,
-#       full tier also API 21) and built with make -k. Upstream does not compile for Android yet, so the criterion
-#       pins the known failure: the configure succeeds and the only compiler error of the build is the undeclared
-#       'cacheflush' at src/ffts.c:119. The change that fixes it must turn this criterion into the real build checks.
+#   S2  static checks of the AArch64 objects of the library under test (glibc) and of the NDK builds (static and shared
+#       libraries): no fused multiply-add, no FPCR/FPSR access, no x18 in the NDK objects; the compiler warnings of
+#       these builds are within the pinned sets (lib.sh) and they have no linker warning; each shared library exports
+#       exactly the API functions of include/ffts.h. Full tier: the guards stop the build: the AArch64 configure with
+#       each refused floating-point flag (CMake FATAL_ERROR), and the #error of ffts.c under -ffast-math, under
+#       -fno-signed-zeros and without DYNAMIC_DISABLED
+#   S5  special values end to end (full tier): the harness's special-value patterns (-s) on the library under test and
+#       on e3 give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean
+#   S6  end to end: the library under test is the work tree built with the default AArch64 configure (generic C;
+#       CMakeLists.txt switches dynamic code off and adds -ffp-contract=off), static and shared; e2e/ffts_hash.c run
+#       through the public API under qemu-aarch64 -cpu cortex-a53 and compared run by run: complex kinds = a32, real
+#       1-D = a32n, real 1-D and 2-D = e3; every check clean; the shared library gives the static hash file; the
+#       numeric error bound; in place = out of place (N <= 16, Bluestein, real 1-D, complex 2-D; also on a32 and e3);
+#       full tier: every out-of-place run again with the buffers 4 and 16 bytes after a 64-byte boundary, and the
+#       install smoke test
+#   S7  Android: the work tree configured with the NDK r30 toolchain file, default options and the shared library on
+#       (arm64-v8a; API 37, full tier also API 21): libffts.a, libffts.so and ffts_test build, linked with
+#       -Wl,--fatal-warnings and without a linker warning. Full tier: the harness linked statically against bionic
+#       runs under qemu-aarch64 -cpu cortex-a53, prints the glibc hash file of S6 and logs no aligned_alloc failure
 #   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
-#       by run, the ARM32 real 2-D fault included; the source changes against b22d839 are within the allowed list
+#       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
+#       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
+#       against b22d839 are within the allowed list. Full tier: the x86-64 -march=haswell and ARM32 -mfpu=neon-vfpv4
+#       builds equal b22d839's run by run, with as many fused multiply-adds
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
-#       numeric error, changes outside the allowed-diff list, a toolchain emulator without -cpu cortex-a53, NDK
-#       build logs that differ from the known failure; full tier: the library under test built with GCC's default
-#       floating-point contraction
+#       numeric error, changes outside the allowed-diff list, a toolchain emulator without -cpu cortex-a53, planted
+#       objects with a fused multiply-add, an FPCR access and an x18 use and a shared library with an extra exported
+#       function (S2), a planted compiler and a planted linker warning (S2, S7). Full tier: the library under test
+#       built without CMake's -ffp-contract=off (GCC's default contraction), and the work tree without the
+#       aligned_alloc size rounding on Android: NULL plans and bionic log lines at API 37, none at API 21
 #   RT  release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test built with GCC 14 for AArch64 (-ffp-contract=off, no fused instruction) and its end
 #       to end against the same references as S6; CMake 4 configures the library under test, ARM32 config A, the
-#       x86-64 default and the NDK API 37 default without a CMake warning, and builds a library under test that is
-#       byte-identical to the CMake 3 build of S6
+#       x86-64 default and the NDK API 37 default without a CMake warning (the AArch64 dynamic-code warning aside),
+#       and builds a library under test that is byte-identical to the CMake 3 build of S6
 # Exit status: 0 every criterion passed, 1 a criterion failed, 2 infrastructure (a missing tool, among them the NDK
 # and, in the release tier, GCC 14 and CMake 4; a failed reference build; a usage error), 3 reference drift.
 # Environment: GATE_JOBS (parallel harness processes, default nproc), GATE_JOB_TIMEOUT (seconds per harness process,
 # default 1800); ANDROID_NDK_ROOT or ANDROID_NDK_HOME (the NDK directory; otherwise ndk/30.0.16248370 under
 # ANDROID_HOME or ANDROID_SDK_ROOT); release tier: GATE_GCC14 (default aarch64-linux-gnu-gcc-14), GATE_CMAKE4 (the
 # CMake 4 executable; required). Host: x86-64 Linux with the Ubuntu 24.04 cross toolchains, qemu-user, cmake,
-# python3, pkg-config, and the Android NDK r30.
+# python3, pkg-config, and the Android NDK r30; the full tier runs an x86-64 -march=haswell build, so its host needs
+# AVX2 and FMA.
 set -euo pipefail
 export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
 umask 022
@@ -63,7 +79,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib.sh"
 
 usage() {
-    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S6,S7,R,S8,RT] <work-dir>" >&2
+    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S2,S5,S6,S7,R,S8,RT] <work-dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-refs <dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-expect <expect> <record> <stages>" >&2
     exit 2
@@ -93,9 +109,9 @@ while [ $# -gt 1 ]; do
 done
 [ $# = 1 ] || usage
 case $TIER in
-    quick) FULL=0; ALL_STAGES="H S0 S6 S7 R S8" ;;
-    full) FULL=1; ALL_STAGES="H S0 S6 S7 R S8" ;;
-    release) FULL=1; ALL_STAGES="H S0 S6 S7 R S8 RT" ;;
+    quick) FULL=0; ALL_STAGES="H S0 S2 S6 S7 R S8" ;;
+    full) FULL=1; ALL_STAGES="H S0 S2 S5 S6 S7 R S8" ;;
+    release) FULL=1; ALL_STAGES="H S0 S2 S5 S6 S7 R S8 RT" ;;
     *) usage ;;
 esac
 if [ -z "$STAGE_ARG" ]; then
@@ -103,8 +119,9 @@ if [ -z "$STAGE_ARG" ]; then
 else
     sel=" ${STAGE_ARG//,/ } "
     for s in $sel; do case " $ALL_STAGES " in *" $s "*) ;; *) usage ;; esac; done
-    case $sel in *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
-    case $sel in *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
+    case $sel in *" S2 "* | *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
+    case $sel in *" S5 "*) sel="$sel S6 " ;; esac
+    case $sel in *" S2 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
     STAGES=
     for s in $ALL_STAGES; do case $sel in *" $s "*) STAGES="$STAGES $s" ;; esac; done
     STAGES=${STAGES# }
@@ -123,8 +140,8 @@ if [ "$(git -C "$anc" rev-parse --is-inside-work-tree 2>/dev/null || true)" = tr
 fi
 mkdir -p "$WORK" || die "cannot create $WORK"
 cd "$WORK"
-for d in src b h res ref log stage s8 rt h-selftest; do rm -rf "${WORK:?}/$d"; done
-mkdir -p src b h res ref log s8 rt
+for d in src b h res ref log stage s2 s8 rt h-selftest; do rm -rf "${WORK:?}/$d"; done
+mkdir -p src b h res ref log s2 s8 rt
 RECORD=$WORK/criteria.txt
 : > "$RECORD"
 ulimit -c 0
@@ -168,14 +185,25 @@ if on RT; then
     [ -n "$CMAKE4" ] || die "the release tier needs CMake 4: set GATE_CMAKE4 to its cmake executable"
     command -v "$CMAKE4" > /dev/null || die "the release tier needs CMake 4: GATE_CMAKE4 '$CMAKE4' not found"
 fi
+# Stage R of the full tier runs an x86-64 -march=haswell build natively.
+if on R && [ "$FULL" = 1 ]; then
+    grep -qw avx2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo ||
+        die "stage R of the full tier runs an x86-64 -march=haswell build natively: the host needs AVX2 and FMA"
+fi
 
 KIND8="c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip"
 KIND7="c1d c1d_small bluestein c2d c3d r1d c1d_ip"         # r2d faults on ARM32 and x86-64 upstream
+KIND_OOP="c1d c1d_small bluestein c2d c3d r1d r2d"          # the out-of-place kinds
 IPKIND="c1d_small_ip bluestein_ip r1d_ip c2d_ip"
 IPPAIR="c1d_small=c1d_small_ip bluestein=bluestein_ip r1d=r1d_ip c2d=c2d_ip"
 KIND12="$KIND8 $IPKIND"
 KIND_A32="$KIND7 $IPKIND"
 FL32="-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm"
+FL32V4="-march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -marm"
+# the six objects that inline ffts_aligned_malloc (src/ffts_internal.h), whose .text the allocator change alters
+ALLOC6="ffts.c,ffts_chirp_z.c,ffts_nd.c,ffts_real.c,ffts_real_nd.c,ffts_trig.c"
+# the floating-point flags that CMakeLists.txt refuses on AArch64
+GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on"
 TC64=$HERE/toolchains/aarch64-gnu.cmake
 TC32=$HERE/toolchains/arm32-gnueabihf.cmake
 EMU64="qemu-aarch64;-cpu;cortex-a53;-L;/usr/aarch64-linux-gnu"
@@ -209,7 +237,7 @@ if on S0; then
     echo "== S0 tools, base, patches, toolchains"
     t=$(date +%s)
     for tool in git python3 cmake gcc aarch64-linux-gnu-gcc arm-linux-gnueabihf-gcc qemu-aarch64 qemu-arm pkg-config \
-                patch sha256sum timeout xargs readelf objdump aarch64-linux-gnu-objdump; do
+                patch sha256sum timeout xargs readelf objdump aarch64-linux-gnu-objdump arm-linux-gnueabihf-objdump; do
         command -v "$tool" > /dev/null || die "missing tool: $tool"
     done
     [ "$(uname -m)" = x86_64 ] || die "the gate runs on an x86-64 host (stage R runs x86-64 builds natively)"
@@ -266,14 +294,29 @@ if on S6 || on S7 || on R; then
         while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
         tar --null --no-recursion -T - -cf -) | tar -x -C "$WORK/src/b" || die "cannot copy the work tree"
 fi
+PLANT_CONTRACT=-; PLANT_ALLOC=-
+if on S8 && [ "$FULL" = 1 ]; then
+    # planted defects of the full-tier S8 controls, in copies of the work tree: CMakeLists.txt without its
+    # -ffp-contract=off line, and ffts_aligned_malloc without the aligned_alloc size rounding (as upstream)
+    cp -a "$WORK/src/b" "$WORK/src/contract"; cp -a "$WORK/src/b" "$WORK/src/noalloc"
+    sed -i '/^  set(CMAKE_C_FLAGS "\${CMAKE_C_FLAGS} -ffp-contract=off")$/d' "$WORK/src/contract/CMakeLists.txt"
+    sed -i 's/^\(    p = \)(size > (size_t) -1 - 31) ? NULL : aligned_alloc(32, (size + 31) & ~(size_t) 31);$/\1aligned_alloc(32, size);/' \
+        "$WORK/src/noalloc/src/ffts_internal.h"
+    PLANT_CONTRACT=$(diff "$WORK/src/b/CMakeLists.txt" "$WORK/src/contract/CMakeLists.txt" | grep -c '^[<>]' || true)
+    PLANT_ALLOC=$(diff "$WORK/src/b/src/ffts_internal.h" "$WORK/src/noalloc/src/ffts_internal.h" | grep -c '^[<>]' || true)
+fi
 A32=(-DCMAKE_TOOLCHAIN_FILE="$TC32" -DCMAKE_BUILD_TYPE=Release -DENABLE_NEON=ON -DDISABLE_DYNAMIC_CODE=ON
      "-DCMAKE_C_FLAGS=$FL32" "-DCMAKE_ASM_FLAGS=$FL32" -DCMAKE_EXE_LINKER_FLAGS=-static)
+A32V4=(-DCMAKE_TOOLCHAIN_FILE="$TC32" -DCMAKE_BUILD_TYPE=Release -DENABLE_NEON=ON -DDISABLE_DYNAMIC_CODE=ON
+       "-DCMAKE_C_FLAGS=$FL32V4" "-DCMAKE_ASM_FLAGS=$FL32V4" -DCMAKE_EXE_LINKER_FLAGS=-static)
 E3=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DCMAKE_BUILD_TYPE=Release -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=-ffp-contract=off"
     -DCMAKE_EXE_LINKER_FLAGS=-static)
-LUT=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DCMAKE_BUILD_TYPE=Release -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=-ffp-contract=off"
-     -DENABLE_SHARED=ON "-DCMAKE_INSTALL_PREFIX=$WORK/stage")
-CONTRACT=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DCMAKE_BUILD_TYPE=Release -DDISABLE_DYNAMIC_CODE=ON)
+# the library under test: the default AArch64 configure, plus the shared library and the staging prefix of the
+# install smoke test
+LUT=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON "-DCMAKE_INSTALL_PREFIX=$WORK/stage")
+CONTRACT=(-DCMAKE_TOOLCHAIN_FILE="$TC64")
 NDKA=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a)   # + -DANDROID_PLATFORM
+NDKCC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
 NDK_APIS=37; [ "$FULL" = 0 ] || NDK_APIS="21 37"
 if on RT; then
     # the AArch64 toolchain file with GCC 14 as C and assembler compiler, nothing else changed
@@ -288,11 +331,29 @@ fi
 BUILDS=()
 if on S0; then build a32 "$WORK/src/p" "${A32[@]}" & build a32n "$WORK/src/a32n" "${A32[@]}" & build e3 "$WORK/src/p" "${E3[@]}" &
                BUILDS+=(a32 a32n e3); fi
-if on S6; then build lut "$WORK/src/b" "${LUT[@]}" & BUILDS+=(lut); fi
-if on S7; then for api in $NDK_APIS; do build_k "ndk$api" "$WORK/src/b" "${NDKA[@]}" -DANDROID_PLATFORM=android-$api & BUILDS+=("ndk$api"); done; fi
+# the builds whose logs S2 reads for compiler warnings run one compiler at a time, so their messages never interleave
+if on S6; then BUILD_JOBS=1 build lut "$WORK/src/b" "${LUT[@]}" & BUILDS+=(lut); fi
+if on S7; then
+    for api in $NDK_APIS; do
+        BUILD_JOBS=1 build "ndk$api" "$WORK/src/b" "${NDKA[@]}" -DANDROID_PLATFORM=android-$api -DENABLE_SHARED=ON & BUILDS+=("ndk$api")
+    done
+fi
+if on S2 && [ "$FULL" = 1 ]; then
+    i=0
+    for g in $GUARDS; do i=$((i + 1)); configure "guard$i" "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC64" "-DCMAKE_C_FLAGS=$g" & BUILDS+=("guard$i"); done
+    configure guardcfg "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC64" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -ffast-math" & BUILDS+=(guardcfg)
+fi
 if on R; then build ra32 "$WORK/src/b" "${A32[@]}" & build x86p "$WORK/src/p" & build x86b "$WORK/src/b" &
               BUILDS+=(ra32 x86p x86b); fi
-if on S8 && [ "$FULL" = 1 ]; then build contract "$WORK/src/b" "${CONTRACT[@]}" & BUILDS+=(contract); fi
+if on R && [ "$FULL" = 1 ]; then
+    build ra32v4 "$WORK/src/b" "${A32V4[@]}" & build a32v4p "$WORK/src/p" "${A32V4[@]}" &
+    build x86hb "$WORK/src/b" -DCMAKE_C_FLAGS=-march=haswell & build x86hp "$WORK/src/p" -DCMAKE_C_FLAGS=-march=haswell &
+    BUILDS+=(ra32v4 a32v4p x86hb x86hp)
+fi
+if on S8 && [ "$FULL" = 1 ]; then
+    build contract "$WORK/src/contract" "${CONTRACT[@]}" & BUILDS+=(contract)
+    for api in 21 37; do build "noalloc$api" "$WORK/src/noalloc" "${NDKA[@]}" -DANDROID_PLATFORM=android-$api & BUILDS+=("noalloc$api"); done
+fi
 if on RT; then
     build gcc14 "$WORK/src/b" "${GCC14_LUT[@]}" &
     BUILD_CMAKE=$CMAKE4 build c4lut "$WORK/src/b" "${LUT[@]}" &
@@ -303,8 +364,8 @@ if on RT; then
 fi
 wait
 info "builds: ${BUILDS[*]} ($(since "$t"))"
-for r in a32 a32n e3 x86p; do
-    case $r in x86p) on R || continue ;; *) on S0 || continue ;; esac
+for r in a32 a32n e3 x86p a32v4p x86hp; do
+    case $r in x86p) on R || continue ;; a32v4p | x86hp) on R && [ "$FULL" = 1 ] || continue ;; *) on S0 || continue ;; esac
     if ! built $r; then tail -n 5 "$WORK/log/$r.build" 2> /dev/null | indent || true; die "reference build $r failed (log/$r.cfg, log/$r.build)"; fi
 done
 
@@ -329,8 +390,15 @@ if on S8 && built lut; then
     hl plant_stop "${CC64[@]}" -DFFTS_HASH_PLANT_STOP=28 -I"$WORK/src/b/include" "$HASH" "$WORK/b/lut/libffts.a" -lm -static || true
     hl plant_err "${CC64[@]}" -DFFTS_HASH_PLANT_ERROR -I"$WORK/src/b/include" "$HASH" "$WORK/b/lut/libffts.a" -lm -static || true
 fi
-if on S8 && [ "$FULL" = 1 ] && built contract; then
-    hl contract "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/contract/libffts.a" -lm -static || true
+hlb() {  # hlb <name> <API level> <libffts.a>: link e2e/ffts_hash.c statically against bionic with the NDK's clang
+    hl "$1" "$NDKCC" --target=aarch64-linux-android"$2" -O2 -ffp-contract=off -static -I"$WORK/src/b/include" "$HASH" "$3" -lm
+}
+if on S7 && [ "$FULL" = 1 ]; then
+    for api in $NDK_APIS; do if built "ndk$api"; then hlb "bionic$api" "$api" "$WORK/b/ndk$api/libffts.a" || true; fi; done
+fi
+if on S8 && [ "$FULL" = 1 ]; then
+    if built contract; then hl contract "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/contract/libffts.a" -lm -static || true; fi
+    for api in 21 37; do if built "noalloc$api"; then hlb "noalloc$api" "$api" "$WORK/b/noalloc$api/libffts.a" || true; fi; done
 fi
 if on RT && built gcc14; then
     hl gcc14 "$GCC14" -O2 -ffp-contract=off -I"$WORK/src/b/include" "$HASH" "$WORK/b/gcc14/libffts.a" -lm -static || true
@@ -339,6 +407,12 @@ if on R; then
     if built ra32; then hl ra32 "${CC32[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/ra32/libffts.a" -lm -static || true; fi
     if built x86p; then hl x86p "${CCX[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/x86p/libffts.a" -lm || die "cannot link the pristine x86-64 harness"; fi
     if built x86b; then hl x86b "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/x86b/libffts.a" -lm || true; fi
+fi
+if on R && [ "$FULL" = 1 ]; then
+    hl a32v4p "${CC32[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/a32v4p/libffts.a" -lm -static || die "cannot link the pristine ARM32 neon-vfpv4 harness"
+    hl x86hp "${CCX[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/x86hp/libffts.a" -lm || die "cannot link the pristine x86-64 haswell harness"
+    if built ra32v4; then hl ra32v4 "${CC32[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/ra32v4/libffts.a" -lm -static || true; fi
+    if built x86hb; then hl x86hb "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/x86hb/libffts.a" -lm || true; fi
 fi
 
 # harness runs, the longest kinds first
@@ -350,14 +424,33 @@ fi
             echo "e3|q64|h/e3||$k"
         fi
         if on S6; then echo "lut_s|q64|h/lut_s|-e|$k"; echo "lut_d|q64|h/lut_d|-e|$k"; fi
+        if on S5; then
+            echo "e3_s0|q64|h/e3|-s -f 0|$k"; echo "e3_sz|q64|h/e3|-s -f fzdn|$k"
+            echo "lut_s0|q64|h/lut_s|-s -f 0|$k"; echo "lut_sz|q64|h/lut_s|-s -f fzdn|$k"
+        fi
+        if on S6 && [ "$FULL" = 1 ]; then
+            case " $KIND_OOP " in *" $k "*) echo "lut_o4|q64|h/lut_s|-o 4|$k"; echo "lut_o16|q64|h/lut_s|-o 16|$k" ;; esac
+        fi
+        if on S7 && [ "$FULL" = 1 ]; then
+            case " $KIND8 " in *" $k "*) for api in $NDK_APIS; do echo "bionic$api|q64|h/bionic$api||$k"; done ;; esac
+        fi
         if on R; then
             case " $KIND7 r2d " in *" $k "*) echo "ra32|q32|h/ra32||$k" ;; esac
             case " $KIND7 " in *" $k "*) echo "x86p|native|h/x86p||$k"; echo "x86b|native|h/x86b||$k" ;; esac
         fi
+        if on R && [ "$FULL" = 1 ]; then
+            case " $KIND7 " in *" $k "*)
+                echo "a32v4p|q32|h/a32v4p||$k"; echo "ra32v4|q32|h/ra32v4||$k"
+                echo "x86hp|native|h/x86hp||$k"; echo "x86hb|native|h/x86hb||$k" ;;
+            esac
+        fi
         if on S8; then
             [ "$k" != c1d_small ] || echo "plant_stop|q64|h/plant_stop||$k"
             case $k in c1d_small | bluestein) echo "plant_err|q64|h/plant_err|-e|$k" ;; esac
-            if [ "$FULL" = 1 ]; then case $k in bluestein | r1d) echo "contract|q64|h/contract||$k" ;; esac; fi
+            if [ "$FULL" = 1 ]; then
+                case $k in bluestein | r1d) echo "contract|q64|h/contract||$k" ;; esac
+                case $k in bluestein | r1d | r2d) echo "noalloc21|q64|h/noalloc21||$k"; echo "noalloc37|q64|h/noalloc37||$k" ;; esac
+            fi
         fi
         if on RT; then echo "gcc14|q64|h/gcc14|-e|$k"; fi
     done
@@ -388,12 +481,110 @@ if on S0; then
 fi
 
 # ==============================================================================================================
+if on S2; then
+    echo "== S2 static checks of the AArch64 objects: the library under test (glibc) and the NDK builds"
+    t=$(date +%s)
+    gl=("$WORK/b/lut/libffts.a" "$WORK/b/lut/libffts.so")
+    nk=(); for api in $NDK_APIS; do nk+=("$WORK/b/ndk$api/libffts.a" "$WORK/b/ndk$api/libffts.so"); done
+    miss=0; for f in "${gl[@]}" "${nk[@]}"; do [ -f "$f" ] || miss=$((miss + 1)); done
+    s1=0; r=$(s2_scan aarch64-linux-gnu-objdump "${gl[@]}") || s1=1; read -r og fg cg xg <<< "$r"
+    s2=0; r=$(s2_scan aarch64-linux-gnu-objdump "${nk[@]}") || s2=1; read -r on fn cn xn <<< "$r"
+    no=$((og + on))
+    st=0; { [ $miss = 0 ] && [ $s1 = 0 ] && [ $s2 = 0 ] && [ "$no" -gt 0 ] && [ $((fg + fn)) = 0 ]; } || st=1
+    verdict S2.fused "$no" "$st" "fused multiply-add instructions (fmla fmls fmadd fmsub fnmadd fnmsub fmlal fmlsl fcmla fcadd) in the $no objects of libffts.a and libffts.so (glibc $og, NDK API ${NDK_APIS// /+} $on; $miss file(s) missing): glibc $fg, NDK $fn"
+    st=0; { [ $miss = 0 ] && [ $s1 = 0 ] && [ $s2 = 0 ] && [ "$no" -gt 0 ] && [ $((cg + cn)) = 0 ]; } || st=1
+    verdict S2.fpcr "$no" "$st" "mrs/msr of FPCR or FPSR in the same $no objects: glibc $cg, NDK $cn"
+    st=0; { [ $miss = 0 ] && [ $s2 = 0 ] && [ "$on" -gt 0 ] && [ "$xn" = 0 ]; } || st=1
+    verdict S2.x18 "$on" "$st" "instructions that use x18 (reserved on Android) in the $on NDK objects: $xn"
+    info "S2: x18 in the glibc objects (a general register on Linux, allowed): $xg instructions"
+    st=0; r=$(warn_check "$WORK/log/lut.build" "$WORK/src/b" gcc) || st=1
+    read -r n m <<< "$(head -n 1 <<< "$r")"
+    [ -z "$(tail -n +2 <<< "$r")" ] || tail -n +2 <<< "$r"
+    verdict S2.warn_gcc "$n" "$st" "compiler warnings of the library under test (GCC): $n distinct, $m outside the pinned set of five (four unused double-precision tables of ffts_static.c, MULI_SIGN of ffts.c), no other warning line"
+    st=0; nt=0; d=""
+    for api in $NDK_APIS; do
+        r=$(warn_check "$WORK/log/ndk$api.build" "$WORK/src/b" clang) || st=1
+        read -r n m <<< "$(head -n 1 <<< "$r")"
+        [ -z "$(tail -n +2 <<< "$r")" ] || tail -n +2 <<< "$r"
+        nt=$((nt + n)); d="$d, API $api: $n distinct, $m outside"
+    done
+    verdict S2.warn_ndk "$nt" "$st" "compiler warnings of the NDK builds (clang) within the pinned set (the four unused double-precision tables of ffts_static.c, -Wunused-const-variable), no linker or other warning line${d}"
+    api=$(api_funcs "$WORK/src/b/include/ffts.h")
+    na=$(grep -c . <<< "$api" || true)
+    st=0; nso=0; d=""
+    for so in "$WORK/b/lut/libffts.so" $(for a in $NDK_APIS; do echo "$WORK/b/ndk$a/libffts.so"; done); do
+        nso=$((nso + 1))
+        ds=$(dynsym_funcs "$so")
+        x=$(comm -3 <(printf '%s\n' "$api") <(printf '%s\n' "$ds") | sed 's/^\t/+/; s/^\([^+]\)/-\1/' | tr '\n' ' ')
+        [ -f "$so" ] && [ "$na" = 8 ] && [ -z "$x" ] || st=1
+        d="$d; ${so#$WORK/b/}: $(grep -c . <<< "$ds" || true) defined functions${x:+, differences: $x}"
+    done
+    verdict S2.dynsym "$nso" "$st" "the functions each shared library exports are exactly the $na FFTS_API functions of include/ffts.h${d}"
+    if [ "$FULL" = 1 ]; then
+        # guards: each refused floating-point flag stops the AArch64 configure; ffts.c stops with #error
+        st=0; i=0; d=""
+        for g in $GUARDS; do
+            i=$((i + 1)); c=$(cat "$WORK/log/guard$i.cfgrc" 2> /dev/null || echo missing)
+            grep -qF "FFTS: '$g' is not supported on AArch64" "$WORK/log/guard$i.cfg" 2> /dev/null && [ "$c" != 0 ] || st=1
+            d="$d, $g: exit $c"
+        done
+        verdict S2.guard_cmake "$i" "$st" "the AArch64 configure with each refused flag in CMAKE_C_FLAGS stops with its FATAL_ERROR${d}"
+        c=$(cat "$WORK/log/guardcfg.cfgrc" 2> /dev/null || echo missing)
+        check S2.guard_cmake_config 1 "the AArch64 configure with -ffast-math in CMAKE_C_FLAGS_RELEASE stops with its FATAL_ERROR: exit $c" \
+            bash -c "[ '$c' != 0 ] && grep -qF \"FFTS: '-ffast-math' is not supported on AArch64\" '$WORK/log/guardcfg.cfg'"
+        gcc_ffts() {   # gcc_ffts <name> <flags...>: compile the work tree's src/ffts.c for AArch64; log in log/guard_cc.<name>
+            local name=$1; shift
+            aarch64-linux-gnu-gcc -O2 "$@" -I"$WORK/src/b/include" -I"$WORK/src/b/src" -c "$WORK/src/b/src/ffts.c" \
+                -o "$WORK/s2/ffts.$name.o" > "$WORK/log/guard_cc.$name" 2>&1
+        }
+        # the preprocessor definitions of the library under test's build, with and without DYNAMIC_DISABLED
+        defs=$(sed -n 's/^C_DEFINES = //p' "$WORK/b/lut/CMakeFiles/ffts_static.dir/flags.make" 2> /dev/null || true)
+        ndyn=$(grep -o -- '-DDYNAMIC_DISABLED' <<< "$defs" | wc -l)
+        # shellcheck disable=SC2086
+        { s0=0; gcc_ffts plain $defs || s0=$?
+          s1=0; gcc_ffts fastmath $defs -ffast-math || s1=$?
+          s2=0; gcc_ffts nosz $defs -fno-signed-zeros || s2=$?
+          s3=0; gcc_ffts dyn ${defs//-DDYNAMIC_DISABLED/} || s3=$?; }
+        e1=$(grep -c 'error: #error "FFTS: do not build ffts.c with -ffast-math' "$WORK/log/guard_cc.fastmath" || true)
+        e2=$(grep -c 'error: #error "FFTS: do not build ffts.c with -ffast-math' "$WORK/log/guard_cc.nosz" || true)
+        e3=$(grep -c 'error: #error "FFTS: no dynamic code generator for AArch64' "$WORK/log/guard_cc.dyn" || true)
+        w0=$(grep -c 'warning:' "$WORK/log/guard_cc.plain" || true)
+        check S2.guard_cc 3 "aarch64-linux-gnu-gcc -c src/ffts.c with the library's definitions: with -ffast-math exit $s1 ($e1 #error), with -fno-signed-zeros exit $s2 ($e2 #error), without DYNAMIC_DISABLED exit $s3 ($e3 #error); control without either flag: exit $s0, $w0 warnings" \
+            bash -c "[ '$ndyn' = 1 ] && [ $s0 = 0 ] && [ '$w0' = 0 ] && [ $s1 != 0 ] && [ $s2 != 0 ] && [ $s3 != 0 ] && [ '$e1' -ge 1 ] && [ '$e2' -ge 1 ] && [ '$e3' -ge 1 ]"
+    fi
+    info "S2 evaluation: $(since "$t")"
+fi
+
+# ==============================================================================================================
+if on S5; then
+    echo "== S5 special values end to end: the library under test against e3, under the same FPCR"
+    t=$(date +%s)
+    for m in 0:s0:fpcr0 fzdn:sz:fzdn; do
+        f=${m%%:*}; x=${m#*:}; x=${x%%:*}; id=${m##*:}
+        hash_file "e3_$x" $KIND12; hash_file "lut_$x" $KIND12
+        st=0; probs=$( { runs_done "e3_$x" $KIND12; runs_done "lut_$x" $KIND12; } ) || st=1
+        [ -z "$probs" ] || printf '%s\n' "$probs"
+        r=$(cmph "$WORK/res/e3_$x.txt" "$WORK/res/lut_$x.txt" $KIND12 2>&1) || st=1
+        cmp -s "$WORK/res/e3_$x.txt" "$WORK/res/lut_$x.txt" || st=1
+        n=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r")
+        verdict "S5.$id" "${n:--}" "$st" "-s -f $f (special-value patterns s0-s6, the harness sets the FPCR, F check on), every kind: the library under test's hash file == e3's byte for byte: $r"
+    done
+    info "S5: the library under test under FPCR = 0 against FZ|DN (the special values depend on the mode): $(cmph "$WORK/res/lut_s0.txt" "$WORK/res/lut_sz.txt" $KIND12 2>&1 | cut -c1-160 || true)"
+    info "S5 evaluation: $(since "$t")"
+fi
+
+# ==============================================================================================================
 if on S6; then
     echo "== S6 end to end: the library under test (generic C) against the references"
     t=$(date +%s)
     nb=0; [ -f "$WORK/b/lut/libffts.a" ] && nb=$((nb + 1)); [ -f "$WORK/b/lut/libffts.so" ] && nb=$((nb + 1))
     st=0; { built lut && [ $nb = 2 ]; } || st=1
-    verdict S6.build 2 "$st" "the work tree as AArch64 generic C (-DDISABLE_DYNAMIC_CODE=ON -DCMAKE_C_FLAGS=-ffp-contract=off -DENABLE_SHARED=ON): $nb of libffts.a and libffts.so built"
+    verdict S6.build 2 "$st" "the work tree with the default AArch64 configure (-DENABLE_SHARED=ON and the staging prefix only): $nb of libffts.a and libffts.so built"
+    read -r wo wa <<< "$(cmake_warnings "$WORK/log/lut.cfg")"
+    ncg=$(find "$WORK/b/lut" -name 'codegen.c.o' 2> /dev/null | wc -l)
+    nfc=$(grep -l -- '-ffp-contract=off' "$WORK/b/lut/CMakeFiles/ffts_static.dir/flags.make" "$WORK/b/lut/CMakeFiles/ffts_shared.dir/flags.make" 2> /dev/null | wc -l)
+    check S6.configure 3 "default AArch64 configure: the warning 'Dynamic code is not supported on AArch64' printed $wa time(s), $wo other CMake warning(s); $ncg codegen.c object(s) built; -ffp-contract=off in $nfc of the 2 flags.make" \
+        bash -c "[ '$wo' = 0 ] && [ '$wa' = 1 ] && [ '$ncg' = 0 ] && [ '$nfc' = 2 ]"
     hash_file lut_s $KIND12; hash_file lut_d $KIND12
     st=0; probs=$(runs_done lut_s $KIND12) || st=$?
     r=$(cmph --runs "$WORK/res/lut_s.txt" $KIND8 2>&1) || st=$?
@@ -420,6 +611,13 @@ if on S6; then
     gate_cmp S6.ip_e3 "on the reference e3: in place == out of place, the four kinds" "$WORK/ref/e3.txt" "$WORK/ref/e3.txt" $IPPAIR
     info "in place complex 1-D pow2 N = 2^5...2^12 (unsupported upstream, not gated): library under test vs a32: $(cmph "$WORK/ref/a32.txt" "$WORK/res/lut_s.txt" c1d_ip 2>&1 || true)"
     if [ "$FULL" = 1 ]; then
+        for o in 4 16; do
+            hash_file "lut_o$o" $KIND_OOP
+            st=0; probs=$(runs_done "lut_o$o" $KIND_OOP) || st=1
+            [ -z "$probs" ] || printf '%s\n' "$probs"
+            gate_cmp "S6.offset$o" "every out-of-place run with in and out $o bytes after a 64-byte boundary (-o $o) == the aligned run" \
+                "$WORK/res/lut_s.txt" "$WORK/res/lut_o$o.txt" $KIND_OOP
+        done
         st=0; r=$(bash "$HERE/e2e/install_smoke.sh" "$WORK/b/lut" "$WORK/stage" aarch64-linux-gnu-gcc \
                   qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu 2>&1) || st=$?
         printf '%s\n' "$r" | sed "s|$WORK|<work>|g" | indent
@@ -435,21 +633,39 @@ if on S7; then
     na=$(wc -w <<< "$NDK_APIS")
     st=0; d=""
     for api in $NDK_APIS; do
-        c=$(cat "$WORK/log/ndk$api.cfgrc" 2> /dev/null || echo missing)
-        if [ "$c" != 0 ] || ! cmake_clean "$WORK/log/ndk$api.cfg"; then st=1; fi
-        d="$d, API $api: exit $c"
+        read -r wo wa <<< "$(cmake_warnings "$WORK/log/ndk$api.cfg")"
+        grep -q '^-- Generating done' "$WORK/log/ndk$api.cfg" 2> /dev/null && [ "$wo" = 0 ] && [ "$wa" = 1 ] || st=1
+        d="$d, API $api: the AArch64 dynamic-code warning $wa time(s), $wo other CMake warning(s)"
     done
-    verdict S7.configure "$na" "$st" "configure with the NDK toolchain file, arm64-v8a, no other option, no CMake warning${d}"
-    st=0; d=""
+    verdict S7.configure "$na" "$st" "configure with the NDK toolchain file, arm64-v8a and -DENABLE_SHARED=ON, nothing else: generated, no CMake warning but the AArch64 one${d}"
+    st=0; d=""; n=0
     for api in $NDK_APIS; do
-        r=$(ndk_known_error "$(cat "$WORK/log/ndk$api.rc" 2> /dev/null)" "$WORK/log/ndk$api.build" "$WORK/b/ndk$api") || st=1
-        d="$d; API $api: $r"
+        bd=$WORK/b/ndk$api
+        a=0; for f in libffts.a libffts.so ffts_test; do if [ -f "$bd/$f" ]; then a=$((a + 1)); fi; done
+        fw=$(cat "$bd/CMakeFiles/ffts_shared.dir/link.txt" "$bd/CMakeFiles/ffts_test.dir/link.txt" 2> /dev/null | grep -c -- '-Wl,--fatal-warnings' || true)
+        lw=$(ndk_linker_warnings "$WORK/log/ndk$api.build")
+        cg=$(find "$bd" -name 'codegen.c.o' 2> /dev/null | wc -l)
+        fc=$(grep -l -- '-ffp-contract=off' "$bd/CMakeFiles/ffts_static.dir/flags.make" "$bd/CMakeFiles/ffts_shared.dir/flags.make" 2> /dev/null | wc -l)
+        built "ndk$api" && [ $a = 3 ] && [ "$fw" = 2 ] && [ "$lw" = 0 ] && [ "$cg" = 0 ] && [ "$fc" = 2 ] || st=1
+        n=$((n + a))
+        d="$d; API $api: exit $(cat "$WORK/log/ndk$api.rc" 2> /dev/null), $a of libffts.a, libffts.so and ffts_test, -Wl,--fatal-warnings in $fw of the 2 links, $lw linker warning(s), $cg codegen.c object(s), -ffp-contract=off in $fc of the 2 flags.make"
     done
-    verdict S7.known_error "$na" "$st" "the build (make -k) stops only at the known upstream error, 'cacheflush' undeclared at src/ffts.c:119 (bionic declares none on arm64)${d}"
+    verdict S7.build "$n" "$st" "the NDK builds (static and shared library, ffts_test)${d}"
     if [ "$st" != 0 ]; then
-        for api in $NDK_APIS; do grep -E 'error:' "$WORK/log/ndk$api.build" 2> /dev/null | sed "s|$WORK/src/b/||" | indent || true; done
+        for api in $NDK_APIS; do grep -E 'error:|warning:' "$WORK/log/ndk$api.build" 2> /dev/null | sed "s|$WORK/src/b/||" | indent || true; done
     fi
-    info "S7: the Android build of the default configuration is pinned at its known failure; the change that fixes src/ffts.c:119 replaces S7.known_error with the real Android checks in expect/*.txt"
+    if [ "$FULL" = 1 ]; then
+        for api in $NDK_APIS; do
+            hash_file "bionic$api" $KIND8
+            st=0; probs=$(runs_done "bionic$api" $KIND8) || st=1
+            [ -z "$probs" ] || printf '%s\n' "$probs"
+            nl=$(cat "$WORK/res/bionic$api".*.err 2> /dev/null | grep -c 'aligned_alloc(' || true)
+            [ -x "$WORK/h/bionic$api" ] && [ "$nl" = 0 ] || st=1
+            r=$(cmph "$WORK/res/lut_s.txt" "$WORK/res/bionic$api.txt" $KIND8 2>&1) || st=1
+            n=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r")
+            verdict "S7.bionic$api" "${n:--}" "$st" "the harness linked statically against bionic (NDK API $api, libffts.a of S7) under qemu-aarch64 -cpu cortex-a53, the eight out-of-place kinds == the glibc library under test: $r; $nl 'aligned_alloc(' line(s) on stderr"
+        done
+    fi
     info "S7 evaluation: $(since "$t")"
 fi
 
@@ -473,6 +689,31 @@ if on R; then
     check R.r2d 1 "ARM32 real 2-D, work tree: $sb; a32: identical (upstream neon_transpose8 alignment fault)" \
         bash -c "[ \"\$1\" = \"\$2\" ] && grep -q 'signal 7' '$WORK/res/ra32.r2d.err' && cmp -s '$WORK/res/a32.r2d.txt' '$WORK/res/ra32.r2d.txt'" _ "$sa" "$sb"
     gate_cmp R.x86 "x86-64 default configure of the work tree == b22d839 (+ the double_t fix), every kind but real 2-D" "$WORK/res/x86p.txt" "$WORK/res/x86b.txt" $KIND7
+    # .text of the ARM32 config A objects: only the objects that inline the aligned allocator may differ
+    read -r n dl <<< "$(text_diff arm-linux-gnueabihf-objdump "$WORK/b/a32" "$WORK/b/ra32")"
+    check R.a32_text "$n" "ARM32 config A, .text (with relocations) of the $n objects of libffts.a and ffts_test, work tree against b22d839: differing ${dl//,/ }; allowed to differ: exactly the six that inline ffts_aligned_malloc (${ALLOC6//,/ })" \
+        bash -c "[ '$n' -gt 0 ] && [ '$dl' = '$ALLOC6' ]"
+    info "R: x86-64 default, .text of the objects that differ from b22d839: $(text_diff objdump "$WORK/b/x86p" "$WORK/b/x86b" | cut -d' ' -f2 | tr ',' ' ')"
+    # fused multiply-add counts, b22d839 against the work tree, for every pair of R builds
+    fx() { fused_count objdump '^vfn?m(add|sub)' "$WORK/b/$1/libffts.a"; }
+    fa() { fused_count arm-linux-gnueabihf-objdump '^vfn?m[as]\.' "$WORK/b/$1/libffts.a"; }
+    pairs="a32:ra32:fa:ARM32-config-A x86p:x86b:fx:x86-64-default"
+    if [ "$FULL" = 1 ]; then pairs="$pairs a32v4p:ra32v4:fa:ARM32-neon-vfpv4 x86hp:x86hb:fx:x86-64-haswell"; fi
+    st=0; np=0; d=""
+    for p in $pairs; do
+        IFS=: read -r pa pb fn nm <<< "$p"
+        ca=$($fn "$pa") || ca=-; cb=$($fn "$pb") || cb=-
+        np=$((np + 1)); d="$d, ${nm//-/ } $ca/$cb"
+        [ "$ca" != - ] && [ "$ca" = "$cb" ] || st=1
+    done
+    verdict R.fused "$np" "$st" "fused multiply-add instructions (x86 vfmadd/vfmsub/vfnmadd/vfnmsub, ARM32 vfma/vfms/vfnma/vfnms) in libffts.a, b22d839/work tree, equal${d}"
+    if [ "$FULL" = 1 ]; then
+        hash_file a32v4p $KIND7; hash_file ra32v4 $KIND7; hash_file x86hp $KIND7; hash_file x86hb $KIND7
+        probs=$( { runs_done a32v4p $KIND7; runs_done ra32v4 $KIND7; runs_done x86hp $KIND7; runs_done x86hb $KIND7; } ) || true
+        [ -z "$probs" ] || printf '%s\n' "$probs"
+        gate_cmp R.a32_vfpv4 "ARM32 -mfpu=neon-vfpv4 (config A otherwise) of the work tree == b22d839 built the same way, every kind but real 2-D" "$WORK/res/a32v4p.txt" "$WORK/res/ra32v4.txt" $KIND7
+        gate_cmp R.x86_haswell "x86-64 -march=haswell of the work tree == b22d839 built the same way, every kind but real 2-D" "$WORK/res/x86hp.txt" "$WORK/res/x86hb.txt" $KIND7
+    fi
     info "R evaluation: $(since "$t")"
 fi
 
@@ -490,7 +731,7 @@ if on S8; then
     check S8.refdrift 1 "one byte of the a32 hash file changed: --check-refs exits $s1 ($(grep -c 'FAILED' <<< "$r1" || true) file reported), the unchanged copy exits $s2" \
         bash -c "[ $s1 = 3 ] && [ $s2 = 0 ] && grep -q 'a32.txt: FAILED' <<< \"\$1\"" _ "$r1"
     # the expect check: a wrong count and a criterion that did not run must fail; the unchanged list passes
-    done_st=""; for s in H S0 S6 S7 R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
+    done_st=""; for s in H S0 S2 S5 S6 S7 R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
     cp "$RECORD" "$WORK/s8/record.txt"
     awk '$1 == "S6.a32" && $2 ~ /^[0-9]+$/ { $2 = $2 + 1 } { print }' "$EXPECT" > "$WORK/s8/expect_count.txt"
     { cat "$EXPECT"; echo "S6.never_ran 1"; } > "$WORK/s8/expect_missing.txt"
@@ -523,23 +764,62 @@ if on S8; then
     sed 's/;-cpu;cortex-a53//' "$TC64" > "$WORK/s8/aarch64-gnu.cmake"
     s1=0; toolchain_ok "$WORK/s8/aarch64-gnu.cmake" "$EMU64" || s1=$?
     check S8.toolchain 1 "toolchain file with the emulator '$(toolchain_emulator "$WORK/s8/aarch64-gnu.cmake")': the S0 check exits $s1" [ "$s1" = 1 ]
-    # NDK build logs that differ from the known failure: a build that succeeds, and one more compiler error
-    nl=$WORK/log/ndk37.build
-    grep -v 'error:' "$nl" > "$WORK/s8/ndk_ok.build" 2> /dev/null || true
-    { cat "$nl" 2> /dev/null || true; echo "$WORK/src/b/src/ffts_real.c:42:1: error: planted"; } > "$WORK/s8/ndk_more.build"
-    s1=0; r1=$(ndk_known_error 0 "$WORK/s8/ndk_ok.build" "$WORK/b/ndk37") || s1=$?
-    s2=0; r2=$(ndk_known_error 2 "$WORK/s8/ndk_more.build" "$WORK/b/ndk37") || s2=$?
-    s0=0; ndk_known_error "$(cat "$WORK/log/ndk37.rc" 2> /dev/null)" "$nl" "$WORK/b/ndk37" > /dev/null || s0=$?
-    check S8.ndk 2 "the API 37 build log as if the build succeeded ($r1): S7 check exits $s1; with a planted second compiler error ($r2): exits $s2; the real log: exits $s0" \
-        bash -c "[ $s1 = 1 ] && [ $s2 = 1 ] && [ $s0 = 0 ]"
+    # planted objects for the S2 instruction scan (a fused multiply-add, an FPCR read, an x18 use), and a shared library
+    # that exports one function more than the API, for the S2 export check
+    st=0; d=""
+    for p in "fused:fmla v0.4s, v1.4s, v2.4s:1 1 0 0" "fpcr:mrs x0, fpcr:1 0 1 0" "x18:mov x18, x0:1 0 0 1"; do
+        IFS=: read -r nm ins want <<< "$p"
+        printf '\t.text\n\t%s\n\tret\n' "$ins" > "$WORK/s8/plant_$nm.s"
+        if aarch64-linux-gnu-gcc -c "$WORK/s8/plant_$nm.s" -o "$WORK/s8/plant_$nm.o" 2> /dev/null; then
+            r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/s8/plant_$nm.o" || true)
+        else r="not assembled"; fi
+        [ "$r" = "$want" ] || st=1
+        d="$d; '$ins': objects, fused, fpcr, x18 = $r"
+    done
+    { for f in $(api_funcs "$WORK/src/b/include/ffts.h") planted_extra; do echo "void $f(void) {}"; done; } > "$WORK/s8/plant_so.c"
+    aarch64-linux-gnu-gcc -shared -fPIC -o "$WORK/s8/plant.so" "$WORK/s8/plant_so.c" 2> /dev/null || st=1
+    x=$(comm -13 <(api_funcs "$WORK/src/b/include/ffts.h") <(dynsym_funcs "$WORK/s8/plant.so") | tr '\n' ' ')
+    [ "$x" = 'planted_extra ' ] || st=1
+    verdict S8.s2 4 "$st" "planted defects seen by the S2 checks${d}; a shared library with the API and one more function: exported beyond the API: ${x:-none}"
+    # planted warnings: a compiler warning outside the pinned set in the library under test's build log, and a
+    # linker warning in the API 37 NDK build log; the real logs pass
+    { cat "$WORK/log/lut.build" 2> /dev/null || true; echo "$WORK/src/b/src/ffts_real.c:42:1: warning: planted [-Wplanted]"; } > "$WORK/s8/lut_warn.build"
+    { cat "$WORK/log/ndk37.build" 2> /dev/null || true; echo "ld.lld: warning: planted"; } > "$WORK/s8/ndk_warn.build"
+    s1=0; warn_check "$WORK/s8/lut_warn.build" "$WORK/src/b" gcc > /dev/null || s1=$?
+    s2=0; warn_check "$WORK/s8/ndk_warn.build" "$WORK/src/b" clang > /dev/null || s2=$?
+    l2=$(ndk_linker_warnings "$WORK/s8/ndk_warn.build")
+    s0=0; { warn_check "$WORK/log/lut.build" "$WORK/src/b" gcc && warn_check "$WORK/log/ndk37.build" "$WORK/src/b" clang; } > /dev/null || s0=$?
+    check S8.warn 2 "a planted compiler warning in the glibc build log: S2 check exits $s1; a planted linker warning in the NDK API 37 log: S2 check exits $s2, S7 counts $l2 linker warning(s); the real logs: exit $s0" \
+        bash -c "[ $s1 = 1 ] && [ $s2 = 1 ] && [ '$l2' = 1 ] && [ $s0 = 0 ]"
     if [ "$FULL" = 1 ]; then
-        # the library under test built with GCC's default floating-point contraction
-        nf=$(aarch64-linux-gnu-objdump -d "$WORK/b/contract/libffts.a" 2> /dev/null | grep -cE '[[:space:]](fmadd|fmsub|fnmadd|fnmsub|fmla|fmls)[[:space:]]' || true)
+        # the library under test built without CMake's -ffp-contract=off, that is with GCC's default contraction
+        r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/b/contract/libffts.a" || true); read -r _ nf _ _ <<< "$r"
         hash_file contract bluestein r1d
         s1=0; r1=$(cmph "$WORK/ref/a32.txt" "$WORK/res/contract.txt" bluestein 2>&1) || s1=$?
         s2=0; r2=$(cmph "$WORK/ref/a32n.txt" "$WORK/res/contract.txt" r1d 2>&1) || s2=$?
-        st=0; { built contract && [ $s1 = 1 ] && [ $s2 = 1 ] && [ "$nf" -gt 0 ] && runs_done contract bluestein r1d > /dev/null; } || st=1
-        verdict S8.contract 2 "$st" "library under test built without -ffp-contract=off ($nf fused instructions in libffts.a): Bluestein vs a32 exits $s1 (${r1%%;*}), real 1-D vs a32n exits $s2 (${r2%%;*})"
+        st=0; { [ "$PLANT_CONTRACT" = 1 ] && built contract && [ $s1 = 1 ] && [ $s2 = 1 ] && [ "$nf" -gt 0 ] && runs_done contract bluestein r1d > /dev/null; } || st=1
+        verdict S8.contract 2 "$st" "library under test without the -ffp-contract=off line of CMakeLists.txt ($PLANT_CONTRACT line removed; $nf fused instructions in libffts.a, seen by the S2 scan): Bluestein vs a32 exits $s1 (${r1%%;*}), real 1-D vs a32n exits $s2 (${r2%%;*})"
+        # the work tree without the aligned_alloc size rounding, built with the NDK: bionic's aligned_alloc (API >= 28)
+        # refuses sizes that are not a multiple of the alignment, so plans come back NULL at API 37; API 21 has no
+        # aligned_alloc and is unaffected
+        for api in 21 37; do hash_file "noalloc$api" bluestein r1d r2d; done
+        nullp() { awk -v k="$2" '$1 == k && $8 ~ /^chk=.*P/ { n++ } END { print n + 0 }' "$WORK/res/noalloc$1.txt"; }
+        runs() { awk -v k="$2" '$1 == k && $8 ~ /^chk=/ { n++ } END { print n + 0 }' "$WORK/res/noalloc$1.txt"; }
+        logl() { cat "$WORK/res/noalloc$1".{bluestein,r1d,r2d}.err 2> /dev/null | grep -c 'aligned_alloc(' || true; }
+        ok37=0; { [ "$PLANT_ALLOC" = 2 ] && [ -x "$WORK/h/noalloc37" ] && runs_done noalloc37 bluestein r1d r2d > /dev/null; } || ok37=1
+        s1=0; r1=$(cmph "$WORK/res/lut_s.txt" "$WORK/res/noalloc37.txt" bluestein r1d r2d 2>&1) || s1=$?
+        for k in bluestein r1d r2d; do
+            check "S8.alloc37_$k" "$(nullp 37 $k)" "without the size rounding, API 37: NULL plans in $(nullp 37 $k) of the $(runs 37 $k) $k runs (the plant changed $PLANT_ALLOC lines; S7's comparison with glibc exits $s1)" \
+                bash -c "[ $ok37 = 0 ] && [ '$(nullp 37 $k)' -gt 0 ] && [ $s1 = 1 ]"
+        done
+        nl=$(logl 37)
+        check S8.alloc37_log "$nl" "without the size rounding, API 37: $nl lines with 'aligned_alloc(' on stderr (bionic's allocation failure log), one per NULL plan ($(( $(nullp 37 bluestein) + $(nullp 37 r1d) + $(nullp 37 r2d) )))" \
+            bash -c "[ $ok37 = 0 ] && [ '$nl' -gt 0 ] && [ '$nl' = $(( $(nullp 37 bluestein) + $(nullp 37 r1d) + $(nullp 37 r2d) )) ]"
+        st=0; { [ "$PLANT_ALLOC" = 2 ] && [ -x "$WORK/h/noalloc21" ] && runs_done noalloc21 bluestein r1d r2d > /dev/null; } || st=1
+        r=$(cmph "$WORK/res/lut_s.txt" "$WORK/res/noalloc21.txt" bluestein r1d r2d 2>&1) || st=1
+        n=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r"); nl=$(logl 21)
+        [ "$nl" = 0 ] || st=1
+        verdict S8.alloc21 "${n:--}" "$st" "without the size rounding, API 21 (posix_memalign): == glibc for Bluestein, real 1-D and real 2-D: $r; $nl 'aligned_alloc(' line(s)"
     fi
     info "S8 evaluation: $(since "$t")"
 fi
@@ -576,16 +856,17 @@ if on RT; then
         if cmp -s "$WORK/res/lut_s.txt" "$WORK/res/gcc14.txt"; then info "the GCC 14 hash file equals the GCC 13 one of S6 byte for byte"
         else info "the GCC 14 hash file differs from the GCC 13 one of S6: $(cmph "$WORK/res/lut_s.txt" "$WORK/res/gcc14.txt" $KIND12 2>&1 || true)"; fi
     fi
-    # CMake 4: four configurations configure without a CMake warning; the library under test is the CMake 3 one
+    # CMake 4: four configurations configure without a CMake warning (the AArch64 ones print exactly the AArch64
+    # dynamic-code warning); the library under test is the CMake 3 one
     cv=$("$CMAKE4" --version 2> /dev/null | sed -nE '1s/^cmake version ([^[:space:]]+).*/\1/p' || true)
     check RT.cmake4 1 "$CMAKE4 is CMake 4.x: ${cv:-unknown}" bash -c "[[ '$cv' == 4.* ]]"
     st=0; d=""
-    for c in c4lut:rc c4a32:cfgrc c4x86:cfgrc c4ndk37:cfgrc; do
-        n=${c%%:*}
-        s=$(cat "$WORK/log/$n.${c#*:}" 2> /dev/null || echo missing)
-        w=$(grep -cE '^CMake (Warning|Deprecation Warning|Error)' "$WORK/log/$n.cfg" 2> /dev/null || true)
-        if [ "$s" != 0 ] || [ "${w:-0}" != 0 ] || ! grep -q '^-- Generating done' "$WORK/log/$n.cfg" 2> /dev/null; then st=1; fi
-        d="$d, ${n#c4}: exit $s, ${w:-0} CMake warning(s)"
+    for c in c4lut:rc:1 c4a32:cfgrc:0 c4x86:cfgrc:0 c4ndk37:cfgrc:1; do
+        IFS=: read -r n rcf wa_want <<< "$c"
+        s=$(cat "$WORK/log/$n.$rcf" 2> /dev/null || echo missing)
+        read -r wo wa <<< "$(cmake_warnings "$WORK/log/$n.cfg")"
+        if [ "$s" != 0 ] || [ "$wo" != 0 ] || [ "$wa" != "$wa_want" ] || ! grep -q '^-- Generating done' "$WORK/log/$n.cfg" 2> /dev/null; then st=1; fi
+        d="$d, ${n#c4}: exit $s, $wo CMake warning(s), AArch64 dynamic-code warning $wa (expected $wa_want)"
     done
     verdict RT.cmake4_configure 4 "$st" "CMake ${cv:-?} configures the library under test (and builds it), ARM32 config A, the x86-64 default and the NDK API 37 default${d}"
     nb=0; d=""
