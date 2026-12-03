@@ -4,14 +4,14 @@
 #
 # run_gate.sh - the gate of ffteast. Its exit status is the verdict.
 #
-#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S5,S6,S7,R,S8,RT] <work-dir>
+#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,R,S8,RT] <work-dir>
 #        --tier     quick (default; CI: every push to main), full (CI: every pull request into main, and nightly) or
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
-#        --stages   run only these stages (comma-separated); S2, S3, S5, S6, S7 and R add S0 (the references and the
-#                   tool checks), S2 and S3 add S1 (the regenerated kernels), S5 adds S6, S2, S8 and RT (release tier
-#                   only) add S6 and S7, S8 adds R and S3; S5 is in the full and release tiers only. Only the expect
-#                   entries of the stages that ran are checked.
+#        --stages   run only these stages (comma-separated); S2, S3, S4, S5, S6, S7 and R add S0 (the references and the
+#                   tool checks), S2, S3 and S4 add S1 (the regenerated kernels), S5 adds S6, S2, S8 and RT (release
+#                   tier only) add S6 and S7, S8 adds R, S3 and S4; S5 is in the full and release tiers only. Only the
+#                   expect entries of the stages that ran are checked.
 #        <work-dir> build, run and log directory; it must not lie inside a git work tree. Its subdirectories of
 #                   earlier runs are replaced. Nothing is written into the repository.
 #   Internal entry points of the stage S8 controls (they run the same code as the main flow):
@@ -55,6 +55,17 @@
 #       cortex-a53, on golden_n32-1024 and golden_big (full tier also golden_huge): every kind "port" in both modes,
 #       then one kind at a time in iso mode, and every kind "ref" (oracle/ref.c) in both modes: bit-exact, the pinned
 #       record counts (S3_PIN), the provider line, no canary violation; e3 end to end equals the last golden pass
+#   S4  the union harnesses of the kernels (kernels/): for e, o and x4/x8/x8_t, a writer linked against a32 runs the
+#       pristine ARM32 kernels under qemu-arm with 64-byte aligned buffers on the harness's test data (real plans of
+#       a32, synthetic e plans with i1 = 0 and with i0 != i1, poisoned unused plan fields, eo_ws and oe_ws with
+#       different contents, eight input patterns, three or four twiddle sets) and writes the plan data and every
+#       output word; a checker with the S1 kernels runs each configuration in two memory layouts (every buffer flush
+#       against a PROT_NONE page after it, then before it), through the ABI and FPCR canary (canary64.S), at base
+#       offsets 64, 16 and 4 bytes of in/out (data for x), and compares every word with the ARM32 output and with
+#       oracle/ref.c: 0 differing bits, canary clean, no fault and no byte changed outside the buffers (red zones,
+#       gaps, guard pages), no output word left unwritten, inputs, twiddles and plan copy unchanged, in every
+#       configuration; the configuration counts are pinned. Full tier: N, n = 2^5...2^18 (o 336, e 544, x 5824
+#       configurations per offset); quick tier: N, n <= 2^13 (o 240, e 304, x 5248)
 #   S5  special values end to end (full tier): the harness's special-value patterns (-s) on the library under test and
 #       on e3 give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean
 #   S6  end to end: the library under test is the work tree built with the default AArch64 configure (generic C;
@@ -87,8 +98,12 @@
 #       symbol that is not hidden), an Armv8.1 instruction and an Armv8.1 directive, a changed instruction (.text of
 #       S1, and the data checks of S3), a changed byte in copies of oracle/ref.c (S0) and src/neon_static.s (S1), a
 #       plan offset changed by 8 (the plan-field cross-check of S2), and kernels that write d9, set FPCR.FZ (S2 scan
-#       and canary), read past their region (iso: fault, named) and write past it (chain: blamed on that call). Full
-#       tier: the library under test
+#       and canary), read past their region (iso: fault, named) and write past it (chain: blamed on that call). The
+#       union harnesses, on small dumps of their own: an o kernel that loads eo_ws for oe_ws (data, through the
+#       distinct contents), an e kernel with i0 and i1 swapped (only the synthetic plans see it), an x4 kernel that
+#       rounds its data pointer down to 16 bytes (passes at base offsets 64 and 16, fails at 4), e, o and x4 kernels
+#       that write d9 (the harness canary), and an x4 kernel that writes 16 bytes past its data (the guard page at
+#       base offset 64, the gap check at 16). Full tier: the library under test
 #       built without CMake's -ffp-contract=off (GCC's default contraction), and the work tree without the
 #       aligned_alloc size rounding on Android: NULL plans and bionic log lines at API 37, none at API 21
 #   RT  release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
@@ -113,7 +128,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib.sh"
 
 usage() {
-    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S5,S6,S7,R,S8,RT] <work-dir>" >&2
+    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,R,S8,RT] <work-dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-refs <dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-expect <expect> <record> <stages>" >&2
     exit 2
@@ -143,9 +158,9 @@ while [ $# -gt 1 ]; do
 done
 [ $# = 1 ] || usage
 case $TIER in
-    quick) FULL=0; ALL_STAGES="H S0 S1 S2 S3 S6 S7 R S8" ;;
-    full) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S5 S6 S7 R S8" ;;
-    release) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S5 S6 S7 R S8 RT" ;;
+    quick) FULL=0; ALL_STAGES="H S0 S1 S2 S3 S4 S6 S7 R S8" ;;
+    full) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 R S8" ;;
+    release) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 R S8 RT" ;;
     *) usage ;;
 esac
 if [ -z "$STAGE_ARG" ]; then
@@ -154,10 +169,10 @@ else
     sel=" ${STAGE_ARG//,/ } "
     for s in $sel; do case " $ALL_STAGES " in *" $s "*) ;; *) usage ;; esac; done
     case $sel in *" S2 "* | *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
-    case $sel in *" S8 "*) sel="$sel R S3 " ;; esac
+    case $sel in *" S8 "*) sel="$sel R S3 S4 " ;; esac
     case $sel in *" S5 "*) sel="$sel S6 " ;; esac
-    case $sel in *" S2 "* | *" S3 "*) sel="$sel S1 " ;; esac
-    case $sel in *" S2 "* | *" S3 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
+    case $sel in *" S2 "* | *" S3 "* | *" S4 "*) sel="$sel S1 " ;; esac
+    case $sel in *" S2 "* | *" S3 "* | *" S4 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
     STAGES=
     for s in $ALL_STAGES; do case $sel in *" $s "*) STAGES="$STAGES $s" ;; esac; done
     STAGES=${STAGES# }
@@ -176,8 +191,8 @@ if [ "$(git -C "$anc" rev-parse --is-inside-work-tree 2>/dev/null || true)" = tr
 fi
 mkdir -p "$WORK" || die "cannot create $WORK"
 cd "$WORK"
-for d in src b h res ref log stage s1 s2 s3 s8 rt h-selftest g k; do rm -rf "${WORK:?}/$d"; done
-mkdir -p src b h res/s3 ref log s1 s2 s3 s8 rt k
+for d in src b h res ref log stage s1 s2 s3 s4 s8 rt h-selftest g k; do rm -rf "${WORK:?}/$d"; done
+mkdir -p src b h res/s3 res/s4 ref log s1 s2 s3 s4 s8 rt k
 RECORD=$WORK/criteria.txt
 : > "$RECORD"
 ulimit -c 0
@@ -186,7 +201,7 @@ JOBS=${GATE_JOBS:-$NPROC}
 JOB_TIMEOUT=${GATE_JOB_TIMEOUT:-1800}
 BUILD_JOBS=4
 export WORK JOB_TIMEOUT
-export -f run_job run_oracle
+export -f run_job run_oracle run_s4
 T0=$(date +%s)
 since() { echo "$(( $(date +%s) - $1 )) s"; }
 
@@ -259,6 +274,15 @@ declare -A S3_PIN=([small]="6 6 114 96 12 12" [big]="12 12 7284 7248 24 24" [hug
 S3_FILES="small big"; [ "$FULL" = 0 ] || S3_FILES="small big huge"
 S3_KINDS="e o x4 x8 x8_t"
 S3_ALL="e=port,o=port,x4=port,x8=port,x8t=port"
+# the union harnesses (S4): source (kernels/<name>.c), kernel object of S1, ARM32 writer arguments (the sizes: full tier
+# N, n = 2^5...2^18 as the harnesses' defaults, quick tier N, n <= 2^13), and the base offsets of the checkers
+S4_HARN="o e x"
+declare -A S4_SRC=([o]=xh_o [e]=xh_e [x]=xh_x48)
+if [ "$FULL" = 1 ]; then declare -A S4_ARGS=([o]=17 [e]=18 [x]="17 18 64")
+else declare -A S4_ARGS=([o]=13 [e]=13 [x]="13 13 64"); fi
+S4_OFFS="64 16 4"
+# the S8 controls of S4 run on small dumps of their own: these writer arguments
+declare -A S4_CARGS=([o]=7 [e]=8 [x]="6 6 4")
 # the plan fields each leaf kernel loads (S2), and their byte offsets as pinned for the AArch64 plan
 PLAN_E="offsets eo_ws ee_ws i0 i1 N"; PLAN_E_OFFS="0 24 32 56 64 80"
 PLAN_O="offsets oe_ws ee_ws i0 i1 N"; PLAN_O_OFFS="0 16 32 56 64 80"
@@ -392,7 +416,7 @@ fi
 
 # ==============================================================================================================
 # sources of the work tree, builds, harness binaries, runs (all stages at once, in parallel)
-if on S0 || on S1 || on S3 || on S6 || on S7 || on R || on S8 || on RT; then
+if on S0 || on S1 || on S3 || on S4 || on S6 || on S7 || on R || on S8 || on RT; then
 echo "== builds and harness runs"
 t=$(date +%s)
 if on S1 || on S6 || on S7 || on R; then
@@ -519,8 +543,10 @@ g1c() {  # g1c <name> <kernel objects...>: link g1_check with the provider port 
         "$ORC/kut_port.c" "$ORC/ref.c" "$WORK/k/canary64.o" "$@" -static -o "$WORK/h/$name" > "$WORK/log/link.$name" 2>&1 ||
         { rm -f "$WORK/h/$name"; return 1; }
 }
-if on S3; then
+if on S3 || on S4; then
     aarch64-linux-gnu-gcc -c "$ORC/canary64.S" -o "$WORK/k/canary64.o" > "$WORK/log/k.canary64.log" 2>&1 || die "cannot assemble oracle/canary64.S"
+fi
+if on S3; then
     g1c g1c "$WORK/k/e.plain.o" "$WORK/k/o.plain.o" "$WORK/k/x.plain.o" || true
     aarch64-linux-gnu-gcc -O2 -ffp-contract=off -Wall -Wextra -I"$WORK/src/p/include" -I"$ORC" "$ORC/g1_e2e.c" "$ORC/g1v.c" \
         "$WORK/b/e3/libffts.a" -lm -static -o "$WORK/h/g1e2e" > "$WORK/log/link.g1e2e" 2>&1 || die "cannot link oracle/g1_e2e.c against e3"
@@ -538,6 +564,52 @@ if on S8; then
             g1c "g1c_$nm" "$WORK/k/e.plain.o" "$WORK/k/o.plain.o" "$WORK/s8/x_$nm.o" || true
         fi
     done
+fi
+# the union harnesses (S4): the ARM32 writer of each, linked against a32 with the compile flags of that build, and the
+# AArch64 checker with the S1 kernels, the canary and oracle/ref.c, compiled like the oracle (the work tree's headers)
+KRN=$HERE/kernels
+xh32() {  # xh32 <harness o|e|x>: link the ARM32 writer h/xh_<harness>32; log in log/link.xh_<harness>32
+    local F
+    F=$(static_flags "$WORK/b/a32")
+    # shellcheck disable=SC2086
+    arm-linux-gnueabihf-gcc $F "$KRN/${S4_SRC[$1]}.c" "$WORK/b/a32/libffts.a" -lm -static -o "$WORK/h/xh_${1}32" \
+        > "$WORK/log/link.xh_${1}32" 2>&1 || { rm -f "$WORK/h/xh_${1}32"; return 1; }
+}
+xh64() {  # xh64 <name> <harness o|e|x> <kernel object>: link an AArch64 checker h/<name>; log in log/link.<name>
+    aarch64-linux-gnu-gcc "${OCF[@]}" "$KRN/${S4_SRC[$2]}.c" "$ORC/ref.c" "$WORK/k/canary64.o" "$3" -static \
+        -o "$WORK/h/$1" > "$WORK/log/link.$1" 2>&1 || { rm -f "$WORK/h/$1"; return 1; }
+}
+if on S4; then
+    nl=""
+    for h in $S4_HARN; do
+        xh32 "$h" || nl="$nl xh_${h}32"
+        xh64 "xh_${h}64" "$h" "$WORK/k/$h.plain.o" || nl="$nl xh_${h}64"
+    done
+    info "union harnesses: ARM32 writers (a32) and AArch64 checkers (S1 kernels) of kernels/{xh_o,xh_e,xh_x48}.c: ${nl:+NOT linked:}${nl:-all linked}; compiler warnings: $(for h in $S4_HARN; do cat "$WORK/log/link.xh_${h}32" "$WORK/log/link.xh_${h}64"; done 2> /dev/null | grep -c 'warning:' || true) (the a32 objects' executable-stack notes included)"
+fi
+if on S8; then
+    # the S8 controls of the union harnesses: copies of the S1 kernels with planted defects, linked into the checkers
+    s4plant() {   # s4plant <name> <harness o|e|x> {<function> <operation> <argument>}...: kplant applied in turn
+        local nm=$1 h=$2 src dst i=0
+        shift 2
+        src=$WORK/s1/gen/neon64_static_$h.S
+        while [ $# -ge 3 ]; do
+            i=$((i + 1)); dst=$WORK/s8/s4_$nm.$i.S
+            kplant "$src" "$dst" "$1" "$2" "$3" || return 1
+            src=$dst; shift 3
+        done
+        cp "$src" "$WORK/s8/s4_$nm.S"
+        aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$WORK/s8/s4_$nm.S" -o "$WORK/s8/s4_$nm.o" > "$WORK/log/s8_s4_$nm.log" 2>&1 &&
+            xh64 "xh_s4_$nm" "$h" "$WORK/s8/s4_$nm.o"
+    }
+    s4plant eows o neon_static_o_f subst '[x0, #PLAN_OE_WS]=>[x0, #PLAN_EO_WS]' || true
+    s4plant i0i1 e neon_static_e_f subst '[x0, #PLAN_I0]=>[x0, #PLAN_SWAPPED]' neon_static_e_f subst '[x0, #PLAN_I1]=>[x0, #PLAN_I0]' \
+        neon_static_e_f subst '[x0, #PLAN_I1]=>[x0, #PLAN_I0]' neon_static_e_f subst '[x0, #PLAN_SWAPPED]=>[x0, #PLAN_I1]' || true
+    s4plant align x neon_static_x4_f insert 'and x0, x0, #-16' || true
+    s4plant d9_o o neon_static_o_f insert 'movi d9, #0' || true
+    s4plant d9_e e neon_static_e_f insert 'movi d9, #0' || true
+    s4plant d9_x x neon_static_x4_f insert 'movi d9, #0' || true
+    s4plant oob x neon_static_x4_f insert 'add x9, x0, #128;st1 {v16.4s}, [x9]' || true
 fi
 
 # harness binaries
@@ -586,8 +658,20 @@ if on R && [ "$FULL" = 1 ]; then
     if built x86hb; then hl x86hb "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/x86hb/libffts.a" -lm || true; fi
 fi
 
-# harness runs, the longest kinds first; the oracle processes (lines "O|...", lib.sh run_oracle) with them
+# harness runs, the longest kinds first; the oracle processes (lines "O|...", lib.sh run_oracle) and the union harnesses
+# (lines "S4|...", lib.sh run_s4: one writer, then its checkers in parallel) with them
 {
+    if on S4; then
+        for h in x e o; do
+            c=""; for off in $S4_OFFS; do c="$c off$off:h/xh_${h}64:$off"; done
+            echo "S4|$h|h/xh_${h}32|${S4_ARGS[$h]}|${c# }"
+        done
+    fi
+    if on S8; then
+        echo "S4|c_x|h/xh_x32|${S4_CARGS[x]}|align64:h/xh_s4_align:64 align16:h/xh_s4_align:16 align4:h/xh_s4_align:4 d9:h/xh_s4_d9_x:64 oob64:h/xh_s4_oob:64 oob16:h/xh_s4_oob:16"
+        echo "S4|c_e|h/xh_e32|${S4_CARGS[e]}|i0i1:h/xh_s4_i0i1:64 d9:h/xh_s4_d9_e:64"
+        echo "S4|c_o|h/xh_o32|${S4_CARGS[o]}|eows:h/xh_s4_eows:64 d9:h/xh_s4_d9_o:64"
+    fi
     if on S3; then
         for f in huge big small; do
             case " $S3_FILES " in *" $f "*) ;; *) continue ;; esac
@@ -649,7 +733,7 @@ fi
     done
 } > "$WORK/jobs.txt"
 t=$(date +%s)
-xargs -P "$JOBS" -I{} bash -c 'case $1 in O\|*) run_oracle "${1#O|}" ;; *) run_job "$1" ;; esac' _ {} < "$WORK/jobs.txt" || true
+xargs -P "$JOBS" -I{} bash -c 'case $1 in O\|*) run_oracle "${1#O|}" ;; S4\|*) run_s4 "${1#S4|}" ;; *) run_job "$1" ;; esac' _ {} < "$WORK/jobs.txt" || true
 info "harness runs: $(wc -l < "$WORK/jobs.txt") processes, $(since "$t")"
 fi
 
@@ -876,6 +960,33 @@ if on S3; then
 fi
 
 # ==============================================================================================================
+if on S4; then
+    echo "== S4 union harnesses: the S1 kernels against the pristine ARM32 kernels and oracle/ref.c, base offsets ${S4_OFFS// /, } B"
+    t=$(date +%s)
+    for h in $S4_HARN; do
+        src=${S4_SRC[$h]}
+        # the ARM32 writer: the reference run itself is consistent (every output word written, nothing outside the
+        # buffers changed, inputs, twiddles and plan copy unchanged, both memory layouts give the same output)
+        rc=$(cat "$WORK/res/s4/$h.a32.rc" 2> /dev/null || echo missing)
+        l=$(cat "$WORK/res/s4/$h.a32.txt" "$WORK/res/s4/$h.a32.err" 2> /dev/null | grep -m 1 ' ARM32: reference written for ' || true)
+        na=$(sed -nE 's/.* reference written for ([0-9]+) configs .*: ([0-9]+)$/\1/p' <<< "$l")
+        nb=$(sed -nE 's/.* reference written for ([0-9]+) configs .*: ([0-9]+)$/\2/p' <<< "$l")
+        check "S4.$h.a32" "${na:--}" "kernels/$src.c, the ARM32 writer (the kernels of a32 under qemu-arm, buffers 64-byte aligned; arguments ${S4_ARGS[$h]}): exit $rc; ${l:-no result line}" \
+            bash -c "[ '$rc' = 0 ] && [ -n '$na' ] && [ '$nb' = 0 ]"
+        for off in $S4_OFFS; do
+            f=$WORK/res/s4/$h.off$off
+            rc=$(cat "$f.rc" 2> /dev/null || echo missing)
+            sum=$(s4_sum "$h.off$off" "${src#xh_}"); n=$(s4_configs "$sum"); nf=$(s4_fails "$sum")
+            sg=$(grep -m 1 '^SIGSEGV' "$f.txt" 2> /dev/null || true)
+            check "S4.$h.off$off" "${n:--}" "kernels/$src.c, the S1 kernels at base offset $off B under qemu-aarch64 -cpu cortex-a53 (two layouts, canary), against ARM32 and oracle/ref.c: exit $rc; ${sum:-no SUMMARY line}${sg:+; $sg}" \
+                bash -c "[ '$rc' = 0 ] && [ -n '$n' ] && [ '$n' = '$na' ] && [ '$nf' = 0 ] && [[ \"\$1\" == *', differing words 0, differing bits 0, '* ]] && [ -z \"\$2\" ]" _ "$sum" "$sg"
+        done
+        info "S4 $h at base offset 64 B (special values under FPCR = 0 and RMode = RM against oracle/ref.c, not gated): $(grep -m 1 '^SUMMARY info:' "$WORK/res/s4/$h.off64.txt" 2> /dev/null || echo 'no info line')"
+    done
+    info "S4 evaluation: $(since "$t")"
+fi
+
+# ==============================================================================================================
 if on S5; then
     echo "== S5 special values end to end: the library under test against e3, under the same FPCR"
     t=$(date +%s)
@@ -1061,7 +1172,7 @@ if on S8; then
     check S8.refdrift 1 "one byte of the a32 hash file changed: --check-refs exits $s1 ($(grep -c 'FAILED' <<< "$r1" || true) file reported), the unchanged copy exits $s2" \
         bash -c "[ $s1 = 3 ] && [ $s2 = 0 ] && grep -q 'a32.txt: FAILED' <<< \"\$1\"" _ "$r1"
     # the expect check: a wrong count and a criterion that did not run must fail; the unchanged list passes
-    done_st=""; for s in H S0 S1 S2 S3 S5 S6 S7 R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
+    done_st=""; for s in H S0 S1 S2 S3 S4 S5 S6 S7 R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
     cp "$RECORD" "$WORK/s8/record.txt"
     awk '$1 == "S6.a32" && $2 ~ /^[0-9]+$/ { $2 = $2 + 1 } { print }' "$EXPECT" > "$WORK/s8/expect_count.txt"
     { cat "$EXPECT"; echo "S6.never_ran 1"; } > "$WORK/s8/expect_missing.txt"
@@ -1272,6 +1383,66 @@ if on S8; then
     nov=$(grep -cE '^    chain: first divergence at call #[0-9]+ \(x4 .*: meta ok, 0/32 words differ, 4 words changed outside the region$' "$f" 2> /dev/null || true)
     check S8.oorwrite "$nfl" "x4_f writing 16 bytes past its region, -k x4=port -v -m chain: exit $rc; $nfl transforms fail, $nx4 first at an x4 call, $nov of them as 4 words changed outside the region with the region itself bit-exact; $(grep -c '^CRASH:' "$f" 2> /dev/null || true) crash" \
         bash -c "[ '$rc' = 5 ] && [ '$nfl' -gt 0 ] && [ '$nx4' = '$nfl' ] && [ '$nov' = '$nfl' ] && ! grep -q '^CRASH:' '$f'"
+    # --- the union harnesses (S4), each control on a small dump of its own (writer arguments S4_CARGS)
+    S4C=$WORK/res/s4
+    wrc() { cat "$S4C/$1.a32.rc" 2> /dev/null || echo missing; }
+    crc() { cat "$S4C/$1.rc" 2> /dev/null || echo missing; }
+    # o loading eo_ws where it must load oe_ws: the distinct eo_ws contents change the forward outputs (data, no fault)
+    f=$S4C/c_o.eows; rc=$(crc c_o.eows); sum=$(s4_sum c_o.eows o); nf=$(s4_fails "$sum")
+    nff=$(grep -cE '^N=.* fwd .* FAIL$' "$f.txt" 2> /dev/null || true); nfi=$(grep -cE '^N=.* inv .* FAIL$' "$f.txt" 2> /dev/null || true)
+    nfw=$(grep -cE '^N=.* fwd ' "$f.txt" 2> /dev/null || true)
+    ndz=$(grep -E '^N=.* FAIL$' "$f.txt" 2> /dev/null | grep -cE ' L0 diff=0 | L1 diff=0 ' || true)
+    check S8.s4_eows "${nf:--}" "the o kernel loading eo_ws instead of oe_ws (forward), the o harness (writer exit $(wrc c_o)): exit $rc; $nff of $nfw forward and $nfi inverse configurations fail, $ndz of the failures without a data difference in both layouts; ${sum:-no SUMMARY line}" \
+        bash -c "[ '$(wrc c_o)' = 0 ] && [ '$rc' = 1 ] && [ -n '$nf' ] && [ '$nf' -gt 0 ] && [ '$nff' = '$nf' ] && [ '$nfi' = 0 ] && [ '$ndz' = 0 ] && ! grep -q '^SIGSEGV' '$f.txt'"
+    # e with i0 and i1 swapped: real e plans have i0 == i1 (V0 passes), the synthetic plans (V1 i1 = 0, V2 i0 != i1) fail
+    f=$S4C/c_e.i0i1; rc=$(crc c_e.i0i1)
+    nch=$(diff "$WORK/s1/gen/neon64_static_e.S" "$WORK/s8/s4_i0i1.S" 2> /dev/null | grep -c '^>' || true)
+    nv0=$(grep -cE '^N=.* V0 .* ok$' "$f.txt" 2> /dev/null || true); nv0f=$(grep -cE '^N=.* V0 .* FAIL$' "$f.txt" 2> /dev/null || true)
+    nsf=$(grep -cE '^N=.* V[12] .* FAIL$' "$f.txt" 2> /dev/null || true)
+    sg=$(grep -m 1 '^SIGSEGV' "$f.txt" 2> /dev/null || true)
+    check S8.s4_i0i1 "$nv0" "the e kernel with the loads of i0 and i1 swapped ($nch lines changed, forward), the e harness (writer exit $(wrc c_e)): exit $rc; $nv0 real-plan (V0) configurations pass, $nv0f fail; $nsf synthetic-plan configurations fail${sg:+; $sg}" \
+        bash -c "[ '$(wrc c_e)' = 0 ] && [ '$nch' = 3 ] && [ '$rc' != 0 ] && [ '$nv0' -gt 0 ] && [ '$nv0f' = 0 ] && { [ '$nsf' -gt 0 ] || [[ \"\$1\" == *' during: N='*' V'[12]' '* ]]; }" _ "$sg"
+    # x4 rounding its data pointer down to 16 bytes: invisible at base offsets 64 and 16, every forward x4
+    # configuration fails at 4
+    st=0; d=""
+    for o in 64 16 4; do
+        rc=$(crc "c_x.align$o"); sum=$(s4_sum "c_x.align$o" x48); nf=$(s4_fails "$sum")
+        x4f=$(sed -nE 's/^x4 +n=16 +fwd: +([0-9]+) configs, .*failing configs ([0-9]+)$/\1 \2/p' "$S4C/c_x.align$o.txt" 2> /dev/null)
+        case $o in 4) { [ "$rc" = 1 ] && [ -n "$nf" ] && [ "$nf" -gt 0 ] && [ "$x4f" = "$nf $nf" ]; } || st=1 ;;
+                   *) { [ "$rc" = 0 ] && [ "$nf" = 0 ]; } || st=1 ;; esac
+        d="$d; base offset $o B: exit $rc, ${nf:-?} failing configurations (x4 forward: ${x4f:-?} configurations, failing)"
+    done
+    [ "$(wrc c_x)" = 0 ] || st=1
+    verdict S8.s4_align 3 "$st" "the x4 kernel rounding its data pointer down to 16 bytes (forward), the x harness (writer exit $(wrc c_x))$d"
+    # d9 written (callee-saved) by the e, o and x4 kernels: the harness canary of each union harness, data bit-exact
+    st=0; d=""
+    for c in o:o e:e x:x48; do
+        k=${c%%:*}; hn=${c#*:}; f=$S4C/c_$k.d9
+        rc=$(crc "c_$k.d9"); sum=$(s4_sum "c_$k.d9" "$hn"); nf=$(s4_fails "$sum")
+        if [ "$k" = x ]; then
+            nfw=$(sed -nE 's/^x4 +n=16 +fwd: +([0-9]+) configs, .*/\1/p' "$f.txt" 2> /dev/null)
+            nc=$(sed -nE 's/^SUMMARY x4  : .*, ABI\/FPCR canary ([0-9]+), image .*/\1/p' "$f.txt" 2> /dev/null)
+            fl=$(grep -m 1 '^  FAIL x4 ' "$f.txt" 2> /dev/null || true)
+            ok=0; [ -n "$nf" ] && [ "$nf" -gt 0 ] && [ "$nf" = "$nfw" ] && [ "$nc" = "$nf" ] && [[ $fl == *'words differing 0 (0 bits)'*'canary 402000' ]] || ok=1
+        else
+            nfw=$(grep -cE '^N=.* fwd ' "$f.txt" 2> /dev/null || true)
+            nc=$(grep -E '^N=.* FAIL$' "$f.txt" 2> /dev/null | grep -c ' L0 diff=0 (0 bits) L1 diff=0 (0 bits) ref diff=0 .* canary 2000/2000 ' || true)
+            fl=$(grep -m 1 -E '^N=.* FAIL$' "$f.txt" 2> /dev/null | sed -E 's/.*(canary [0-9a-f/]+).*/\1/' || true)
+            ok=0; [ -n "$nf" ] && [ "$nf" -gt 0 ] && [ "$nf" = "$nfw" ] && [ "$nc" = "$nf" ] || ok=1
+        fi
+        { [ "$(wrc "c_$k")" = 0 ] && [ "$rc" = 1 ] && [ "$ok" = 0 ]; } || st=1
+        d="$d; ${S4_SRC[$k]}: exit $rc, ${nf:-?} failing of ${nfw:-?} forward configurations, ${nc:-?} with only the canary (d9) flagged${fl:+, first: ${fl#  }}"
+    done
+    verdict S8.s4_d9 3 "$st" "the e, o and x4 kernels writing d9 (forward), each in its union harness: the canary flags d9 in every forward configuration and the data stay bit-exact$d"
+    # x4 writing 16 bytes past its data: at base offset 64 the guard page after the data faults (named), at 16 the
+    # write lands in the gap before the guard page (L0) and in the red zone (L1) and the byte check sees it
+    f=$S4C/c_x.oob64; r1=$(crc c_x.oob64); sg=$(grep -m 1 '^SIGSEGV' "$f.txt" 2> /dev/null || true)
+    f=$S4C/c_x.oob16; r2=$(crc c_x.oob16); sum=$(s4_sum c_x.oob16 x48); nf=$(s4_fails "$sum")
+    nfw=$(sed -nE 's/^x4 +n=16 +fwd: +([0-9]+) configs, .*/\1/p' "$f.txt" 2> /dev/null)
+    nm=$(sed -nE 's/^SUMMARY x4  : .*, differing words 0, .*, red zone\/gap\/ws ([0-9]+), failing configs [0-9]+$/\1/p' "$f.txt" 2> /dev/null)
+    fl=$(grep -m 1 '^  FAIL x4 ' "$f.txt" 2> /dev/null || true)
+    check S8.s4_guard 2 "the x4 kernel writing 16 bytes past its data (forward), the x harness (writer exit $(wrc c_x)): base offset 64 B exit $r1, ${sg:-no SIGSEGV line}; base offset 16 B exit $r2, ${nf:-?} failing of ${nfw:-?} forward x4 configurations, ${nm:-?} with bytes changed outside the buffers and no data difference${fl:+, first: ${fl#  }}" \
+        bash -c "[ '$(wrc c_x)' = 0 ] && [ '$r1' = 139 ] && [[ \"\$1\" == 'SIGSEGV at '*' region=data_L0_end during: x4 n=16 fwd P0 T0 rep 0' ]] && [ '$r2' = 1 ] && [ -n '$nf' ] && [ '$nf' -gt 0 ] && [ '$nf' = '$nfw' ] && [ '$nm' = '$nf' ] && ! grep -q '^SIGSEGV' '$f.txt'" _ "$sg"
     if [ "$FULL" = 1 ]; then
         # the library under test built without CMake's -ffp-contract=off, that is with GCC's default contraction
         r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/b/contract/libffts.a" || true); read -r _ nf _ _ <<< "$r"

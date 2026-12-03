@@ -240,6 +240,7 @@ static void xread(void *p, size_t sz, size_t n)
 
 int main(int argc, char **argv)
 {
+    setvbuf(stdout, NULL, _IOLBF, 0);     /* every finished line is out before a fault ends the process */
     if (argc < 2) { printf("usage: xh_x48 <dump file> [maxlg_x8 maxlg_x8t x4_reps (ARM32 side) | base offset 64|16|4 (AArch64 side)]\n"); return 2; }
     uint32_t args[4];
 #ifdef __aarch64__

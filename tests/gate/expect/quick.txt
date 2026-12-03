@@ -6,8 +6,9 @@
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
 # quick: H, S0, S1 (kernel regeneration, .text pins), S2 (glibc and NDK API 37, plan-layout asserts, the BTI stub, the
-# kernel scans), S3 (the kernel oracle on golden_n32-1024 and golden_big), S6 (glibc, static and shared, numeric
-# bound, in-place kinds), S7 (NDK API 37 builds), R, the cheap S8 controls (the kernel gate's among them).
+# kernel scans), S3 (the kernel oracle on golden_n32-1024 and golden_big), S4 (the union harnesses at N, n <= 2^13,
+# base offsets 64, 16 and 4 B), S6 (glibc, static and shared, numeric bound, in-place kinds), S7 (NDK API 37 builds),
+# R, the cheap S8 controls (the kernel gate's among them).
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -54,6 +55,18 @@ S3.big.iso_x8   7248  x8 records of golden_big bit-exact in iso mode with x8 alo
 S3.big.iso_x8_t 24    x8_t records of golden_big bit-exact in iso mode with x8_t alone port
 S3.big.ref      14580 records of golden_big bit-exact with every kind ref (oracle/ref.c), iso and chain
 S3.e2e          36    transforms of golden_n32-1024 and golden_big where e3 end to end equals the last golden pass
+S4.o.a32        240   o configurations written by the ARM32 reference run (N = 2^5...2^13, odd log2 N), every check clean
+S4.o.off64      240   o configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.o.off16      240   the same at base offset 16 B
+S4.o.off4       240   the same at base offset 4 B
+S4.e.a32        304   e configurations written by the ARM32 reference run (N = 2^6...2^12: 192 real plans, 64 with i1 = 0, 48 with i0 != i1)
+S4.e.off64      304   e configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.e.off16      304   the same at base offset 16 B
+S4.e.off4       304   the same at base offset 4 B
+S4.x.a32        5248  x configurations written by the ARM32 reference run (x4 4096, x8 and x8_t n = 2^5...2^13 576 each)
+S4.x.off64      5248  x configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.x.off16      5248  the same at base offset 16 B
+S4.x.off4       5248  the same at base offset 4 B
 S6.build        2     libffts.a and libffts.so of the library under test
 S6.configure    3     default AArch64 configure: the dynamic-code warning alone, no codegen.c, -ffp-contract=off
 S6.runs         1196  runs of the eight out-of-place kinds, all checks clean
@@ -102,3 +115,8 @@ S8.oracle_data  57    x4 records of golden_n32-1024 that fail with one fadd of x
 S8.oracle_ref   1     copy of oracle/ref.c with one byte added: the S0 sha256 check fails
 S8.neon_static  1     copy of src/neon_static.s with one byte added: the S1 sha256 check fails
 S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
+S8.s4_eows      41    forward o configurations (of 48) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
+S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swapped in e_f, before a synthetic plan stops it
+S8.s4_align     3     base offsets of an x4_f that rounds its data pointer down to 16 B: passes at 64 and 16, every forward x4 fails at 4
+S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9 (e_f, o_f, x4_f) in every forward configuration
+S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16

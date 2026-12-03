@@ -250,6 +250,7 @@ typedef struct { uint32_t magic, lg, inv, i0, i1, no; } plan_hdr;
 
 int main(int argc, char **argv)
 {
+    setvbuf(stdout, NULL, _IOLBF, 0);     /* every finished line is out before a fault ends the process */
     if (argc < 2) { printf("usage: xh_o <dump file> [maxlg (ARM32 side) | base offset 64|16|4 (AArch64 side)]\n"); return 2; }
     PG = (size_t) sysconf(_SC_PAGESIZE);
     NOPAGE = mmap(NULL, PG, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

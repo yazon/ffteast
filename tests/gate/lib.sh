@@ -305,7 +305,7 @@ hash_file() {
     for k in "$@"; do cat "$WORK/res/$name.$k.txt" 2>/dev/null || true; done > "$WORK/res/$name.txt"
 }
 
-# --- the kernel gate (S1, S2, S3, S8) ----------------------------------------------------------------------------
+# --- the kernel gate (S1, S2, S3, S4, S8) ------------------------------------------------------------------------
 
 # run_oracle "<name>|<binary>|<options>|<golden file>": one process of the kernel oracle (g1_check or g1_e2e) under
 # qemu-aarch64 -cpu cortex-a53, from the work directory; output in $WORK/res/s3/<name>.{txt,err,rc}. Exported for
@@ -318,6 +318,36 @@ run_oracle() {
     { timeout "$JOB_TIMEOUT" qemu-aarch64 -cpu cortex-a53 "$bin" $opts "$g" > "res/s3/$name.txt" 2> "res/s3/$name.err" || st=$?; } 2> /dev/null
     echo "$st" > "res/s3/$name.rc"
 }
+
+# run_s4 "<name>|<writer>|<writer arguments>|<label>:<checker>:<base offset> ...": one job of the union harnesses (S4)
+# or of their S8 controls, from the work directory. The ARM32 writer runs under qemu-arm and writes the dump
+# s4/<name>.bin; then every checker reads it under qemu-aarch64 -cpu cortex-a53 at its base offset, all of them in
+# parallel. Output in $WORK/res/s4/<name>.<a32|label>.{txt,err,rc}; no checker runs if the writer failed. Exported for
+# xargs.
+run_s4() {
+    local name w wa cks c lbl bin off st=0
+    IFS='|' read -r name w wa cks <<< "$1"
+    cd "$WORK" || return 1
+    # shellcheck disable=SC2086
+    { timeout "$JOB_TIMEOUT" qemu-arm "$w" "s4/$name.bin" $wa > "res/s4/$name.a32.txt" 2> "res/s4/$name.a32.err" || st=$?; } 2> /dev/null
+    echo "$st" > "res/s4/$name.a32.rc"
+    [ "$st" = 0 ] || return 0
+    for c in $cks; do
+        IFS=: read -r lbl bin off <<< "$c"
+        { st=0
+          { timeout "$JOB_TIMEOUT" qemu-aarch64 -cpu cortex-a53 "$bin" "s4/$name.bin" "$off" > "res/s4/$name.$lbl.txt" \
+                2> "res/s4/$name.$lbl.err" || st=$?; } 2> /dev/null
+          echo "$st" > "res/s4/$name.$lbl.rc"; } &
+    done
+    wait
+}
+
+# s4_sum <name>.<label> <harness o|e|x48>: the checker's SUMMARY line of the whole run (empty if there is none)
+s4_sum() { grep -m 1 "^SUMMARY xh_$2: base offset " "$WORK/res/s4/$1.txt" 2> /dev/null || true; }
+# s4_configs <SUMMARY line>: its number of configurations
+s4_configs() { sed -nE 's/^SUMMARY xh_[a-z0-9]+: base offset [0-9]+ B, ([0-9]+) configs.*/\1/p' <<< "$1"; }
+# s4_fails <SUMMARY line>: its number of failing configurations
+s4_fails() { sed -nE 's/.*, failing configs ([0-9]+)$/\1/p' <<< "$1"; }
 
 # s3_check <name> <provider line> <records "e o x4 x8 x8_t"> <chain transforms> <canary line or ->: one g1_check run
 # in $WORK/res/s3: exit 0, the provider line first, no CRASH: or CANARY: line, the SUMMARY line with exactly these
