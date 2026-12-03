@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# This generator encodes src/neon_static.s, which carries the following notice:
+#
+# This file is part of FFTS -- The Fastest Fourier Transform in the South
+#
+# Copyright (c) 2016, Jukka Ojanen <jukka.ojanen@kolumbus.fi>
+# Copyright (c) 2012, Anthony M. Blake <amb@anthonix.com>
+# Copyright (c) 2012, The University of Waikato 
+#
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+# * Redistributions of source code must retain the above copyright
+# notice, this list of conditions and the following disclaimer.
+# * Redistributions in binary form must reproduce the above copyright
+# notice, this list of conditions and the following disclaimer in the
+# documentation and/or other materials provided with the distribution.
+# * Neither the name of the organization nor the
+# names of its contributors may be used to endorse or promote products
+# derived from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+# ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+# WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+# DISCLAIMED. IN NO EVENT SHALL ANTHONY M. BLAKE BE LIABLE FOR ANY
+# DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+# LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+# ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+# SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+"""gen_x48.py -- A32 -> A64 mapping of the Q-only combine kernels neon_static_x4, neon_static_x8 and
+neon_static_x8_t (src/neon_static.s:817-1224@b22d839), both `.if \\forward` expansions, under the register
+image A32 q0-q7 -> v0-v7, q8-q15 -> v16-v23: every Q operation 1:1 as .4s, no callee-saved register.
+
+Outputs (--out DIR):
+  x48.S              commented A64 file with the six functions <prefix>_x4_f/_i, <prefix>_x8_f/_i, <prefix>_x8_t_f/_i
+                     in the neon64_asm.h form: licence header (SPDX, copyright, the upstream BSD notice of
+                     src/neon_static.s copied verbatim), a generated-by line, #include "neon64_asm.h", .arch armv8-a,
+                     ffts_a64_func / ffts_a64_endfunc around each function (the macros add .hidden, the BTI landing
+                     pad and the property notes); every A64 line carries "// <A32 line>: <A32 text>"
+  mapping_rows.md    one table row per non-blank source line 817-1224 (both .if branches)
+  counts.md          static counts per kernel and block, executed counts per iteration and per call, histograms
+  forms.json         the distinct A32 forms (mnemonic shape) with one representative line each
+The generator then runs the independent symbolic checker (check_x48.py, own A32 and A64 front ends) on the emitted
+file and fails if it reports anything (regeneration is checked for equality and by --check-asm).
+
+Options:
+  --prefix P         symbol prefix (default neon_static, i.e. the upstream names of src/neon.h)
+  --split-lists      lower every two-register list through the fallback used when a list spans q7/q8 (v7/v16 are
+                     not consecutive mod 32): LDP/STP Q for vld1/vst1, two MOVs to v24/v25 + ST2 for vst2. No list of
+                     the source needs it; the option exists so that the fallback path is assembled, checked and run.
+  --image identity   q n -> v n (the 2025 x4/x8 image; NEGATIVE CONTROL only: writes callee-saved v8-v15)
+  --check-asm FILE   only run the symbolic checker on FILE (functions <prefix>_<kernel>_{f,i}); exit 1 on findings.
+                     FILE must be in the neon64_asm.h form; the checker runs it through <cpp> -E -P -I <include-dir>
+  --include-dir DIR  directory of neon64_asm.h and ffts_asm_offsets.h (default: the directory of --src)
+  --cpp CMD          the C preprocessor driver (default gcc)
+usage: gen_x48.py --src src/neon_static.s --out DIR [--prefix P] [--split-lists] [--image dp5|identity]
+                  [--include-dir DIR] [--cpp CMD]
+       gen_x48.py --src src/neon_static.s --check-asm FILE [--prefix P] [--include-dir DIR] [--cpp CMD]
+"""
+import argparse, collections, hashlib, json, os, re, sys
+
+KERNELS = [('x4', 817, 890), ('x8', 892, 1057), ('x8_t', 1059, 1224)]
+FIRST, LAST = 817, 1224
+
+# ISA citations: [A64 <page>.txt:<line>] and [ISA32 <page>.txt:<line>] are lines of the A64 and AArch32 text pages
+# of the Arm A-profile 2023-12 release (README.md says how the text pages are produced)
+C32 = {'vadd': 'ISA32 vadd_f.txt:179', 'vsub': 'ISA32 vsub_f.txt:179', 'vmul': 'ISA32 vmul_f.txt:179',
+       'vld1': 'ISA32 vld1_m.txt:120,289,324', 'vst1': 'ISA32 vst1_m.txt:120,324', 'vst2': 'ISA32 vst2_m.txt:72,224',
+       'add_i': 'ISA32 add_i.txt:174', 'add_r': 'ISA32 add_r.txt:198', 'mov': 'ISA32 mov_r.txt:249',
+       'subs': 'ISA32 sub_i.txt:189', 'bne': 'ISA32 b.txt:131', 'bx': 'ISA32 bx.txt:68',
+       'push': 'ISA32 push.txt:61', 'pop': 'ISA32 pop_ldm.txt:94 (LDM, ldm.txt:197)',
+       'vpush': 'ISA32 vpush_vstm.txt:18 (VSTMDB, vstm.txt:209)', 'vpop': 'ISA32 vpop_vldm.txt:18 (VLDM, vldm.txt:209)'}
+C64 = {'fadd': 'A64 fadd_advsimd.txt:87', 'fsub': 'A64 fsub_advsimd.txt:87', 'fmul': 'A64 fmul_advsimd_vec.txt:87',
+       'ld1': 'A64 ld1_advsimd_mult.txt:122,175', 'st1': 'A64 st1_advsimd_mult.txt:122,175',
+       'st2': 'A64 st2_advsimd_mult.txt:81,104', 'ldp': 'A64 ldp_fpsimd.txt:139', 'stp': 'A64 stp_fpsimd.txt:137',
+       'mov16b': 'A64 mov_orr_advsimd_reg.txt (ORR, orr_advsimd_reg.txt:62)', 'add_i': 'A64 add_addsub_imm.txt:72',
+       'add_r': 'A64 add_addsub_shift.txt:77', 'mov': 'A64 mov_orr_log_shift.txt:68 (ORR, orr_log_shift.txt:85)',
+       'subs': 'A64 subs_addsub_imm.txt:72', 'b.ne': 'A64 b_cond.txt:74', 'ret': 'A64 ret.txt:37'}
+
+GPR = {**{'r%d' % i: 'x%d' % i for i in range(13)}, 'ip': 'x12'}
+
+RE_FP = re.compile(r'^v(add|sub|mul)\.f32\s+([dq])(\d+),\s*([dq])(\d+),\s*([dq])(\d+)$')
+RE_LS = re.compile(r'^v(ld1|st1|st2)\.32\s+\{q(\d+),\s*q(\d+)\},\s*\[(\w+),\s*:128\](!?)$')
+RE_ADDI = re.compile(r'^add\s+(\w+),\s*(\w+),\s*#(\d+)$')
+RE_ADDR = re.compile(r'^add\s+(\w+),\s*(\w+),\s*(\w+)(?:,\s*lsl\s*#(\d+))?$')
+RE_MOV = re.compile(r'^mov\s+(\w+),\s*(\w+)$')
+RE_SUBS = re.compile(r'^subs\s+(\w+),\s*(\w+),\s*#(\d+)$')
+RE_BNE = re.compile(r'^bne\s+(\w+)$')
+
+
+def image_fn(name):
+    if name == 'dp5':
+        return lambda q: q if q < 8 else q + 8
+    if name == 'identity':
+        return lambda q: q
+    raise SystemExit('unknown image ' + name)
+
+
+def strip(t):
+    return t.split('@')[0].strip()
+
+
+def expand(src, first, last, forward):
+    """the lines of one macro expansion: (line, kind, text, branch) with kind insn|label|sym|dir|cpp and branch
+    None (both expansions) / 'f' / 'i' (inside .if / .else)"""
+    out, stack, active, cur = [], [], True, None
+    for ln in range(first, last + 1):
+        raw = src[ln - 1]
+        t = strip(raw)
+        if not t:
+            continue
+        if t.startswith('#'):
+            continue
+        if t.startswith('.if'):
+            stack.append((active, cur)); cur = 'f'; active = active and forward; continue
+        if t == '.else':
+            pa, _ = stack[-1]; cur = 'i'; active = pa and not forward; continue
+        if t == '.endif':
+            active, cur = stack.pop(); continue
+        if not active:
+            continue
+        br = cur if stack else None
+        m = re.match(r'^([\w.]+):$', t)
+        if m:
+            out.append((ln, 'label' if m.group(1).isdigit() else 'sym', m.group(1), br)); continue
+        if t.startswith('.'):
+            out.append((ln, 'dir', ' '.join(t.split()), br)); continue
+        out.append((ln, 'insn', ' '.join(t.split()), br))
+    return out
+
+
+class Lowerer:
+    def __init__(self, image='dp5', split_lists=False):
+        self.I = image_fn(image)
+        self.split = split_lists
+        self.fallbacks = []          # (line, A32 text) lowered through the non-consecutive fallback
+
+    def V(self, q):
+        return 'v%d' % self.I(q)
+
+    def lower(self, ln, s):
+        """-> (a64 instruction list, A32 cite, A64 cites, note, form)"""
+        m = RE_FP.match(s)
+        if m:
+            op, k1, d, k2, n, k3, mm = m.groups()
+            if not (k1 == k2 == k3 == 'q'):
+                raise SystemExit('line %d: D-register operand in a Q-only kernel: %s' % (ln, s))
+            d, n, mm = int(d), int(n), int(mm)
+            return (['f%s %s.4s, %s.4s, %s.4s' % (op, self.V(d), self.V(n), self.V(mm))], C32['v' + op],
+                    [C64['f' + op]], 'Q op 1:1 (same operand order)', 'v%s.f32 q,q,q' % op)
+        m = RE_LS.match(s)
+        if m:
+            op, a, b, rn, wb = m.group(1), int(m.group(2)), int(m.group(3)), GPR[m.group(4)], m.group(5)
+            if b != a + 1:
+                raise SystemExit('line %d: A32 Q list not consecutive: %s' % (ln, s))
+            va, vb = self.I(a), self.I(b)
+            post = ', #32' if wb else ''
+            cons = vb == (va + 1) % 32
+            form = 'v%s.32 {q,q}, [r :128]%s' % (op, '!' if wb else '')
+            if cons and not self.split:
+                note = 'list v%d,v%d consecutive mod 32' % (va, vb)
+                if op == 'st2':
+                    note += '; split -> interleaved (only x8_t)'
+                return (['%s {v%d.4s, v%d.4s}, [%s]%s' % (op, va, vb, rn, post)], C32['v' + op], [C64[op]], note, form)
+            self.fallbacks.append((ln, s))
+            why = ('q%d/q%d -> v%d/v%d not consecutive mod 32' % (a, b, va, vb)) if not cons else 'forced by --split-lists'
+            if op in ('ld1', 'st1'):
+                pr = 'ldp' if op == 'ld1' else 'stp'
+                return (['%s q%d, q%d, [%s]%s' % (pr, va, vb, rn, post)], C32['v' + op], [C64[pr]],
+                        'FALLBACK (%s): %s = same 32 bytes in the same order' % (why, pr.upper()), form)
+            return (['mov v24.16b, v%d.16b' % va, 'mov v25.16b, v%d.16b' % vb,
+                     'st2 {v24.4s, v25.4s}, [%s]%s' % (rn, post)], C32['vst2'], [C64['mov16b'], C64['st2']],
+                    'FALLBACK (%s): copies to the consecutive pair v24/v25, then ST2' % why, form)
+        m = RE_ADDI.match(s)
+        if m:
+            d, n, imm = m.groups()
+            return (['add %s, %s, #%s' % (GPR[d], GPR[n], imm)], C32['add_i'], [C64['add_i']], 'pointer', 'add r,r,#imm')
+        m = RE_ADDR.match(s)
+        if m:
+            d, n, r, sh = m.groups()
+            txt = 'add %s, %s, %s' % (GPR[d], GPR[n], GPR[r]) + (', lsl #%s' % sh if sh else '')
+            return ([txt], C32['add_r'], [C64['add_r']], 'region pointer; x1 = n (size_t) used as a byte stride',
+                    'add r,r,r' + (',lsl' if sh else ''))
+        m = RE_MOV.match(s)
+        if m:
+            d, n = m.groups()
+            return (['mov %s, %s' % (GPR[d], GPR[n])], C32['mov'], [C64['mov']], 'store cursor', 'mov r,r')
+        m = RE_SUBS.match(s)
+        if m:
+            d, n, imm = m.groups()
+            return (['subs %s, %s, #%s' % (GPR[d], GPR[n], imm)], C32['subs'], [C64['subs']],
+                    'loop counter = remaining bytes per region (64-bit size_t); flags live until b.ne', 'subs r,r,#imm')
+        m = RE_BNE.match(s)
+        if m:
+            return (['b.ne %s' % m.group(1)], C32['bne'], [C64['b.ne']], 'Z from the subs (nothing in between sets flags)',
+                    'bne')
+        if s.startswith('vpush'):
+            return ([], C32['vpush'], [], 'no A64 code: v4-v7 are caller-saved on AAPCS64 and v8-v15 are never written',
+                    'vpush')
+        if s.startswith('vpop'):
+            return ([], C32['vpop'], [], 'no A64 code: nothing was saved', 'vpop')
+        if s.startswith('push'):
+            return ([], C32['push'], [], 'no A64 code: only caller-saved x0-x8, x12 are written; x30 is never written',
+                    'push')
+        if re.match(r'^pop\s+\{.*pc\}$', s):
+            return (['ret'], C32['pop'], [C64['ret']], 'return through x30 (never written)', 'pop {..,pc}')
+        if s == 'bx lr':
+            return (['ret'], C32['bx'], [C64['ret']], 'return through x30', 'bx lr')
+        raise SystemExit('line %d: unhandled A32 instruction: %s' % (ln, s))
+
+
+def generate(src, image='dp5', split=False):
+    """{(kernel, forward): [entry]} with entry = dict(line, kind, a32, a64, c32, c64, note, form, branch)"""
+    low = Lowerer(image, split)
+    res = {}
+    for k, a, b in KERNELS:
+        for fw in (1, 0):
+            ents = []
+            for ln, kind, t, br in expand(src, a, b, fw):
+                e = dict(line=ln, kind=kind, a32=t, a64=[], c32='', c64=[], note='', form='', branch=br)
+                if kind == 'insn':
+                    e['a64'], e['c32'], e['c64'], e['note'], e['form'] = low.lower(ln, t)
+                ents.append(e)
+            res[k, fw] = ents
+    return res, low
+
+
+LICENCE_RE = re.compile(r'^/\*.*?\*/', re.S)
+NEW_COPYRIGHT = 'Copyright (c) 2025–2026 Wojciech Czaplejewicz'
+
+
+def emit_S(src_text, res, prefix, image, split, src_sha):
+    lic = LICENCE_RE.match(src_text)
+    if not lic:
+        raise SystemExit('gen_x48: no licence notice at the top of --src')
+    S = ['// SPDX-License-Identifier: BSD-3-Clause', '// ' + NEW_COPYRIGHT, lic.group(0),
+         '// generated by tools/neon64/gen_x48.py from src/neon_static.s; do not edit']
+    S += ['// AArch64 (A64 AdvSIMD) port of neon_static_x4, neon_static_x8 and neon_static_x8_t.',
+          '// Source: src/neon_static.s:817-1224 (b22d839, sha256 %s); regenerate, then run --check-asm.' % src_sha[:16],
+          '// Register image: A32 q0-q7 -> v0-v7, q8-q15 -> v16-v23; every A32 Q operation is one A64 .4s'
+          if image == 'dp5' else '// NEGATIVE CONTROL image q n -> v n: writes callee-saved v8-v15. NOT A PORT.',
+          '// operation with the same operand order; no fused arithmetic. AAPCS64: only x0-x8, x12 and v0-v7, v16-v23',
+          '// are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.',
+          '// Every A64 line carries "// <line>: <A32 source text>" of src/neon_static.s@b22d839.',
+          ('// --split-lists: every register list goes through the q7/q8 fallback (LDP/STP, MOV+ST2). PROBE ONLY.'
+           if split else '// No register list of the source spans q7/q8, so every list maps to one LD1/ST1/ST2.'),
+          '', '#include "neon64_asm.h"', '\t.arch armv8-a', '\t.text', '']
+    sig = {'x4': ('void %s(float *data, const float *ws)',
+                  'x0 = data (16 complex = 4 blocked-split blocks, 128 B, in place), x1 = ws (layout A level 0: 8 floats)',
+                  'reads data[0,32) ws[0,8) floats; writes data[0,32); clobbers x0 (+32), x2, x3, v0-v7, v16-v23'),
+           'x8': ('void %s(float *data, size_t n, const float *ws)',
+                  'x0 = data (n complex, blocked split, in place), x1 = n (32..N/4, multiple of 32; also the byte '
+                  'stride of the 8 regions and the loop counter), x2 = ws (layout A slice, 24 floats per iteration)',
+                  'reads ws[0,3n/4); writes data[0,2n) (spills to regions 1 and 3); clobbers x0-x8, x12, v0-v7, v16-v23'),
+           'x8_t': ('void %s(float *data, size_t N, const float *ws)',
+                    'as x8 with n = N, called once, last; the 8 final stores interleave (ST2), the spills stay split (ST1)',
+                    'reads ws[0,3N/4); writes data[0,2N) as interleaved complex; clobbers x0-x8, x12, v0-v7, v16-v23')}
+    for k, a, b in KERNELS:
+        for fw in (1, 0):
+            name = '%s_%s_%s' % (prefix, k, 'f' if fw else 'i')
+            s0, s1, s2 = sig[k]
+            S += ['// ' + '-' * 110,
+                  '// ' + (s0 % name) + '    src/neon_static.s:%d-%d, forward=%d' % (a, b, fw),
+                  '//   ' + s1, '//   ' + s2,
+                  '\tffts_a64_func %s' % name]
+            for e in res[k, fw]:
+                if e['kind'] == 'label':
+                    S.append('%s:%s// %d: %s:' % (e['a32'], ' ' * (46 - len(e['a32']) - 1), e['line'], e['a32']))
+                elif e['kind'] == 'insn':
+                    if not e['a64']:
+                        S.append('\t// %d: %s -- %s' % (e['line'], e['a32'], e['note']))
+                    for x in e['a64']:
+                        S.append('\t%-44s// %d: %s' % (x, e['line'], e['a32']))
+            S += ['\tffts_a64_endfunc %s' % name, '']
+    return '\n'.join(S) + '\n'
+
+
+def esc(t):
+    return t.replace('|', '\\|')
+
+
+def emit_rows(src, res, image):
+    """one row per non-blank source line 817-1224 (both .if branches); A64 from the expansion that executes it"""
+    by = {}
+    for (k, fw), ents in res.items():
+        for e in ents:
+            by.setdefault(e['line'], e)
+    I = image_fn(image)
+    rows = ['| L | A32 (`src/neon_static.s@b22d839`) | A64 (register image) | ISA A32 → A64 | Notes |', '|---|---|---|---|---|']
+    cur = None
+    for ln in range(FIRST, LAST + 1):
+        raw = src[ln - 1].rstrip()
+        t = strip(raw)
+        kern = next((k for k, a, b in KERNELS if a <= ln <= b), None)
+        if kern != cur and kern:
+            rows.append('| | **`neon_static_%s` (%d–%d)** | | | |' % (kern, *[(a, b) for k, a, b in KERNELS if k == kern][0]))
+            cur = kern
+        if not t:
+            continue
+        e = by.get(ln)
+        if t.startswith('#'):
+            rows.append('| %d | `%s` | — | — | `.s` is not preprocessed: a comment in GAS, so A32 emits both `_sym` and `sym`; '
+                        'the `.S` emits only `sym` |' % (ln, esc(t)))
+            continue
+        if t.startswith('.if') or t in ('.else', '.endif'):
+            rows.append('| %d | `%s` | — | — | expanded by the generator: `_f` takes the `.if` branch, `_i` the `.else` branch |'
+                        % (ln, esc(t)))
+            continue
+        if t.startswith('.macro') or t == '.endm':
+            rows.append('| %d | `%s` | — | — | expanded: six separate functions in the `.S` |' % (ln, esc(t)))
+            continue
+        if e is None:
+            raise SystemExit('line %d not covered: %s' % (ln, t))
+        tag = {None: '', 'f': ' *(f)*', 'i': ' *(i)*'}[e['branch']]
+        if e['kind'] == 'dir':
+            if t.startswith('.align'):
+                rows.append('| %d | `%s` | `.p2align 4` (in `ffts_a64_func`) | — | A32 GAS `.align 4` = 2^4 B; same 16-B alignment |' % (ln, esc(t)))
+            elif t.startswith('.globl'):
+                nm = t.split()[1]
+                suf = nm.lstrip('_')[len('neon_static_'):]
+                if nm.startswith('_'):
+                    rows.append('| %d%s | `%s` | — | — | Apple spelling: not emitted |' % (ln, tag, esc(t)))
+                else:
+                    rows.append('| %d%s | `%s` | `ffts_a64_func P_%s` | — | neon64_asm.h macro: `.global`, `.hidden`, `.type`, '
+                                'BTI landing pad with branch protection; `ffts_a64_endfunc P_%s` adds `.size`; '
+                                'P = `--prefix` (default `neon_static`) |' % (ln, tag, esc(t), suf, suf))
+            else:
+                rows.append('| %d | `%s` | — | — | directive |' % (ln, esc(t)))
+            continue
+        if e['kind'] == 'sym':
+            nm = e['a32']
+            suf = nm.lstrip('_')[len('neon_static_'):]
+            if nm.startswith('_'):
+                rows.append('| %d%s | `%s:` | — | — | Apple spelling: not emitted |' % (ln, tag, nm))
+            else:
+                rows.append('| %d%s | `%s:` | `P_%s:` (in `ffts_a64_func`) | — | entry symbol |' % (ln, tag, nm, suf))
+            continue
+        if e['kind'] == 'label':
+            rows.append('| %d | `%s:` | `%s:` | — | loop head (local numeric label) |' % (ln, e['a32'], e['a32']))
+            continue
+        a64 = '<br>'.join('`%s`' % x for x in e['a64']) if e['a64'] else '— (no code)'
+        cites = '[%s] → %s' % (e['c32'], ', '.join('[%s]' % c for c in e['c64']) if e['c64'] else '—')
+        rows.append('| %d%s | `%s` | %s | %s | %s |' % (ln, tag, esc(e['a32']), a64, cites, esc(e['note'])))
+    return '\n'.join(rows) + '\n'
+
+
+def count_ins(ents, a=None, b=None):
+    es = [e for e in ents if e['kind'] == 'insn' and (a is None or a <= e['line'] <= b)]
+    return len(es), sum(len(e['a64']) for e in es)
+
+
+def blocks(ents):
+    """prologue (before the loop label), loop body (label .. bne), epilogue; x4 has no loop"""
+    lab = [e['line'] for e in ents if e['kind'] == 'label']
+    bne = [e['line'] for e in ents if e['kind'] == 'insn' and e['a32'].startswith('bne')]
+    first = min(e['line'] for e in ents)
+    last = max(e['line'] for e in ents)
+    if not lab:
+        return [('whole function', first, last)]
+    return [('prologue', first, lab[0] - 1), ('loop body (1 iteration)', lab[0], bne[0]), ('epilogue', bne[0] + 1, last)]
+
+
+def emit_counts(res, low):
+    C = ['| Kernel | Block | A32 (f) | A64 (f) | A32 (i) | A64 (i) |', '|---|---|---|---|---|---|']
+    formulas = {}
+    for k, a, b in KERNELS:
+        tot = {}
+        for name, x, y in blocks(res[k, 1]):
+            r = []
+            for fw in (1, 0):
+                n32, n64 = count_ins(res[k, fw], x, y)
+                r += [n32, n64]
+                tot.setdefault(fw, [0, 0]); tot[fw][0] += n32; tot[fw][1] += n64
+            C.append('| %s | %s (%d–%d) | %d | %d | %d | %d |' % (k, name, x, y, *r))
+            formulas.setdefault(k, {})[name] = r
+        C.append('| **%s** | **static total** | **%d** | **%d** | **%d** | **%d** |' % (k, tot[1][0], tot[1][1], tot[0][0], tot[0][1]))
+    C.append('')
+    C.append('Executed instructions per call (both directions identical):')
+    C.append('')
+    C.append('| Kernel | A32 | A64 | A64 / A32 at n = 32 | n = 1024 | n → ∞ |')
+    C.append('|---|---|---|---|---|---|')
+    exe = {}
+    for k, a, b in KERNELS:
+        f = formulas[k]
+        if 'whole function' in f:
+            r = f['whole function']
+            exe[k] = ((r[0], 0), (r[1], 0))
+            C.append('| %s | %d | %d | %.3f | — | — |' % (k, r[0], r[1], r[1] / r[0]))
+        else:
+            p, l, e = f['prologue'], f['loop body (1 iteration)'], f['epilogue']
+            c32, c64 = (p[0] + e[0], l[0]), (p[1] + e[1], l[1])
+            exe[k] = (c32, c64)
+            r32 = lambda n: c32[0] + c32[1] * n // 32
+            r64 = lambda n: c64[0] + c64[1] * n // 32
+            C.append('| %s | %d + %d·n/32 | %d + %d·n/32 | %.3f | %.3f | %.3f |' % (
+                k, c32[0], c32[1], c64[0], c64[1], r64(32) / r32(32), r64(1024) / r32(1024), c64[1] / c32[1]))
+    C.append('')
+    C.append('EXEC lines (kernel, n, A32, A64) for the measurement in run_p03.sh step 5:')
+    for k in ('x4', 'x8', 'x8_t'):
+        for n in ((16,) if k == 'x4' else (32, 64, 256, 1024)):
+            c32, c64 = exe[k]
+            C.append('  EXEC %s %d %d %d' % (k, n, c32[0] + c32[1] * n // 32, c64[0] + c64[1] * n // 32))
+    # A64 mnemonic histogram per kernel (forward), A32 mnemonic histogram
+    C.append('')
+    for k, a, b in KERNELS:
+        h32 = collections.Counter(e['a32'].split()[0] for e in res[k, 1] if e['kind'] == 'insn')
+        h64 = collections.Counter(x.split()[0] for e in res[k, 1] if e['kind'] == 'insn' for x in e['a64'])
+        C.append('%s_f A32 mnemonics: %s' % (k, ', '.join('%s %d' % kv for kv in sorted(h32.items(), key=lambda kv: (-kv[1], kv[0])))))
+        C.append('%s_f A64 mnemonics: %s' % (k, ', '.join('%s %d' % kv for kv in sorted(h64.items(), key=lambda kv: (-kv[1], kv[0])))))
+    # f vs i differences
+    C.append('')
+    for k, a, b in KERNELS:
+        f = [x for e in res[k, 1] if e['kind'] == 'insn' for x in e['a64']]
+        i = [x for e in res[k, 0] if e['kind'] == 'insn' for x in e['a64']]
+        d = [(p, q) for p, q in zip(f, i) if p != q]
+        swaps = all(p.split()[0] in ('fadd', 'fsub') and q.split()[0] in ('fadd', 'fsub') and p.split()[1:] == q.split()[1:]
+                    for p, q in d)
+        C.append('%s: _f vs _i A64 differences: %d lines, %s' % (k, len(d), 'all fadd<->fsub with identical operands' if swaps else 'OTHER'))
+    C.append('')
+    C.append('Register lists lowered through the q7/q8 fallback: %s' % (
+        ', '.join('%d (%s)' % x for x in sorted(set(low.fallbacks))) if low.fallbacks else 'none'))
+    return '\n'.join(C) + '\n', exe
+
+
+def forms(res):
+    seen = collections.OrderedDict()
+    for (k, fw), ents in res.items():
+        for e in ents:
+            if e['kind'] == 'insn':
+                seen.setdefault(e['form'], dict(form=e['form'], line=e['line'], a32=e['a32'], a64=e['a64'], n=0))
+                seen[e['form']]['n'] += 1
+    return list(seen.values())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--src', required=True)
+    ap.add_argument('--out')
+    ap.add_argument('--prefix', default='neon_static')
+    ap.add_argument('--split-lists', action='store_true')
+    ap.add_argument('--image', default='dp5', choices=('dp5', 'identity'))
+    ap.add_argument('--check-asm')
+    ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: that of --src)')
+    ap.add_argument('--cpp', default='gcc', help='C preprocessor driver of the checker (default gcc)')
+    a = ap.parse_args()
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    import check_x48
+    inc = a.include_dir or os.path.dirname(os.path.abspath(a.src))
+    if a.check_asm:
+        f = check_x48.check(a.src, a.check_asm, a.prefix, include_dir=inc, cpp=a.cpp)
+        check_x48.report(f, a.check_asm, a.prefix)
+        sys.exit(1 if f else 0)
+    if not a.out:
+        ap.error('--out or --check-asm required')
+    text = open(a.src).read()
+    src = text.split('\n')
+    sha = hashlib.sha256(text.encode()).hexdigest()
+    res, low = generate(src, a.image, a.split_lists)
+    os.makedirs(a.out, exist_ok=True)
+    S = emit_S(text, res, a.prefix, a.image, a.split_lists, sha)
+    path = os.path.join(a.out, 'x48.S')
+    open(path, 'w', encoding='utf-8').write(S)
+    open(os.path.join(a.out, 'mapping_rows.md'), 'w').write(emit_rows(src, res, a.image))
+    counts, exe = emit_counts(res, low)
+    open(os.path.join(a.out, 'counts.md'), 'w').write(counts)
+    json.dump(forms(res), open(os.path.join(a.out, 'forms.json'), 'w'), indent=1)
+    n32 = sum(count_ins(res[k, fw])[0] for k, _, _ in KERNELS for fw in (1, 0))
+    n64 = sum(count_ins(res[k, fw])[1] for k, _, _ in KERNELS for fw in (1, 0))
+    print('gen_x48: %d A32 -> %d A64 instructions (6 functions), %d distinct forms, fallback lists: %d, image %s%s' % (
+        n32, n64, len(forms(res)), len(set(low.fallbacks)), a.image, ', split-lists' if a.split_lists else ''))
+    f = check_x48.check(a.src, path, a.prefix, include_dir=inc, cpp=a.cpp)
+    check_x48.report(f, path, a.prefix)
+    if f and a.image == 'dp5':
+        sys.exit('check-asm of the emitted .S failed')
+
+
+if __name__ == '__main__':
+    main()

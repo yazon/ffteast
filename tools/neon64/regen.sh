@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# regen.sh - regenerate the AArch64 static NEON kernels from src/neon_static.s.
+#
+#   bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]
+#
+# Writes <out-dir>/neon64_static_e.S, neon64_static_o.S and neon64_static_x.S in the
+# neon64_asm.h form (gen_dsplit.py --func e|o, gen_x48.py), then runs both symbolic
+# checkers on the written files (gen_dsplit.py --check-asm, check_x48.py). The generators'
+# other outputs (mapping rows, counts, statistics) and logs go to <out-dir>/aux/.
+#
+#   --include-dir DIR  directory of neon64_asm.h and ffts_asm_offsets.h (default: src/ of
+#                      this tree); the e/o generator checks its plan offsets against it
+#   --src FILE         the A32 source (default: src/neon_static.s of this tree)
+#   --cpp CMD          C preprocessor driver of the checkers (default: gcc)
+#
+# Output: one line per generator and per check. Exit 0 if every file was written and
+# every check reports EQUIVALENT, 1 if a generator or a check failed, 2 on usage errors.
+
+set -euo pipefail
+export LC_ALL=C
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+ROOT=$(cd "$HERE/../.." && pwd -P)
+
+usage() {
+    echo "usage: regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]" >&2
+    exit 2
+}
+
+OUT=
+INC=$ROOT/src
+SRC=$ROOT/src/neon_static.s
+CPP=gcc
+while [ $# -gt 0 ]; do
+    case $1 in
+        --include-dir) [ $# -ge 2 ] || usage; INC=$2; shift 2 ;;
+        --src)         [ $# -ge 2 ] || usage; SRC=$2; shift 2 ;;
+        --cpp)         [ $# -ge 2 ] || usage; CPP=$2; shift 2 ;;
+        -*)            usage ;;
+        *)             [ -z "$OUT" ] || usage; OUT=$1; shift ;;
+    esac
+done
+[ -n "$OUT" ] || usage
+[ -f "$SRC" ] || { echo "regen.sh: no such file: $SRC" >&2; exit 2; }
+for h in neon64_asm.h ffts_asm_offsets.h; do
+    [ -f "$INC/$h" ] || { echo "regen.sh: $h not found in $INC (use --include-dir)" >&2; exit 2; }
+done
+command -v python3 > /dev/null || { echo "regen.sh: python3 not found" >&2; exit 2; }
+
+PY=(python3 -I -B)
+mkdir -p "$OUT/aux"
+rc=0
+
+run() {    # run <description> <log> <command...>: one line, the command's output in <log>
+    local d=$1 log=$2
+    shift 2
+    if "$@" > "$log" 2>&1; then
+        echo "ok: $d"
+    else
+        echo "FAILED: $d (see $log)"
+        rc=1
+    fi
+}
+
+for f in e o; do
+    run "gen_dsplit.py --func $f" "$OUT/aux/gen_$f.log" \
+        "${PY[@]}" "$HERE/gen_dsplit.py" --src "$SRC" --func "$f" --out "$OUT/aux/$f" \
+        --include-dir "$INC" --cpp "$CPP"
+    if [ -f "$OUT/aux/$f/${f}_dsplit.S" ]; then
+        cp "$OUT/aux/$f/${f}_dsplit.S" "$OUT/neon64_static_$f.S"
+    fi
+done
+run "gen_x48.py" "$OUT/aux/gen_x.log" \
+    "${PY[@]}" "$HERE/gen_x48.py" --src "$SRC" --out "$OUT/aux/x" --include-dir "$INC" --cpp "$CPP"
+if [ -f "$OUT/aux/x/x48.S" ]; then
+    cp "$OUT/aux/x/x48.S" "$OUT/neon64_static_x.S"
+fi
+
+check() {    # check <file> <command...>: prints the checker's first line
+    local f=$1 r c=0
+    shift
+    if [ ! -f "$f" ]; then
+        echo "FAILED: $(basename "$f") was not written"; rc=1; return
+    fi
+    r=$("$@" 2>&1) || c=$?
+    printf '%s\n' "${r%%$'\n'*}"
+    if [ "$c" != 0 ]; then
+        sed -n '2,6p' <<< "$r"
+        rc=1
+    fi
+}
+for f in e o; do
+    check "$OUT/neon64_static_$f.S" "${PY[@]}" "$HERE/gen_dsplit.py" --src "$SRC" --func "$f" \
+        --check-asm "$OUT/neon64_static_$f.S" --include-dir "$INC" --cpp "$CPP"
+done
+check "$OUT/neon64_static_x.S" "${PY[@]}" "$HERE/check_x48.py" --src "$SRC" \
+    --asm "$OUT/neon64_static_x.S" --include-dir "$INC" --cpp "$CPP"
+
+exit $rc
