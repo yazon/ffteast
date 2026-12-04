@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -93,7 +98,7 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
     const int N = (const int) p->N;
     int i;
 
-#ifdef __ARM_NEON__
+#if defined(__ARM_NEON__) && defined(__arm__)
     float *p_buf0 = buf;
     float *p_buf1 = buf + N - 2;
     float *p_out = out;
@@ -109,7 +114,7 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
     buf[N + 1] = buf[1];
 #endif
 
-#ifdef __ARM_NEON__
+#if defined(__ARM_NEON__) && defined(__arm__)
     for (i = 0; i < N; i += 4) {
         __asm__ __volatile__ (
             "vld1.32 {q8},  [%[pa]]!\n\t"
@@ -356,7 +361,7 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
     const int N = (const int) p->N;
     int i;
 
-#ifdef __ARM_NEON__
+#if defined(__ARM_NEON__) && defined(__arm__)
     float *p_buf0 = in;
     float *p_buf1 = in + N - 2;
     float *p_out = buf;
@@ -365,7 +370,7 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
     /* we know this */
     FFTS_ASSUME(N/2 > 0);
 
-#ifdef __ARM_NEON__
+#if defined(__ARM_NEON__) && defined(__arm__)
     for (i = 0; i < N/2; i += 2) {
         __asm__ __volatile__ (
             "vld1.32 {q8},  [%[pa]]!\n\t"

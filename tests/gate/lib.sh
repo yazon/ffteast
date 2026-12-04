@@ -196,6 +196,14 @@ WARN_CLANG="src/ffts_static.c: unused variable 'ffts_constants_small_64f' [-Wunu
 src/ffts_static.c: unused variable 'ffts_constants_small_inv_64f' [-Wunused-const-variable]
 src/ffts_static.c: unused variable 'ffts_constants_64f' [-Wunused-const-variable]
 src/ffts_static.c: unused variable 'ffts_constants_inv_64f' [-Wunused-const-variable]"
+# Clang (NDK), NEON builds: the four unused tables, MULI_SIGN of ffts.c, and the generic C passes of ffts_static.c that
+# the NEON kernels replace (static functions, so clang reports them; GCC does not warn about them)
+WARN_CLANG_NEON="$WARN_CLANG
+src/ffts.c: variable 'MULI_SIGN' set but not used [-Wunused-but-set-variable]
+src/ffts_static.c: unused function 'V4SF_X_4' [-Wunused-function]
+src/ffts_static.c: unused function 'V4SF_X_8' [-Wunused-function]
+src/ffts_static.c: unused function 'ffts_static_firstpass_odd_32f' [-Wunused-function]
+src/ffts_static.c: unused function 'ffts_static_firstpass_even_32f' [-Wunused-function]"
 
 # warn_set <build log> <source dir>: the distinct compiler warnings of a build log, one "<file>: <message> [<option>]"
 # per line (the source directory, line and column removed), sorted; any other line that contains "warning:" (a
@@ -206,13 +214,13 @@ warn_set() {
         else print "UNEXPECTED: " l }' "$1" 2>/dev/null | sort -u
 }
 
-# warn_check <build log> <source dir> gcc|clang: prints "<n> <m>": the n distinct warnings of the log, m of them
-# outside the pinned set (or unexpected); then the m lines, indented. Returns 0 if m = 0 and the log exists.
+# warn_check <build log> <source dir> gcc|clang|clang_neon: prints "<n> <m>": the n distinct warnings of the log, m of
+# them outside the pinned set (or unexpected); then the m lines, indented. Returns 0 if m = 0 and the log exists.
 warn_check() {
     local got pin bad
     [ -f "$1" ] || { echo "0 1"; echo "  missing build log"; return 1; }
     got=$(warn_set "$1" "$2")
-    case $3 in gcc) pin=$WARN_GCC ;; *) pin=$WARN_CLANG ;; esac
+    case $3 in gcc) pin=$WARN_GCC ;; clang_neon) pin=$WARN_CLANG_NEON ;; *) pin=$WARN_CLANG ;; esac
     bad=$(comm -23 <(printf '%s\n' "$got" | sed '/^$/d') <(printf '%s\n' "$pin" | sort -u))
     echo "$(printf '%s\n' "$got" | grep -c . || true) $(printf '%s\n' "$bad" | grep -c . || true)"
     [ -z "$bad" ] || printf '%s\n' "$bad" | indent
@@ -266,21 +274,44 @@ text_diff() {
     echo "$n ${diffs:--}"
 }
 
-# run_job "<name>|<q64|q32|native>|<binary>|<options>|<kind>": one harness process, from the work directory;
+# emulator <q64|q32|qmax|native>: sets the array E to the emulator command of a harness process: q64 qemu-aarch64
+# -cpu cortex-a53 (the Armv8.0-A baseline), q32 qemu-arm, qmax qemu-aarch64 -cpu max (BTI enforced on programs marked
+# BTI; the BTI runs only), native none
+emulator() {
+    E=()
+    case $1 in
+        q64) E=(qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu) ;;
+        q32) E=(qemu-arm -L /usr/arm-linux-gnueabihf) ;;
+        qmax) E=(qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu) ;;
+    esac
+}
+
+# run_job "<name>|<q64|q32|qmax|native>|<binary>|<options>|<kind>": one harness process, from the work directory;
 # output in $WORK/res/<name>.<kind>.{txt,err,rc}. Exported for xargs.
 run_job() {
     local name emu bin opts kind st=0
     local -a E=()
     IFS='|' read -r name emu bin opts kind <<< "$1"
-    case $emu in
-        q64) E=(qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu) ;;
-        q32) E=(qemu-arm -L /usr/arm-linux-gnueabihf) ;;
-    esac
+    emulator "$emu"
     cd "$WORK" || return 1
     # the outer redirection drops the shell's own report of a process killed by a signal (the exit status keeps it)
     # shellcheck disable=SC2086
     { timeout "$JOB_TIMEOUT" "${E[@]}" "$bin" $opts $kind > "res/$name.$kind.txt" 2> "res/$name.$kind.err" || st=$?; } 2> /dev/null
     echo "$st" > "res/$name.$kind.rc"
+}
+
+# run_cmd "<name>|<q64|q32|qmax|native>|<binary>|<arguments>": one process of a helper program (the table dump, the
+# golden-vector generator, the BTI programs), from the work directory; output in $WORK/res/x/<name>.{txt,err,rc}.
+# Exported for xargs.
+run_cmd() {
+    local name emu bin args st=0
+    local -a E=()
+    IFS='|' read -r name emu bin args <<< "$1"
+    emulator "$emu"
+    cd "$WORK" || return 1
+    # shellcheck disable=SC2086
+    { timeout "$JOB_TIMEOUT" "${E[@]}" "$bin" $args > "res/x/$name.txt" 2> "res/x/$name.err" || st=$?; } 2> /dev/null
+    echo "$st" > "res/x/$name.rc"
 }
 
 # runs_done <name> <kind...>: every process of <name> finished: exit 0, or 1 (defects the harness reported), and
@@ -442,6 +473,53 @@ arch_ok() {
     echo "architecture directives: ${d:-none}" >> "$3"
     [ "$d" = '.arch armv8-a;' ] || return 1
     aarch64-linux-gnu-gcc -march=armv8-a -c -I"$2" "$1" -o "$3.o" >> "$3" 2>&1
+}
+
+# --- the NEON builds (S2, S6, S7, S8) ---------------------------------------------------------------------------
+
+# rawform <header-form x kernel source> <out>: the same kernels in the raw form, without src/neon64_asm.h: the #include
+# line dropped, each "ffts_a64_func f" written out as ".align 4", ".global f", ".type f, %function" and "f:", each
+# "ffts_a64_endfunc f" as ".size f, .-f", and the ".note.GNU-stack" section of a plain assembly source appended. The
+# instructions are unchanged; the result has no "bti c" landing pad, no .hidden and no GNU property note. Only for the x
+# kernels, which read no plan field: a source that names an FFTS_ macro is refused. Prints the number of functions
+# written out; returns 1 if there is none or the source is refused.
+rawform() {
+    RF_OUT=$2 awk '$0 == "#include \"neon64_asm.h\"" { inc++; next }
+         $1 == "ffts_a64_func" && NF == 2 { printf "\t.align 4\n\t.global %s\n\t.type %s, %%function\n%s:\n", $2, $2, $2 > ENVIRON["RF_OUT"]; n++; next }
+         $1 == "ffts_a64_endfunc" && NF == 2 { printf "\t.size %s, .-%s\n", $2, $2 > ENVIRON["RF_OUT"]; next }
+         /FFTS_/ { bad++ }
+         { print > ENVIRON["RF_OUT"] }
+         END { print "\t.section .note.GNU-stack,\"\",%progbits" > ENVIRON["RF_OUT"]; print n + 0; exit (inc == 1 && n > 0 && !bad) ? 0 : 1 }' "$1"
+}
+
+# kobjs <libffts.a> <dir>: extracts the three kernel objects neon64_static_{e,o,x}.S.o of a NEON build's archive into
+# <dir>; returns 1 if one is missing
+kobjs() {
+    local k
+    mkdir -p "$2"
+    (cd "$2" && aarch64-linux-gnu-ar x "$1" neon64_static_e.S.o neon64_static_o.S.o neon64_static_x.S.o) 2> /dev/null || return 1
+    for k in e o x; do [ -f "$2/neon64_static_$k.S.o" ] || return 1; done
+}
+
+# bti_prop <ELF file>: its GNU property line ("AArch64 feature: BTI, PAC" and the like), or "none"
+bti_prop() {
+    local p
+    p=$(readelf -n -W "$1" 2> /dev/null | sed -nE 's/.*[[:space:]]Properties: (AArch64 feature: .*)$/\1/p' | head -n 1)
+    echo "${p:-none}"
+}
+
+# kern_pads <objdump output>: the number of the ten neon_static_* kernels whose first instruction is "bti c"
+kern_pads() {
+    awk -F'\t' '/^[0-9a-f]+ <neon_static_(e|o|x4|x8|x8_t)_[fi]>:$/ { f = 1; next }
+         f && /^[[:space:]]*[0-9a-f]+:\t/ { if ($2 == "bti" && $3 == "c") n++; f = 0 }
+         END { print n + 0 }' "$1"
+}
+
+# gnu_stack <ELF file>: the flags of its GNU_STACK program header (RW for a non-executable stack), or "none"
+gnu_stack() {
+    local f
+    f=$(readelf -l -W "$1" 2> /dev/null | awk '$1 == "GNU_STACK" { print $(NF - 1) }' | head -n 1)
+    echo "${f:-none}"
 }
 
 # The twiddle-table layout (R.layout, S8.layout): the 7 preprocessor configurations, one per line,
