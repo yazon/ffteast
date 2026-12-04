@@ -111,6 +111,7 @@ S7.build        6     NDK API 21 and 37 build products (libffts.a, libffts.so, f
 S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against bionic API 21, equal to glibc, no aligned_alloc failure
 S7.bionic37     1196  runs of the eight out-of-place kinds, harness static against bionic API 37, equal to glibc, no aligned_alloc failure
 R.allowed       19    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
@@ -124,6 +125,7 @@ S8.expect       2     planted expect errors (a wrong count, a criterion that nev
 S8.halfrun      28    runs printed by a harness that stops cleanly after half of the 56 c1d_small runs
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
+S8.layout       3     planted defects of the twiddle-table layout selector, each red in exactly its pinned configurations of R.layout
 S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning)

@@ -247,7 +247,7 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
     if (n_luts) {
         size_t lut_size;
 
-#if defined(__arm__) && !defined(HAVE_NEON)
+#if defined(FFTS_LUT_LAYOUT_C)
         lut_size = leaf_N * (((1 << n_luts) - 2) * 3 + 1) * sizeof(ffts_cpx_32f) / 2;
 #else
         lut_size = leaf_N * (((1 << n_luts) - 2) * 3 + 1) * sizeof(ffts_cpx_32f);
@@ -292,8 +292,8 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
                 w0[j][1] = tmp[j * stride][1];
             }
 
-#if defined(__arm__)
-#ifdef HAVE_NEON
+#if defined(FFTS_LUT_LAYOUT_A) || defined(FFTS_LUT_LAYOUT_C)
+#ifdef FFTS_LUT_LAYOUT_A
             for (j = 0; j < n/4; j += 4) {
                 V4SF2 temp0 = V4SF2_LD(fw0 + j*2);
                 temp0.val[1] = V4SF_XOR(temp0.val[1], neg);
@@ -343,8 +343,8 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
                 w2[j][1] = tmp[(j + (n/8)) * stride][1];
             }
 
-#if defined(__arm__)
-#ifdef HAVE_NEON
+#if defined(FFTS_LUT_LAYOUT_A) || defined(FFTS_LUT_LAYOUT_C)
+#ifdef FFTS_LUT_LAYOUT_A
             for (j = 0; j < n/8; j += 4) {
                 V4SF2 temp0, temp1, temp2;
 
