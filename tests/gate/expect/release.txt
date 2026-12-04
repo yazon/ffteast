@@ -19,7 +19,9 @@ S0.ndk          1     Android NDK revision 30.0.16248370 (r30) with clang 21.0.0
 S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha256
 S0.oracle_ref   2     the oracle's C model of the kernels (oracle/ref.c, ref.h, with their licence header) equal to its pinned sha256
 S1.regen        3     kernel sources (e, o, x) written by tools/neon64/regen.sh with the include directory src/, each EQUIVALENT by its checker and equal to its pinned sha256
-S1.text         3     kernel objects (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (3100, 3156, 2004 bytes)
+S1.committed    3     committed kernel sources src/neon64_static_{e,o,x}.S equal to the regenerated ones byte for byte (cmp)
+S1.committed_check 3  committed kernel sources EQUIVALENT by their symbolic checker (gen_dsplit.py --check-asm for e and o, check_x48.py for x)
+S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (3100, 3156, 2004 bytes)
 S1.neon_static  1     src/neon_static.s, the generators' source, equal to its pinned sha256
 S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the library under test and of NDK API 21 and 37
 S2.fpcr         27    the same objects without an FPCR/FPSR access
@@ -34,7 +36,8 @@ S2.kern_eo      4     e and o objects (without and with -mbranch-protection=stan
 S2.kern_x       2     x objects (without and with -mbranch-protection=standard) clean by static_check_x48.py
 S2.kern_scan    6     kernel objects without a fused multiply-add, an FPCR/FPSR access or an x18 use
 S2.kern_armv80  3     kernel sources that select only .arch armv8-a and assemble with -march=armv8-a
-S2.neon_nm      30    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the regenerated kernels (glibc, NDK API 21 and 37; 10 each), no ref.c or scaffold symbol
+S2.neon_default 5     NEON builds of the committed kernels (glibc, NDK API 21 and 37, the two BTI builds) configured with the default FFTS_A64_NEON_SOURCES (no override), kernel objects compiled from src/
+S2.neon_nm      30    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the committed kernels (glibc, NDK API 21 and 37; 10 each), no ref.c or scaffold symbol
 S2.neon_kern    12    kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 21 and 37 clang, the BTI build; e, o, x) clean by the kernel scans
 S2.neon_text    9     the kernel objects of the builds without branch protection whose .text has the pinned size and sha256 of S1
 S2.neon_scan    36    objects of libffts.a and libffts.so of the NEON builds (glibc 12, NDK API 21 and 37 24) without fused multiply-add, FPCR/FPSR access and (NDK) x18 use
@@ -93,7 +96,7 @@ S5.x.dn0        1456  the same x configurations under FPCR = 0 identical to ref.
 S5.x.rm         2184  x configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (x4 1536, x8 312, x8_t 336)
 S5.fpcr0        1980  special-value runs (-s, every kind) under FPCR = 0, the library under test equal to e3
 S5.fzdn         1980  special-value runs (-s, every kind) under FZ|DN, the library under test equal to e3
-S5.neon_fpcr0   1932  special-value runs under FPCR = 0, NaNs canonicalised, every kind but the unsupported in-place pow2 N >= 32: the NEON build of the regenerated kernels equal to e3z
+S5.neon_fpcr0   1932  special-value runs under FPCR = 0, NaNs canonicalised, every kind but the unsupported in-place pow2 N >= 32: the NEON build of the committed kernels equal to e3z
 S5.neon_fzdn    1932  the same runs under FZ|DN: the NEON build equal to e3z
 S6.build        2     libffts.a and libffts.so of the library under test
 S6.configure    3     default AArch64 configure: the dynamic-code warning alone, no codegen.c, -ffp-contract=off
@@ -128,8 +131,8 @@ S6.scaf.lut     62917056 bytes of the scaffold build's plan-table dump, equal to
 S6.scaf.lutspec 6290848 words of p->ws of the scaffold build's plans equal to the layout-A scalar spec
 S6.scaf.g1gen   4     files of oracle/SHA256SUMS that g1_gen with ld --wrap reproduces through the scaffold build, no footprint violation
 S6.scaf.g1e2e   28    transforms of golden_big (24) and golden_huge (4) where the scaffold build equals the last golden pass
-S6.kern.build   2     libffts.a and libffts.so of the NEON build of the regenerated kernels (-DENABLE_NEON=ON, FFTS_A64_NEON_SOURCES override)
-S6.kern.configure 3   kernel objects of the override in its libffts.a (no ARM32 assembly, no codegen.c, HAVE_NEON and -ffp-contract=off, the dynamic-code warning alone)
+S6.kern.build   2     libffts.a and libffts.so of the NEON build of the committed kernels (-DENABLE_NEON=ON, the default FFTS_A64_NEON_SOURCES)
+S6.kern.configure 3   kernel objects of the default list in its libffts.a (no ARM32 assembly, no codegen.c, HAVE_NEON and -ffp-contract=off, the dynamic-code warning alone)
 S6.kern.runs    1196  runs of the eight out-of-place kinds on the NEON build, all checks clean
 S6.kern.a32     812   complex runs of the NEON build equal to a32
 S6.kern.a32n    252   real 1-D runs of the NEON build equal to a32n
@@ -147,7 +150,7 @@ S7.configure    2     NDK r30 configures of the work tree, default options and t
 S7.build        6     NDK API 21 and 37 build products (libffts.a, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against bionic API 21, equal to glibc, no aligned_alloc failure
 S7.bionic37     1196  runs of the eight out-of-place kinds, harness static against bionic API 37, equal to glibc, no aligned_alloc failure
-S7.neon_configure 2   NDK r30 configures of the NEON build of the regenerated kernels, API 21 and 37, with only the AArch64 dynamic-code warning
+S7.neon_configure 2   NDK r30 configures of the NEON build of the committed kernels, API 21 and 37, with only the AArch64 dynamic-code warning
 S7.neon_build   6     NDK API 21 and 37 NEON build products (libffts.a with the three kernel objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.neon_bionic21 1196 runs of the eight out-of-place kinds, harness static against the bionic API 21 NEON build, equal to the glibc NEON build
 S7.neon_bionic37 1196 runs of the eight out-of-place kinds, harness static against the bionic API 37 NEON build, equal to the glibc NEON build
@@ -157,7 +160,7 @@ S7.bti_pad      20    kernel entries that start with bti c (10 in each BTI build
 S7.bti_run      700   runs of complex 1-D, Bluestein and 2-D under BTI enforcement (qemu-aarch64 -cpu max) equal to a32
 S7.bti_ind      10    kernels called through BLR under BTI enforcement with the output of a direct call (and the same on cortex-a53)
 S7.bti_neg      1     negative control: an indirect call to a function without a landing pad stops with SIGILL (exit 77)
-R.allowed       22    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.allowed       25    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32
@@ -192,6 +195,7 @@ S8.oorwrite     5     transforms whose chain fails first at an x4_f that writes 
 S8.oracle_data  57    x4 records of golden_n32-1024 that fail with one fadd of x4_f changed to fsub (every forward x4 record); chain fails first at x4
 S8.oracle_ref   1     copy of oracle/ref.c with one byte added: the S0 sha256 check fails
 S8.neon_static  1     copy of src/neon_static.s with one byte added: the S1 sha256 check fails
+S8.committed    1     copy of the committed kernel sources with one byte of the o source changed (a comment): the S1 comparison finds it
 S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
 S8.s4_eows      41    forward o configurations (of 48) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
 S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swapped in e_f, before a synthetic plan stops it
@@ -215,6 +219,7 @@ S8.alloc37_r2d  84    NULL plans of the 84 real 2-D runs without the aligned_all
 S8.alloc37_log  518   bionic 'aligned_alloc(' log lines on stderr without the size rounding, NDK API 37 (one per NULL plan)
 S8.alloc21      616   Bluestein, real 1-D and real 2-D runs without the size rounding at NDK API 21, equal to glibc, no log line
 S8.raw_lib      5     checks red with the raw-form x kernels in the NDK API 37 BTI build (object note, libffts.so property, exports, HIDDEN, -z force-bti link)
+S8.neon_default 2     NEON builds that override FFTS_A64_NEON_SOURCES (the scaffold build, the raw-form build) seen by the default-list check of S2
 S8.layout_b     191   complex 1-D runs (of 224) that differ from a32 with the selector forced to layout B (the plan-table dump and the layout-A spec check fail too)
 RT.gcc14        1     AArch64 cross compiler GCC 14.x
 RT.gcc14_build  2     libffts.a and libffts.so of the library under test built with GCC 14, -ffp-contract=off

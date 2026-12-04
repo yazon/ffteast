@@ -9,7 +9,7 @@
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
 #        --stages   run only these stages (comma-separated); S2, S3, S4, S5, S6, S7 and R add S0 (the references and the
-#                   tool checks), S2, S3, S4, S6 and S7 add S1 (the regenerated kernels), S5 adds S4 and S6, S2, S8 and
+#                   tool checks), S2, S3 and S4 add S1 (the checked kernel objects), S5 adds S4 and S6, S2, S8 and
 #                   RT (release tier only) add S6 and S7, S8 adds R, S3 and S4; S5 is in the full and release tiers only.
 #                   Only the expect entries of the stages that ran are checked.
 #        <work-dir> build, run and log directory; it must not lie inside a git work tree. Its subdirectories of
@@ -28,11 +28,13 @@
 #         a32   ARM32 config A: NEON static assembly, -march=armv7-a -mfpu=neon -mfloat-abi=hard -marm, static, qemu-arm
 #         a32n  a32 + patches/a32n.patch (the real-transform reference)
 #         e3    AArch64 generic C, -DDISABLE_DYNAMIC_CODE=ON -ffp-contract=off, static, qemu-aarch64 -cpu cortex-a53
-#   S1  kernel regeneration (preview; the generated kernels are not committed yet): tools/neon64/regen.sh of the work
-#       tree with its default include directory src/ writes the three AArch64 kernel sources into the work directory,
-#       each checker reports EQUIVALENT, and each source equals its pinned sha256 (REGEN_SHA below); the .text of each
-#       kernel object, assembled without branch protection, has its pinned size and sha256 (TEXT_SHA); the generators'
-#       source src/neon_static.s has its pinned sha256
+#   S1  the committed kernels src/neon64_static_{e,o,x}.S ("the S1 kernels" below; every later stage uses them):
+#       tools/neon64/regen.sh of the work tree with its default include directory src/ regenerates the three AArch64
+#       kernel sources into the work directory, each checker reports EQUIVALENT, and each source equals its pinned
+#       sha256 (REGEN_SHA below); each committed source equals the regenerated one byte for byte (cmp), and each
+#       checker reports EQUIVALENT on the committed source itself; the .text of each committed kernel, assembled without
+#       branch protection, has its pinned size and sha256 (TEXT_SHA); the generators' source src/neon_static.s has its
+#       pinned sha256
 #   S2  static checks of the AArch64 objects of the library under test (glibc) and of the NDK builds (static and shared
 #       libraries): no fused multiply-add, no FPCR/FPSR access, no x18 in the NDK objects; the compiler warnings of
 #       these builds are within the pinned sets (lib.sh) and they have no linker warning; each shared library exports
@@ -46,13 +48,14 @@
 #       v0-v7 and v16-v23, no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c landing pad exactly when
 #       the object carries the BTI note); the instruction scan of lib.sh on the six objects; each source selects only
 #       ".arch armv8-a" and assembles with -march=armv8-a, so GNU as accepted only Armv8.0-A instructions (with FP and
-#       AdvSIMD). The NEON builds of the S1 kernels (S6 and S7; full tier also the BTI builds): nm of libffts.a finds
-#       the ten kernels defined in neon64_static_{e,o,x}.S.o and nothing of oracle/ref.c or the scaffold; the two kernel
-#       scans on the kernel objects CMake built (GCC, the NDK's clang), and their .text without branch protection equal
-#       to the S1 pins; the instruction scan, the warning sets; every shared library of a NEON build exports exactly the
-#       API, and libffts.so and ffts_test have a non-executable stack. Full tier: the guards stop the build: the
-#       AArch64 configure with each refused floating-point flag (CMake FATAL_ERROR), and the #error of ffts.c under
-#       -ffast-math, under -fno-signed-zeros and without DYNAMIC_DISABLED
+#       AdvSIMD). The NEON builds of the S1 kernels (S6 and S7; full tier also the BTI builds): each configured the
+#       default FFTS_A64_NEON_SOURCES (no override) and compiled the three kernel objects from src/ of the work tree;
+#       nm of libffts.a finds the ten kernels defined in neon64_static_{e,o,x}.S.o and nothing of oracle/ref.c or the
+#       scaffold; the two kernel scans on the kernel objects CMake built (GCC, the NDK's clang), and their .text without
+#       branch protection equal to the S1 pins; the instruction scan, the warning sets; every shared library of a NEON
+#       build exports exactly the API, and libffts.so and ffts_test have a non-executable stack. Full tier: the guards
+#       stop the build: the AArch64 configure with each refused floating-point flag (CMake FATAL_ERROR), and the #error
+#       of ffts.c under -ffast-math, under -fno-signed-zeros and without DYNAMIC_DISABLED
 #   S3  the per-pass kernel oracle (oracle/): oracle/gen_golden.sh regenerates the golden vectors from b22d839 on ARM32
 #       and they must equal oracle/SHA256SUMS (else exit 3; nothing is compared). g1_check, with the S1 kernels as
 #       provider "port" and every port call through the ABI and FPCR canary (canary64.S), under qemu-aarch64 -cpu
@@ -87,13 +90,12 @@
 #       1-D = a32n, real 1-D and 2-D = e3; every check clean; the shared library gives the static hash file; the
 #       numeric error bound; in place = out of place (N <= 16, Bluestein, real 1-D, complex 2-D; also on a32 and e3);
 #       full tier: every out-of-place run again with the buffers 4 and 16 bytes after a 64-byte boundary, and the
-#       install smoke test. The same end-to-end checks on the NEON builds (-DENABLE_NEON=ON, the test-only override
-#       FFTS_A64_NEON_SOURCES): kern, the S1 kernels (every tier), and scaf, scaffold/ref_kernels.c with oracle/ref.c
-#       (full tier). Full tier, for each NEON build: the plan-table dump of lut/lutdump.c equals a32's byte for byte
-#       (a32's equals its pinned sha256, else exit 3), lut/lutspec.c finds layout A in every plan, oracle/g1_gen.c with
-#       ld --wrap on the ten kernels writes the four files of oracle/SHA256SUMS without a footprint violation, and
-#       oracle/g1_e2e.c equals the last golden pass. INFO: the default kernel list with -DENABLE_NEON=ON stops at
-#       configure ("Cannot find source file"), intended while the kernel sources are not committed
+#       install smoke test. The same end-to-end checks on the NEON builds (-DENABLE_NEON=ON): kern, the S1 kernels
+#       through the default kernel list FFTS_A64_NEON_SOURCES (every tier), and scaf, scaffold/ref_kernels.c with
+#       oracle/ref.c through the test-only override of that list (full tier). Full tier, for each NEON build: the
+#       plan-table dump of lut/lutdump.c equals a32's byte for byte (a32's equals its pinned sha256, else exit 3),
+#       lut/lutspec.c finds layout A in every plan, oracle/g1_gen.c with ld --wrap on the ten kernels writes the four
+#       files of oracle/SHA256SUMS without a footprint violation, and oracle/g1_e2e.c equals the last golden pass
 #   S7  Android: the work tree configured with the NDK r30 toolchain file, default options and the shared library on
 #       (arm64-v8a; API 37, full tier also API 21): libffts.a, libffts.so and ffts_test build, linked with
 #       -Wl,--fatal-warnings and without a linker warning. Full tier: the harness linked statically against bionic
@@ -130,6 +132,7 @@
 #       scans in copies of the S1 kernels (among them a fused op, an FPCR access, a missing bti c landing pad and a
 #       symbol that is not hidden), an Armv8.1 instruction and an Armv8.1 directive, a changed instruction (.text of
 #       S1, and the data checks of S3), a changed byte in copies of oracle/ref.c (S0) and src/neon_static.s (S1), a
+#       changed byte in a copy of a committed kernel source (S1's comparison with the regenerated source), a
 #       plan offset changed by 8 (the plan-field cross-check of S2), and kernels that write d9, set FPCR.FZ (S2 scan
 #       and canary), read past their region (iso: fault, named) and write past it (chain: blamed on that call). The
 #       union harnesses, on small dumps of their own: an o kernel that loads eo_ws for oe_ws (data, through the
@@ -143,17 +146,19 @@
 #       -ffp-contract=off (GCC's default contraction), and the work tree without the aligned_alloc size rounding on
 #       Android: NULL plans and bionic log lines at API 37, none at API 21. The mutants (mutants/; quick tier: the
 #       subset marked quick): each defect of mutants/mutants.txt, an anchored edit of an S1 kernel source, assembled and
-#       judged, with S1's comparison with the pinned sources left out, by the symbolic checker of S1, the static checks
-#       of S2, the oracle of S3 on golden_n32-1024 and golden_big (the mutated source's kinds as provider port) and the
-#       union harness at base offset 64 B and in its special-value mode, on dumps of its own (N, n <= 2^13, x4 with 16
-#       repetitions; the same in every tier): every verdict equals its pin in mutants/verdicts.txt; the null controls
-#       (unmutated kernels) pass every stage, the equivalent rewrite every semantic check; a mutant whose anchor matches
-#       no line or two lines is refused, and a refused mutant fails its pins. The x kernels in the raw form (lib.sh
-#       rawform: the same instructions without src/neon64_asm.h), assembled with branch protection: no GNU property
-#       note, symbols not hidden (static_check_x48.py). Full tier: the raw form linked into the NDK API 37 build with
-#       branch protection: the object note, the libffts.so property, the export check and HIDDEN go red, and -z
-#       force-bti refuses the link; the layout selector forced to B on AArch64 with NEON in a copy of the work tree:
-#       the plan-table dump differs from a32's, lut/lutspec.c fails, complex 1-D differs from a32
+#       judged, with S1's comparisons with the pinned and the regenerated sources left out, by the symbolic checker of
+#       S1, the static checks of S2, the oracle of S3 on golden_n32-1024 and golden_big (the mutated source's kinds as
+#       provider port) and the union harness at base offset 64 B and in its special-value mode, on dumps of its own
+#       (N, n <= 2^13, x4 with 16 repetitions; the same in every tier): every verdict equals its pin in
+#       mutants/verdicts.txt; the null controls (unmutated kernels) pass every stage, the equivalent rewrite every
+#       semantic check; a mutant whose anchor matches no line or two lines is refused, and a refused mutant fails its
+#       pins. The x kernels in the raw form (lib.sh rawform: the same instructions without src/neon64_asm.h),
+#       assembled with branch protection: no GNU property note, symbols not hidden (static_check_x48.py). Full tier: the
+#       raw form linked into the NDK API 37 build with branch protection: the object note, the libffts.so property,
+#       the export check and HIDDEN go red, and -z force-bti refuses the link; the default-list check of S2 goes red on
+#       the two NEON builds that override FFTS_A64_NEON_SOURCES (scaf and the raw-form build); the layout selector
+#       forced to B on AArch64 with NEON in a copy of the work tree: the plan-table dump differs from a32's,
+#       lut/lutspec.c fails, complex 1-D differs from a32
 #   RT  release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test built with GCC 14 for AArch64 (-ffp-contract=off, no fused instruction) and its end
 #       to end against the same references as S6; CMake 4 configures the library under test, ARM32 config A, the
@@ -219,7 +224,7 @@ else
     case $sel in *" S2 "* | *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
     case $sel in *" S8 "*) sel="$sel R S3 S4 " ;; esac
     case $sel in *" S5 "*) sel="$sel S4 S6 " ;; esac
-    case $sel in *" S2 "* | *" S3 "* | *" S4 "* | *" S6 "* | *" S7 "*) sel="$sel S1 " ;; esac
+    case $sel in *" S2 "* | *" S3 "* | *" S4 "*) sel="$sel S1 " ;; esac
     case $sel in *" S2 "* | *" S3 "* | *" S4 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
     STAGES=
     for s in $ALL_STAGES; do case $sel in *" $s "*) STAGES="$STAGES $s" ;; esac; done
@@ -398,21 +403,62 @@ scan_eo() {
 }
 # scan_x <object> <log>: tools/neon64/static_check_x48.py of the work tree on an x-kernel object; returns its status
 scan_x() { python3 -I -B "$WORK/src/b/tools/neon64/static_check_x48.py" "$1" > "$2" 2>&1; }
+# the S1 kernels: the committed kernel sources src/neon64_static_{e,o,x}.S, in the copy of the work tree
+KSRC=$WORK/src/b/src
+# kern_cmp <dir>: <dir>/neon64_static_{e,o,x}.S against the sources that S1 regenerated, byte for byte (cmp); prints
+# the number of identical sources, then "; <e|o|x> differs at <first difference>" or "; <e|o|x> missing" for each other
+kern_cmp() {
+    local k n=0 d="" a b
+    for k in e o x; do
+        a=$1/neon64_static_$k.S; b=$WORK/s1/gen/neon64_static_$k.S
+        if cmp -s "$a" "$b"; then n=$((n + 1))
+        elif [ -f "$a" ] && [ -f "$b" ]; then
+            d="$d; $k differs at $(cmp "$a" "$b" 2>&1 | sed -nE 's/.* differ: (.*)/\1/p; s/^cmp: EOF on .* after (.*)/EOF after \1/p' || true)"
+        else d="$d; $k missing"; fi
+    done
+    echo "$n$d"
+}
+# kcheck <kernel source> <e|o|x> <log>: the symbolic checker of the work tree's tools/neon64 on that source
+# (gen_dsplit.py --check-asm for e and o, check_x48.py for x) against src/neon_static.s, with the include directory src/
+# of the work tree, as regen.sh runs it; returns 0 if it exits 0 and its first line reports EQUIVALENT
+kcheck() {
+    local t=$WORK/src/b/tools/neon64 s=$WORK/src/b/src st=0
+    case $2 in
+        x) python3 -I -B "$t/check_x48.py" --src "$s/neon_static.s" --asm "$1" --include-dir "$s" --cpp gcc > "$3" 2>&1 || st=$? ;;
+        *) python3 -I -B "$t/gen_dsplit.py" --src "$s/neon_static.s" --func "$2" --check-asm "$1" --include-dir "$s" \
+               --cpp gcc > "$3" 2>&1 || st=$? ;;
+    esac
+    [ "$st" = 0 ] && head -n 1 "$3" | grep -qE "^check-asm ${1##*/} .*: EQUIVALENT "
+}
+# neon_default <build>: the build configured the default kernel list (FFTS_A64_NEON_SOURCES in its CMakeCache.txt is
+# NV_DEFAULT) and CMake compiled the three kernel objects from src/ of its source tree; prints what it found and
+# returns 0 or 1
+neon_default() {
+    local c k n=0
+    c=$(sed -n 's/^FFTS_A64_NEON_SOURCES:[A-Z]*=//p' "$WORK/b/$1/CMakeCache.txt" 2> /dev/null || true)
+    for k in e o x; do
+        if [ -f "$WORK/b/$1/CMakeFiles/ffts_static.dir/src/neon64_static_$k.S.o" ]; then n=$((n + 1)); fi
+    done
+    if [ "$c" = "$NV_DEFAULT" ]; then printf 'the default list'
+    elif [ -n "$c" ]; then printf 'a list of %s entries, not the default' "$(tr ';' '\n' <<< "$c" | grep -c .)"
+    else printf 'no list in CMakeCache.txt'; fi
+    echo ", $n of 3 kernel objects compiled from src/"
+    [ "$c" = "$NV_DEFAULT" ] && [ "$n" = 3 ]
+}
 TC64=$HERE/toolchains/aarch64-gnu.cmake
 TC32=$HERE/toolchains/arm32-gnueabihf.cmake
 EMU64="qemu-aarch64;-cpu;cortex-a53;-L;/usr/aarch64-linux-gnu"
 EMU32="qemu-arm;-L;/usr/arm-linux-gnueabihf"
 HASH=$HERE/e2e/ffts_hash.c
-# the NEON builds (S2, S5, S6, S7, S8): the work tree with -DENABLE_NEON=ON and the kernel sources given by the CMake
-# cache variable FFTS_A64_NEON_SOURCES, the test-only override of its default src/neon64_static_{e,o,x}.S: kern = the
-# three kernel sources that S1 regenerates into the work directory; scaf (full tier) = the C stand-ins
-# scaffold/ref_kernels.c and oracle/ref.c of the work tree
+# the NEON builds (S2, S5, S6, S7, S8): the work tree with -DENABLE_NEON=ON. kern = the S1 kernels through the default
+# of the CMake cache variable FFTS_A64_NEON_SOURCES (NV_DEFAULT; every tier); scaf (full tier) = the C stand-ins
+# scaffold/ref_kernels.c and oracle/ref.c of the work tree, through the test-only override of that list (NV_SCAF)
 NVARS=kern; [ "$FULL" = 0 ] || NVARS="scaf kern"
-declare -A NV_SRC=([kern]="$WORK/s1/gen/neon64_static_e.S;$WORK/s1/gen/neon64_static_o.S;$WORK/s1/gen/neon64_static_x.S"
-                   [scaf]="$WORK/src/b/tests/gate/scaffold/ref_kernels.c;$WORK/src/b/tests/gate/oracle/ref.c")
-# the kern sources with the x kernels in the raw form of S8 (lib.sh rawform: no src/neon64_asm.h, so no .hidden, no
-# landing pad and no GNU property note)
-NV_RAW="$WORK/s1/gen/neon64_static_e.S;$WORK/s1/gen/neon64_static_o.S;$WORK/s8/raw/neon64_static_x.S"
+NV_DEFAULT="src/neon64_static_e.S;src/neon64_static_o.S;src/neon64_static_x.S"
+NV_SCAF="$WORK/src/b/tests/gate/scaffold/ref_kernels.c;$WORK/src/b/tests/gate/oracle/ref.c"
+# the override of the raw-form builds of S8: the committed e and o kernels with the x kernels in the raw form (lib.sh
+# rawform: no src/neon64_asm.h, so no .hidden, no landing pad and no GNU property note)
+NV_RAW="src/neon64_static_e.S;src/neon64_static_o.S;$WORK/s8/raw/neon64_static_x.S"
 BP=-mbranch-protection=standard
 KERN10="e_f e_i o_f o_i x4_f x4_i x8_f x8_i x8_t_f x8_t_i"
 # the plan-table dump of the reference a32 (lut/lutdump.c: every table of ffts_init_1d, N = 2^5...2^20, both signs;
@@ -505,13 +551,11 @@ if on S1 || on S6 || on S7 || on R; then
         while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
         tar --null --no-recursion -T - -cf -) | tar -x -C "$WORK/src/b" || die "cannot copy the work tree"
 fi
-REGEN_PID=
 if on S1; then
     # the kernel regeneration of S1 (the copy's regen.sh, so its default include directory is the copy's src/), in the
-    # background while the builds run; the NEON builds of the regenerated kernels wait for it
+    # background while the builds run; no build uses its output, S1 compares the committed sources with it
     { st=0; bash "$WORK/src/b/tools/neon64/regen.sh" "$WORK/s1/gen" > "$WORK/log/s1_regen.txt" 2>&1 || st=$?
       echo "$st" > "$WORK/log/s1_regen.rc"; } &
-    REGEN_PID=$!
 fi
 if on S3 || { on S6 && [ "$FULL" = 1 ]; }; then
     # the golden vectors of S3 and of the full tier's S6 (gen_golden.sh builds its own a32 from b22d839), in the
@@ -591,39 +635,38 @@ if on RT; then
     BUILD_CMAKE=$CMAKE4 configure c4ndk37 "$WORK/src/b" "${NDKA[@]}" -DANDROID_PLATFORM=android-37 &
     BUILDS+=(gcc14 c4lut c4a32 c4x86 c4ndk37)
 fi
-# the NEON builds (NVARS). glibc: n<variant> (S6, static and shared); the scaffold needs no regenerated source. The
-# default kernel list with -DENABLE_NEON=ON (configure only; the sources are not committed yet). The reference e3z (S5).
+# the NEON builds (NVARS). glibc: n<variant> (S6, static and shared): nscaf through the override of the kernel list
+# (full tier), nkern with the default list (its log is read for warnings). The reference e3z (S5).
 NEON=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON -DENABLE_NEON=ON)
-if on S6 && [ "$FULL" = 1 ]; then build nscaf "$WORK/src/b" "${NEON[@]}" "-DFFTS_A64_NEON_SOURCES=${NV_SRC[scaf]}" & BUILDS+=(nscaf); fi
-if on S6; then configure ndef "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_NEON=ON & BUILDS+=(ndef); fi
+if on S6 && [ "$FULL" = 1 ]; then build nscaf "$WORK/src/b" "${NEON[@]}" "-DFFTS_A64_NEON_SOURCES=$NV_SCAF" & BUILDS+=(nscaf); fi
 if on S5; then build e3z "$WORK/src/e3z" "${E3[@]}" & BUILDS+=(e3z); fi
-# the builds of the regenerated kernels start once S1 has written them: glibc nkern (S6; its log is read for warnings),
-# the NDK builds nk<API> (S7), the BTI builds (S7, full tier: API 37, -mbranch-protection=standard on the C and ASM flags
-# (btik), and on the C flags only, linked with -z force-bti (btic)), the raw-form builds (S8, full tier: the x kernels in
-# the raw form, with branch protection (rawb) and also linked with -z force-bti (rawf)), and the layout-B copy (S8)
-if [ -n "$REGEN_PID" ]; then wait "$REGEN_PID" || true; fi
+# the other builds of the S1 kernels, all with the default kernel list: the NDK builds nk<API> (S7), the BTI builds (S7,
+# full tier: API 37, -mbranch-protection=standard on the C and ASM flags (btik), and on the C flags only, linked with
+# -z force-bti (btic)), and the layout-B copy of the work tree (S8, full tier: its own copy of the S1 kernels). The
+# raw-form builds (S8, full tier) override the list with NV_RAW: with branch protection (rawb) and also linked with
+# -z force-bti (rawf)
 if on S8; then
     mkdir -p "$WORK/s8/raw"
-    RAWN=$(rawform "$WORK/s1/gen/neon64_static_x.S" "$WORK/s8/raw/neon64_static_x.S" 2> /dev/null) || RAWN=-
+    RAWN=$(rawform "$KSRC/neon64_static_x.S" "$WORK/s8/raw/neon64_static_x.S" 2> /dev/null) || RAWN=-
 fi
-if on S6; then BUILD_JOBS=1 build nkern "$WORK/src/b" "${NEON[@]}" "-DFFTS_A64_NEON_SOURCES=${NV_SRC[kern]}" & BUILDS+=(nkern); fi
+if on S6; then BUILD_JOBS=1 build nkern "$WORK/src/b" "${NEON[@]}" & BUILDS+=(nkern); fi
 if on S7; then
     for api in $NDK_APIS; do
-        BUILD_JOBS=1 build "nk$api" "$WORK/src/b" "${NDKA[@]}" -DANDROID_PLATFORM=android-$api -DENABLE_SHARED=ON -DENABLE_NEON=ON \
-            "-DFFTS_A64_NEON_SOURCES=${NV_SRC[kern]}" & BUILDS+=("nk$api")
+        BUILD_JOBS=1 build "nk$api" "$WORK/src/b" "${NDKA[@]}" -DANDROID_PLATFORM=android-$api -DENABLE_SHARED=ON -DENABLE_NEON=ON &
+        BUILDS+=("nk$api")
     done
 fi
 NBTI=(-DANDROID_PLATFORM=android-37 -DENABLE_SHARED=ON -DENABLE_NEON=ON "-DCMAKE_C_FLAGS=$BP")
 FBTI=("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,force-bti" "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,force-bti")
 if on S7 && [ "$FULL" = 1 ]; then
-    build btik "$WORK/src/b" "${NDKA[@]}" "${NBTI[@]}" "-DCMAKE_ASM_FLAGS=$BP" "-DFFTS_A64_NEON_SOURCES=${NV_SRC[kern]}" &
-    build btic "$WORK/src/b" "${NDKA[@]}" "${NBTI[@]}" "${FBTI[@]}" "-DFFTS_A64_NEON_SOURCES=${NV_SRC[kern]}" &
+    build btik "$WORK/src/b" "${NDKA[@]}" "${NBTI[@]}" "-DCMAKE_ASM_FLAGS=$BP" &
+    build btic "$WORK/src/b" "${NDKA[@]}" "${NBTI[@]}" "${FBTI[@]}" &
     BUILDS+=(btik btic)
 fi
 if on S8 && [ "$FULL" = 1 ]; then
     build rawb "$WORK/src/b" "${NDKA[@]}" "${NBTI[@]}" "-DCMAKE_ASM_FLAGS=$BP" "-DFFTS_A64_NEON_SOURCES=$NV_RAW" &
     build rawf "$WORK/src/b" "${NDKA[@]}" "${NBTI[@]}" "-DCMAKE_ASM_FLAGS=$BP" "${FBTI[0]}" "-DFFTS_A64_NEON_SOURCES=$NV_RAW" &
-    build lutb "$WORK/src/layoutb" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_NEON=ON "-DFFTS_A64_NEON_SOURCES=${NV_SRC[kern]}" &
+    build lutb "$WORK/src/layoutb" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_NEON=ON &
     BUILDS+=(rawb rawf lutb)
 fi
 wait
@@ -646,11 +689,11 @@ if on S3; then
     esac
 fi
 if on S1; then
-    # the regenerated kernels, assembled without and with branch protection (S1 .text, S2, S3, S8)
+    # the S1 kernels (the committed sources), assembled without and with branch protection (S1 .text, S2, S3, S4, S8)
     for k in e o x; do
         for b in plain bti; do
             F=(); [ "$b" = plain ] || F=(-mbranch-protection=standard)
-            aarch64-linux-gnu-gcc "${F[@]}" -c -I"$WORK/src/b/src" "$WORK/s1/gen/neon64_static_$k.S" -o "$WORK/k/$k.$b.o" \
+            aarch64-linux-gnu-gcc "${F[@]}" -c -I"$WORK/src/b/src" "$KSRC/neon64_static_$k.S" -o "$WORK/k/$k.$b.o" \
                 > "$WORK/log/k.$k.$b.log" 2>&1 || rm -f "$WORK/k/$k.$b.o"
         done
     done
@@ -682,7 +725,7 @@ if on S8; then
              "oorwrite|neon_static_x4_f|insert|add x9, x0, #128;st1 {v16.4s}, [x9]" \
              "text|neon_static_x4_f|subst|fadd v21.4s, v21.4s, v22.4s=>fsub v21.4s, v21.4s, v22.4s"; do
         IFS='|' read -r nm fn op ins <<< "$p"
-        if kplant "$WORK/s1/gen/neon64_static_x.S" "$WORK/s8/x_$nm.S" "$fn" "$op" "$ins" &&
+        if kplant "$KSRC/neon64_static_x.S" "$WORK/s8/x_$nm.S" "$fn" "$op" "$ins" &&
            aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$WORK/s8/x_$nm.S" -o "$WORK/s8/x_$nm.o" > "$WORK/log/s8_x_$nm.log" 2>&1; then
             g1c "g1c_$nm" "$WORK/k/e.plain.o" "$WORK/k/o.plain.o" "$WORK/s8/x_$nm.o" || true
         fi
@@ -717,7 +760,7 @@ if on S8; then
     s4plant() {   # s4plant <name> <harness o|e|x> {<function> <operation> <argument>}...: kplant applied in turn
         local nm=$1 h=$2 src dst i=0
         shift 2
-        src=$WORK/s1/gen/neon64_static_$h.S
+        src=$KSRC/neon64_static_$h.S
         while [ $# -ge 3 ]; do
             i=$((i + 1)); dst=$WORK/s8/s4_$nm.$i.S
             kplant "$src" "$dst" "$1" "$2" "$3" || return 1
@@ -764,7 +807,7 @@ if on S8; then
     mprep() {   # mprep <name> <kernel source e|o|x>
         local nm=$1 f=$2 st=ok
         local -A ko=([e]="$WORK/k/e.plain.o" [o]="$WORK/k/o.plain.o" [x]="$WORK/k/x.plain.o")
-        if ! "${MUTPY[@]}" apply "$MTAB" "$nm" "$WORK/s1/gen/neon64_static_$f.S" "$WORK/m/$nm.S" > "$WORK/res/m/$nm.apply.txt" 2>&1; then
+        if ! "${MUTPY[@]}" apply "$MTAB" "$nm" "$KSRC/neon64_static_$f.S" "$WORK/m/$nm.S" > "$WORK/res/m/$nm.apply.txt" 2>&1; then
             st=refused
         elif ! aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$WORK/m/$nm.S" -o "$WORK/m/$nm.o" > "$WORK/res/m/$nm.as.txt" 2>&1; then
             st=noasm
@@ -1034,7 +1077,7 @@ fi
 
 # ==============================================================================================================
 if on S1; then
-    echo "== S1 kernel regeneration (preview): tools/neon64/regen.sh of the work tree, default include directory src/"
+    echo "== S1 the committed kernels: regenerated by tools/neon64/regen.sh of the work tree (default include directory src/), compared, checked"
     rc=$(cat "$WORK/log/s1_regen.rc" 2> /dev/null || echo missing)
     cut -c1-160 "$WORK/log/s1_regen.txt" 2> /dev/null | indent || true
     r=$(cd "$WORK/s1/gen" 2> /dev/null && printf '%s\n' "$REGEN_SHA" | sha256sum --check --strict 2>&1) || true
@@ -1046,12 +1089,23 @@ if on S1; then
     done
     check S1.regen "$n" "regen.sh (exit $rc) wrote the e, o and x kernel sources with the include directory src/ of the work tree; $n of 3 are EQUIVALENT by their checker and equal their pinned sha256" \
         bash -c "[ '$rc' = 0 ] && [ $n = 3 ]"
+    # committed = regenerated: the committed sources equal the regenerated ones byte for byte, and the checkers report
+    # EQUIVALENT on the committed sources themselves
+    r=$(kern_cmp "$KSRC"); n=${r%%;*}
+    check S1.committed "$n" "the committed kernel sources src/neon64_static_{e,o,x}.S equal the sources regen.sh wrote, byte for byte (cmp): $n of 3${r#"$n"}" \
+        [ "$n" = 3 ]
+    n=0; d=""
+    for k in e o x; do
+        if kcheck "$KSRC/neon64_static_$k.S" "$k" "$WORK/log/s1_check_$k.txt"; then n=$((n + 1)); else d="$d; $k: $(head -n 1 "$WORK/log/s1_check_$k.txt" 2> /dev/null | cut -c1-120)"; fi
+    done
+    check S1.committed_check "$n" "the symbolic checkers of tools/neon64 on the committed sources themselves (gen_dsplit.py --check-asm for e and o, check_x48.py for x; src/neon_static.s, include directory src/): $n of 3 EQUIVALENT${d}" \
+        [ "$n" = 3 ]
     n=0; d=""
     for k in e o x; do
         r=$(text_ok "$WORK/k/$k.plain.o" "$k") && n=$((n + 1))
         d="$d; $k: $r"
     done
-    check S1.text "$n" "the .text of the kernel objects (aarch64-linux-gnu-gcc -c without branch protection, objcopy -O binary -j .text) has its pinned size and sha256 ($n of 3)${d}" \
+    check S1.text "$n" "the .text of the committed kernels' objects (aarch64-linux-gnu-gcc -c without branch protection, objcopy -O binary -j .text) has its pinned size and sha256 ($n of 3)${d}" \
         [ "$n" = 3 ]
     h=$(sha256sum < "$WORK/src/b/src/neon_static.s" 2> /dev/null | cut -c1-64 || true)
     check S1.neon_static 1 "the generators' source src/neon_static.s has sha256 ${h:0:16}..., pinned ${NEON_STATIC_SHA:0:16}..." \
@@ -1129,7 +1183,7 @@ if on S2; then
         d="$d; $cc, branch protection $bp: exit $s, $nn property note(s), $np BTI+PAC, $ns .note.gnu.property section(s), first instruction '$i0'"
     done
     verdict S2.bti_note "$n" "$st" "a stub kernel source with #include \"neon64_asm.h\" and one ffts_a64_func/ffts_a64_endfunc pair, assembled: the GNU property note (AArch64 feature: BTI, PAC) and a 'bti c' landing pad with -mbranch-protection=standard, neither without it${d}"
-    # the kernels regenerated by S1, assembled without and with -mbranch-protection=standard
+    # the S1 kernels (the committed sources), assembled without and with -mbranch-protection=standard
     plan_offsets aarch64-linux-gnu-gcc "$WORK/src/b/src" > "$WORK/s2/plan_offsets.txt"
     poffs() { awk -v want=" $1 " 'index(want, " " $1 " ") { print $2 }' "$WORK/s2/plan_offsets.txt" | sort -n | tr '\n' ' ' | sed 's/ $//'; }
     pe=$(poffs "$PLAN_E"); po=$(poffs "$PLAN_O"); nf=$(grep -c . "$WORK/s2/plan_offsets.txt" || true)
@@ -1155,15 +1209,23 @@ if on S2; then
         bash -c "[ $s = 0 ] && [ '$nk' = 6 ] && [ '$fk' = 0 ] && [ '$ck' = 0 ] && [ '$xk' = 0 ]"
     st=0; n=0; d=""
     for k in e o x; do
-        if arch_ok "$WORK/s1/gen/neon64_static_$k.S" "$WORK/src/b/src" "$WORK/log/s2_arch.$k.log"; then n=$((n + 1)); else st=1; fi
+        if arch_ok "$KSRC/neon64_static_$k.S" "$WORK/src/b/src" "$WORK/log/s2_arch.$k.log"; then n=$((n + 1)); else st=1; fi
         d="$d; $k: $(grep '^architecture directives:' "$WORK/log/s2_arch.$k.log" 2> /dev/null | sed 's/^architecture directives: //')"
     done
     verdict S2.kern_armv80 "$n" "$st" "Armv8.0-A vocabulary: each kernel source, preprocessed, selects '.arch armv8-a' and no other .arch, .arch_extension or .cpu, and assembles with -march=armv8-a, so GNU as accepted only Armv8.0-A instructions with its default extensions FP and AdvSIMD (S3 also runs them under qemu-aarch64 -cpu cortex-a53)${d}"
-    # the NEON builds of the regenerated kernels as CMake built them: glibc nkern (GCC), the NDK builds nk<API> (clang),
-    # and in the full tier the BTI builds btik and btic (S7) and the scaffold build nscaf (S6)
+    # the NEON builds of the S1 kernels as CMake built them: glibc nkern (GCC), the NDK builds nk<API> (clang), and in
+    # the full tier the BTI builds btik and btic (S7) and the scaffold build nscaf (S6)
     NB=(nkern); for a in $NDK_APIS; do NB+=("nk$a"); done
     NBX=("${NB[@]}"); [ "$FULL" = 0 ] || NBX+=(btik)
     NSO=("${NB[@]}"); [ "$FULL" = 0 ] || NSO=(nscaf "${NB[@]}" btik btic)
+    # what ships: every NEON build of the S1 kernels configured the default kernel list, without the override
+    ND=("${NB[@]}"); [ "$FULL" = 0 ] || ND+=(btik btic)
+    st=0; n=0; d=""
+    for b in "${ND[@]}"; do
+        if r=$(neon_default "$b"); then n=$((n + 1)); else st=1; fi
+        d="$d; $b: $r"
+    done
+    verdict S2.neon_default "$n" "$st" "the NEON builds of the S1 kernels configured with FFTS_A64_NEON_SOURCES at its default, $NV_DEFAULT (no override), and CMake compiled their kernel objects from src/ of the work tree: $n of ${#ND[@]}${d}"
     st=0; n=0; d=""
     for b in "${NB[@]}"; do
         r=$(aarch64-linux-gnu-nm -A "$WORK/b/$b/libffts.a" 2> /dev/null || true)
@@ -1172,7 +1234,7 @@ if on S2; then
         [ "$nd" = 10 ] && [ "$nr" = 0 ] || st=1
         n=$((n + nd)); d="$d; $b: $nd, $nr scaffold or ref.c symbol(s)"
     done
-    verdict S2.neon_nm "$n" "$st" "nm of libffts.a of each NEON build of the regenerated kernels: the ten neon_static_* defined (T) in neon64_static_{e,o,x}.S.o, no symbol of oracle/ref.c or of the scaffold${d}"
+    verdict S2.neon_nm "$n" "$st" "nm of libffts.a of each NEON build of the S1 kernels: the ten neon_static_* defined (T) in neon64_static_{e,o,x}.S.o, no symbol of oracle/ref.c or of the scaffold${d}"
     # the kernel scans of S2 and the .text pins of S1 on the kernel objects CMake built (GCC, the NDK's clang)
     st=0; n=0; d=""; s=0; nt=0; dt=""
     for b in "${NBX[@]}"; do
@@ -1365,7 +1427,7 @@ if on S5; then
         n=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r")
         verdict "S5.$id" "${n:--}" "$st" "-s -f $f (special-value patterns s0-s6, the harness sets the FPCR, F check on), every kind: the library under test's hash file == e3's byte for byte: $r"
     done
-    # the NEON build of the regenerated kernels against e3z (e3 with the zero signs of the assembly kernels), under the
+    # the NEON build of the S1 kernels against e3z (e3 with the zero signs of the assembly kernels), under the
     # same FPCR; under FPCR = 0 both canonicalise NaNs (-z): NaN payloads have no independent reference. Every kind but
     # the in-place pow2 N >= 32 (unsupported; the NEON build gives other results there by design)
     for m in 0:s0:fpcr0:' -z' fzdn:sz:fzdn:; do
@@ -1376,7 +1438,7 @@ if on S5; then
         r=$(cmph "$WORK/res/e3z_$x.txt" "$WORK/res/kern_$x.txt" $KIND11 2>&1) || st=1
         cmp -s "$WORK/res/e3z_$x.txt" "$WORK/res/kern_$x.txt" || st=1
         n=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r")
-        verdict "S5.neon_$id" "${n:--}" "$st" "-s -f $f$z (special-value patterns s0-s6, the harness sets the FPCR, F check on), every kind but the unsupported in-place pow2 N >= 32: the NEON build of the regenerated kernels (nkern) gives e3z's hash file byte for byte: $r"
+        verdict "S5.neon_$id" "${n:--}" "$st" "-s -f $f$z (special-value patterns s0-s6, the harness sets the FPCR, F check on), every kind but the unsupported in-place pow2 N >= 32: the NEON build of the S1 kernels (nkern) gives e3z's hash file byte for byte: $r"
     done
     info "S5: the library under test under FPCR = 0 against FZ|DN (the special values depend on the mode): $(cmph "$WORK/res/lut_s0.txt" "$WORK/res/lut_sz.txt" $KIND12 2>&1 | cut -c1-160 || true)"
     info "S5 evaluation: $(since "$t")"
@@ -1434,10 +1496,6 @@ if on S6; then
     fi
     # --- the NEON builds: -DENABLE_NEON=ON with the kernel sources of FFTS_A64_NEON_SOURCES (NVARS)
     echo "== S6 end to end: the NEON builds (${NVARS// /, }) against the references"
-    rc=$(cat "$WORK/log/ndef.cfgrc" 2> /dev/null || echo missing)
-    nf=$(grep -c 'Cannot find source file' "$WORK/log/ndef.cfg" 2> /dev/null || true)
-    ff=$(awk '/Cannot find source file/ { f = 1; next } f && NF { print $1; exit }' "$WORK/log/ndef.cfg" 2> /dev/null || true)
-    info "the default kernel list with -DENABLE_NEON=ON (its sources are not committed yet, so this stop is intended): configure exit $rc, $nf 'Cannot find source file' message(s), the first for ${ff:-none}"
     if [ "$FULL" = 1 ]; then
         # the plan-table dump of a32 against its pin: reference drift stops the gate here, before anything is compared
         read -r lb ls <<< "$LUT_PIN"
@@ -1455,8 +1513,8 @@ if on S6; then
     fi
     for v in $NVARS; do
         b=n$v
-        case $v in kern) ko="neon64_static_e.S.o neon64_static_o.S.o neon64_static_x.S.o"; vd="the regenerated kernels" ;;
-                   *) ko="ref_kernels.c.o ref.c.o"; vd="the C stand-ins scaffold/ref_kernels.c and oracle/ref.c" ;; esac
+        case $v in kern) ko="neon64_static_e.S.o neon64_static_o.S.o neon64_static_x.S.o"; vd="its default, the S1 kernels src/neon64_static_{e,o,x}.S" ;;
+                   *) ko="ref_kernels.c.o ref.c.o"; vd="the C stand-ins scaffold/ref_kernels.c and oracle/ref.c (test-only override)" ;; esac
         nb=0; [ -f "$WORK/b/$b/libffts.a" ] && nb=$((nb + 1)); [ -f "$WORK/b/$b/libffts.so" ] && nb=$((nb + 1))
         st=0; { built "$b" && [ $nb = 2 ]; } || st=1
         verdict "S6.$v.build" 2 "$st" "the work tree with -DENABLE_NEON=ON and FFTS_A64_NEON_SOURCES = $vd (-DENABLE_SHARED=ON): $nb of libffts.a and libffts.so built"
@@ -1581,15 +1639,15 @@ if on S7; then
             verdict "S7.bionic$api" "${n:--}" "$st" "the harness linked statically against bionic (NDK API $api, libffts.a of S7) under qemu-aarch64 -cpu cortex-a53, the eight out-of-place kinds == the glibc library under test: $r; $nl 'aligned_alloc(' line(s) on stderr"
         done
     fi
-    # --- the NEON builds of the regenerated kernels with the NDK (nk<API>), and in the full tier the BTI builds
-    echo "== S7 Android: NDK r30 NEON builds of the regenerated kernels"
+    # --- the NEON builds of the S1 kernels with the NDK (nk<API>), and in the full tier the BTI builds
+    echo "== S7 Android: NDK r30 NEON builds of the committed kernels"
     st=0; d=""
     for api in $NDK_APIS; do
         read -r wo wa <<< "$(cmake_warnings "$WORK/log/nk$api.cfg")"
         grep -q '^-- Generating done' "$WORK/log/nk$api.cfg" 2> /dev/null && [ "$wo" = 0 ] && [ "$wa" = 1 ] || st=1
         d="$d, API $api: the AArch64 dynamic-code warning $wa time(s), $wo other CMake warning(s)"
     done
-    verdict S7.neon_configure "$(wc -w <<< "$NDK_APIS")" "$st" "configure with the NDK toolchain file, arm64-v8a, -DENABLE_SHARED=ON, -DENABLE_NEON=ON and the regenerated kernels in FFTS_A64_NEON_SOURCES: generated, no CMake warning but the AArch64 one${d}"
+    verdict S7.neon_configure "$(wc -w <<< "$NDK_APIS")" "$st" "configure with the NDK toolchain file, arm64-v8a, -DENABLE_SHARED=ON and -DENABLE_NEON=ON (the S1 kernels, the default FFTS_A64_NEON_SOURCES): generated, no CMake warning but the AArch64 one${d}"
     st=0; d=""; n=0
     for api in $NDK_APIS; do
         bd=$WORK/b/nk$api
@@ -1633,7 +1691,7 @@ if on S7; then
             n=$((n + a))
             d="$d; $b: exit $(cat "$WORK/log/$b.rc" 2> /dev/null), $a of libffts.a, libffts.so and ffts_test, $BP $na time(s) in the ASM flags, $nc copy message(s) of CMakeLists.txt, -z force-bti in $ff and --fatal-warnings in $fw of the 2 links, $lw linker warning(s)"
         done
-        verdict S7.bti_build "$n" "$st" "the BTI builds (NDK API 37, the regenerated kernels): btik with $BP on the C and ASM flags; btic with it on the C flags only, copied to the ASM flags by CMakeLists.txt and linked with -Wl,-z,force-bti${d}"
+        verdict S7.bti_build "$n" "$st" "the BTI builds (NDK API 37, the S1 kernels): btik with $BP on the C and ASM flags; btic with it on the C flags only, copied to the ASM flags by CMakeLists.txt and linked with -Wl,-z,force-bti${d}"
         st=0; n=0; d=""; np=0; dp=""
         for b in btik btic; do
             o=$WORK/s7/kobj/$b
@@ -1918,7 +1976,7 @@ if on S8; then
             p=$WORK/s8/k_${set}_$nm
             F=(); [ "$bld" = plain ] || F=(-mbranch-protection=standard)
             s=0
-            if kplant "$WORK/s1/gen/neon64_static_$src.S" "$p.S" "$fn" "$op" "$arg" &&
+            if kplant "$KSRC/neon64_static_$src.S" "$p.S" "$fn" "$op" "$arg" &&
                aarch64-linux-gnu-gcc "${F[@]}" -c -I"$WORK/src/b/src" "$p.S" -o "$p.o" > "$p.as.log" 2>&1; then
                 if [ "$set" = eo ]; then scan_eo "$p.o" e "$p.log" || s=$?; else scan_x "$p.o" "$p.log" || s=$?; fi
                 if [ "$s" = 1 ] && grep -qF -- "$msg" "$p.log"; then n=$((n + 1)); else st=1; d="$d; $nm: exit $s, '$msg' not reported"; fi
@@ -1930,9 +1988,9 @@ if on S8; then
         esac
     done
     # Armv8.0-A vocabulary: an Armv8.1 instruction (sqrdmlah, FEAT_RDM) and an Armv8.1 directive
-    s1=0; kplant "$WORK/s1/gen/neon64_static_x.S" "$WORK/s8/x_rdm.S" neon_static_x4_f insert 'sqrdmlah v0.4s, v1.4s, v2.4s' || s1=9
+    s1=0; kplant "$KSRC/neon64_static_x.S" "$WORK/s8/x_rdm.S" neon_static_x4_f insert 'sqrdmlah v0.4s, v1.4s, v2.4s' || s1=9
     [ "$s1" = 9 ] || { arch_ok "$WORK/s8/x_rdm.S" "$WORK/src/b/src" "$WORK/log/s8_arch_rdm.log" || s1=$?; }
-    s2=0; kplant "$WORK/s1/gen/neon64_static_x.S" "$WORK/s8/x_arch.S" neon_static_x4_f insert '.arch armv8.1-a' || s2=9
+    s2=0; kplant "$KSRC/neon64_static_x.S" "$WORK/s8/x_arch.S" neon_static_x4_f insert '.arch armv8.1-a' || s2=9
     [ "$s2" = 9 ] || { arch_ok "$WORK/s8/x_arch.S" "$WORK/src/b/src" "$WORK/log/s8_arch_dir.log" || s2=$?; }
     m1=$(grep -c 'selected processor does not support' "$WORK/log/s8_arch_rdm.log" 2> /dev/null || true)
     m2=$(grep '^architecture directives:' "$WORK/log/s8_arch_dir.log" 2> /dev/null | sed 's/^architecture directives: //' || true)
@@ -1963,6 +2021,15 @@ if on S8; then
     h=$(sha256sum < "$WORK/s8/pins/neon_static.s" | cut -c1-64)
     check S8.neon_static 1 "src/neon_static.s with one byte added: sha256 ${h:0:16}..., the S1 check against ${NEON_STATIC_SHA:0:16}... fails" \
         [ "$h" != "$NEON_STATIC_SHA" ]
+    # committed = regenerated (S1): a copy of the committed kernel sources with one byte of the o source changed, in its
+    # first line (a comment, which neither the checkers nor the .text pins see)
+    mkdir -p "$WORK/s8/pins/kern"
+    cp "$KSRC"/neon64_static_{e,o,x}.S "$WORK/s8/pins/kern/"
+    sed -i '1s/Clause$/ClausE/' "$WORK/s8/pins/kern/neon64_static_o.S"
+    nb=$({ cmp -l "$KSRC/neon64_static_o.S" "$WORK/s8/pins/kern/neon64_static_o.S" 2> /dev/null || true; } | wc -l)
+    r=$(kern_cmp "$WORK/s8/pins/kern"); n=${r%%;*}
+    check S8.committed 1 "a copy of the committed kernel sources with $nb byte of neon64_static_o.S changed: the S1 comparison with the regenerated sources finds $n of 3 identical${r#"$n"}" \
+        bash -c "[ '$nb' = 1 ] && [ '$n' = 2 ] && [[ \"\$1\" == '; o differs at '*', line 1' ]]" _ "${r#"$n"}"
     plan_plus8 FFTS_PLAN_EO_WS < "$WORK/src/b/src/ffts_asm_offsets.h" > "$WORK/s8/pins/src/ffts_asm_offsets.h"
     pe=$(plan_offsets aarch64-linux-gnu-gcc "$WORK/s8/pins/src" | awk -v want=" $PLAN_E " 'index(want, " " $1 " ") { print $2 }' | sort -n | tr '\n' ' ' | sed 's/ $//')
     check S8.kern_plan 1 "FFTS_PLAN_EO_WS changed by 8 in a copy of src/ffts_asm_offsets.h: the e plan fields lie at $pe, the S2 cross-check against $PLAN_E_OFFS fails" \
@@ -2011,7 +2078,7 @@ if on S8; then
         bash -c "[ '$(wrc c_o)' = 0 ] && [ '$rc' = 1 ] && [ -n '$nf' ] && [ '$nf' -gt 0 ] && [ '$nff' = '$nf' ] && [ '$nfi' = 0 ] && [ '$ndz' = 0 ] && ! grep -q '^SIGSEGV' '$f.txt'"
     # e with i0 and i1 swapped: real e plans have i0 == i1 (V0 passes), the synthetic plans (V1 i1 = 0, V2 i0 != i1) fail
     f=$S4C/c_e.i0i1; rc=$(crc c_e.i0i1)
-    nch=$(diff "$WORK/s1/gen/neon64_static_e.S" "$WORK/s8/s4_i0i1.S" 2> /dev/null | grep -c '^>' || true)
+    nch=$(diff "$KSRC/neon64_static_e.S" "$WORK/s8/s4_i0i1.S" 2> /dev/null | grep -c '^>' || true)
     nv0=$(grep -cE '^N=.* V0 .* ok$' "$f.txt" 2> /dev/null || true); nv0f=$(grep -cE '^N=.* V0 .* FAIL$' "$f.txt" 2> /dev/null || true)
     nsf=$(grep -cE '^N=.* V[12] .* FAIL$' "$f.txt" 2> /dev/null || true)
     sg=$(grep -m 1 '^SIGSEGV' "$f.txt" 2> /dev/null || true)
@@ -2096,8 +2163,8 @@ if on S8; then
     # a refused mutant is judged "refused" in every stage, which differs from its pins
     mkdir -p "$WORK/s8/mut"
     st=0; d=""
-    kplant "$WORK/s1/gen/neon64_static_o.S" "$WORK/s8/mut/drift.S" neon_static_o_i subst 'fmul v10.2s, v2.2s, v17.2s=>fmul v10.2s, v2.2s, v18.2s' || st=1
-    kplant "$WORK/s1/gen/neon64_static_o.S" "$WORK/s8/mut/twice.S" neon_static_o_i insert 'fmul v10.2s, v2.2s, v17.2s // 474: a second copy of the anchored line' || st=1
+    kplant "$KSRC/neon64_static_o.S" "$WORK/s8/mut/drift.S" neon_static_o_i subst 'fmul v10.2s, v2.2s, v17.2s=>fmul v10.2s, v2.2s, v18.2s' || st=1
+    kplant "$KSRC/neon64_static_o.S" "$WORK/s8/mut/twice.S" neon_static_o_i insert 'fmul v10.2s, v2.2s, v17.2s // 474: a second copy of the anchored line' || st=1
     for p in drift:0 twice:2; do
         s=0; r=$("${MUTPY[@]}" apply "$MTAB" o01 "$WORK/s8/mut/${p%%:*}.S" "$WORK/s8/mut/${p%%:*}.out.S" 2>&1) || s=$?
         [ "$s" = 1 ] && grep -q "matches ${p#*:} lines, not exactly one" <<< "$r" && [ ! -e "$WORK/s8/mut/${p%%:*}.out.S" ] || st=1
@@ -2211,8 +2278,18 @@ if on S8; then
         d="$d; -z force-bti link: exit $rf, $(grep -c . <<< "$fl") object(s) refused$(grep -q 'neon64_static_x\.S\.o' <<< "$fl" && echo ' (neon64_static_x.S.o)')"
         check S8.raw_lib "$n" "the NDK API 37 build with $BP and the x kernels in the raw form (rawb, exit $(cat "$WORK/log/rawb.rc" 2> /dev/null)), and the same linked with -Wl,-z,force-bti (rawf): $n of 5 checks red${d}" \
             bash -c "[ $s = 0 ] && [ $n = 5 ]"
-        # the twiddle-table selector forced to layout B (a copy of the work tree; the NEON build of the regenerated
-        # kernels): the plan-table dump differs from a32's, the layout-A spec check fails, the complex 1-D results differ
+        # the default-list check of S2.neon_default on the two NEON builds that override FFTS_A64_NEON_SOURCES: the
+        # scaffold build (S6) and the raw-form build rawb; each must go red (a build without CMakeCache.txt does not count)
+        n=0; d=""
+        for b in nscaf rawb; do
+            s=0; r=$(neon_default "$b") || s=1
+            if [ "$s" = 1 ] && [ -f "$WORK/b/$b/CMakeCache.txt" ]; then n=$((n + 1)); fi
+            d="$d; $b: $r"
+        done
+        check S8.neon_default "$n" "the default-list check of S2 on the builds that override FFTS_A64_NEON_SOURCES (nscaf: the C stand-ins; rawb: the raw-form x kernels): $n of 2 red${d}" \
+            [ "$n" = 2 ]
+        # the twiddle-table selector forced to layout B (a copy of the work tree; the NEON build of its own copy of the
+        # S1 kernels): the plan-table dump differs from a32's, the layout-A spec check fails, the complex 1-D results differ
         rl=$(cat "$WORK/res/x/lutb_lut.rc" 2> /dev/null || echo missing); rs=$(cat "$WORK/res/x/lutb_spec.rc" 2> /dev/null || echo missing)
         ls=$(tail -n 1 "$WORK/res/x/lutb_spec.txt" 2> /dev/null || true)
         nm=$(sed -nE 's/.*, ([0-9]+) mismatches$/\1/p' <<< "$ls")
@@ -2221,7 +2298,7 @@ if on S8; then
         sr=0; runs_done lutb_s c1d > /dev/null || sr=1
         s1=0; r=$(cmph "$WORK/ref/a32.txt" "$WORK/res/lutb_s.txt" c1d 2>&1) || s1=$?
         a=$(sed -nE 's|^([0-9]+)/([0-9]+) identical.*|\1 \2|p' <<< "$r"); nd=$({ read -r x y <<< "$a"; echo $((y - x)); } 2> /dev/null || echo -)
-        check S8.layout_b "$nd" "the selector forced to layout B on AArch64 with HAVE_NEON ($PLANT_LAYOUTB line changed in a copy of src/ffts_internal.h), the NEON build of the regenerated kernels (exit $(cat "$WORK/log/lutb.rc" 2> /dev/null)): the plan-table dump (exit $rl) ${dl:-is equal to the dump of a32}; lut/lutspec.c exit $rs, '$ls'; complex 1-D against a32 exits $s1: ${r%%;*}" \
+        check S8.layout_b "$nd" "the selector forced to layout B on AArch64 with HAVE_NEON ($PLANT_LAYOUTB line changed in a copy of src/ffts_internal.h), the NEON build of the copy with the default kernel list (exit $(cat "$WORK/log/lutb.rc" 2> /dev/null)): the plan-table dump (exit $rl) ${dl:-is equal to the dump of a32}; lut/lutspec.c exit $rs, '$ls'; complex 1-D against a32 exits $s1: ${r%%;*}" \
             bash -c "[ '$PLANT_LAYOUTB' = 1 ] && [ '$rl' = 0 ] && [ -n \"\$1\" ] && [ '$rs' = 1 ] && [ -n '$nm' ] && [ '$nm' -gt 0 ] && [ $sr = 0 ] && [ $s1 = 1 ] && [ '$nd' -gt 0 ]" _ "$dl"
     fi
     info "S8 evaluation: $(since "$t")"

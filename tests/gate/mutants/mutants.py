@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
-"""mutants.py - the planted kernel defects of gate stage S8: applies the mutants of mutants.txt to the kernel sources
-that tools/neon64/regen.sh writes into the work directory, and judges each mutant's stage results against the verdicts
-pinned in verdicts.txt. run_gate.sh drives it; it never edits a committed file.
+"""mutants.py - the planted kernel defects of gate stage S8: applies the mutants of mutants.txt to copies of the
+committed kernel sources src/neon64_static_{e,o,x}.S in the gate's work directory, and judges each mutant's stage
+results against the verdicts pinned in verdicts.txt. run_gate.sh drives it; it never edits a file of the repository.
 
 usage:
   mutants.py list <mutants.txt> quick|full

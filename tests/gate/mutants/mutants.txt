@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
 #
-# mutants.txt - the planted kernel defects of gate stage S8 (applied by mutants.py to the kernel sources that
-# tools/neon64/regen.sh writes into the work directory; never to a committed file).
+# mutants.txt - the planted kernel defects of gate stage S8 (applied by mutants.py to copies of the committed kernel
+# sources src/neon64_static_{e,o,x}.S in the gate's work directory; never to a file of the repository).
 #
 # A mutant is one header line followed by its edit lines, fields separated by '|' (blanks around a field are ignored):
 #   header: <name> | <kernel source e|o|x> | <tier quick|full> | <kind mutant|equivalent|null> | <description>
