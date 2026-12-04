@@ -319,6 +319,18 @@ run_oracle() {
     echo "$st" > "res/s3/$name.rc"
 }
 
+# run_mut "<name>|<binary>|<arguments>": one AArch64 process of the S8 mutants (mutants/: the oracle or a union
+# harness linked with a mutated kernel) under qemu-aarch64 -cpu cortex-a53, from the work directory, with the time
+# limit MUT_TIMEOUT (status 124 when it expires); output in $WORK/res/m/<name>.{txt,err,rc}. Exported for xargs.
+run_mut() {
+    local name bin args st=0
+    IFS='|' read -r name bin args <<< "$1"
+    cd "$WORK" || return 1
+    # shellcheck disable=SC2086
+    { timeout "$MUT_TIMEOUT" qemu-aarch64 -cpu cortex-a53 "$bin" $args > "res/m/$name.txt" 2> "res/m/$name.err" || st=$?; } 2> /dev/null
+    echo "$st" > "res/m/$name.rc"
+}
+
 # run_s4 "<name>|<writer>|<writer arguments>|<label>:<checker>:<base offset>[:<mode>] ...": one job of the union
 # harnesses (S4, and their special-value mode s5 for S5) or of their S8 controls, from the work directory. The ARM32
 # writer runs under qemu-arm and writes the dump s4/<name>.bin; then every checker reads it under qemu-aarch64 -cpu

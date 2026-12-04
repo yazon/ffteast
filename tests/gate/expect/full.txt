@@ -149,6 +149,13 @@ S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swappe
 S8.s4_align     3     base offsets of an x4_f that rounds its data pointer down to 16 B: passes at 64 and 16, every forward x4 fails at 4
 S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9 (e_f, o_f, x4_f) in every forward configuration
 S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16
+S8.mut_o       4     mutants of the o kernel (every mutant of mutants/mutants.txt), each with exactly its pinned verdicts in C, S2, S3 (small, big), S4 and S5
+S8.mut_e       25    mutants of the e kernel, each with exactly its pinned verdicts
+S8.mut_x       18    mutants of the x4, x8 and x8_t kernels, each with exactly its pinned verdicts
+S8.mut_lib     4     four more mutants of the x kernels, each with exactly its pinned verdicts
+S8.mut_equiv   1     the equivalent rewrite of an x4_f load: passes C, S3, S4 and S5; refused by the static scan, as pinned
+S8.mut_null    3     the unmutated e, o and x kernels through the mutant driver: every stage passes
+S8.mut_anchor  3     mutant driver controls: an anchor matching no line and one matching two lines are refused; a refused mutant fails its pins
 S8.s5_fpcr0     163   special-value configurations of the small S4 control dumps (o, e, x) whose FZ|DN check fails when it runs under FPCR = 0
 S8.s5_raw       76    configurations of the small S4 control dumps whose FPCR = 0 check fails without NaN canonicalisation (exactly those it canonicalises)
 S8.contract     2     comparisons that go red without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
