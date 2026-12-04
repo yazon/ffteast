@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -35,7 +40,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ffts_transpose.h"
 #include "ffts_internal.h"
 
-#ifdef HAVE_NEON
+#if defined(HAVE_NEON) && defined(__arm__)
 #include "neon.h"
 #include <arm_neon.h>
 #elif HAVE_SSE2
@@ -47,7 +52,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 void
 ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
 {
-#ifdef HAVE_NEON
+#if defined(HAVE_NEON) && defined(__arm__)
 #if 0
     neon_transpose4(in, out, w, h);
 #else

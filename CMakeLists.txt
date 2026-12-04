@@ -49,6 +49,14 @@ option(ENABLE_STATIC
   "Enable building a static library." ON
 )
 
+# AArch64 static NEON kernel sources (used with ENABLE_NEON on AArch64). Override only for test scaffolding.
+set(FFTS_A64_NEON_SOURCES
+  src/neon64_static_e.S
+  src/neon64_static_o.S
+  src/neon64_static_x.S
+  CACHE STRING "AArch64 static NEON kernel sources"
+)
+
 include(CheckCSourceCompiles)
 include(CheckCSourceRuns)
 include(CheckFunctionExists)
@@ -431,6 +439,20 @@ if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffp-contract=off")
 endif(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 
+# Branch protection, AArch64 only: the kernel sources (.S) get their BTI landing pads and GNU property note from
+# -mbranch-protection, which reaches the C compiles only. Copy it to the ASM flags when they have none, so that a build
+# with branch protection in the C flags alone keeps the BTI/PAC marking of the library and of programs linked with it.
+if(FFTS_TARGET_AARCH64)
+  string(TOUPPER "${CMAKE_BUILD_TYPE}" FFTS_BUILD_TYPE_UC)
+  string(REGEX MATCHALL "-mbranch-protection=[^ ]+" FFTS_C_BRANCH_PROTECTION
+    "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FFTS_BUILD_TYPE_UC}}")
+  if(FFTS_C_BRANCH_PROTECTION AND NOT "${CMAKE_ASM_FLAGS} ${CMAKE_ASM_FLAGS_${FFTS_BUILD_TYPE_UC}}" MATCHES "-mbranch-protection=")
+    list(GET FFTS_C_BRANCH_PROTECTION -1 FFTS_C_BRANCH_PROTECTION)
+    set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} ${FFTS_C_BRANCH_PROTECTION}")
+    message(STATUS "FFTS: ${FFTS_C_BRANCH_PROTECTION} copied from the C flags to the ASM flags")
+  endif()
+endif(FFTS_TARGET_AARCH64)
+
 include_directories(include)
 include_directories(src)
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
@@ -463,15 +485,21 @@ set(FFTS_SOURCES
 )
 
 if(ENABLE_NEON)
-  list(APPEND FFTS_SOURCES
-    src/neon.s
-  )
-
-  if(DISABLE_DYNAMIC_CODE)
+  if(FFTS_TARGET_AARCH64)
     list(APPEND FFTS_SOURCES
-      src/neon_static.s
+      ${FFTS_A64_NEON_SOURCES}
     )
-  endif(DISABLE_DYNAMIC_CODE)
+  else()
+    list(APPEND FFTS_SOURCES
+      src/neon.s
+    )
+
+    if(DISABLE_DYNAMIC_CODE)
+      list(APPEND FFTS_SOURCES
+        src/neon_static.s
+      )
+    endif(DISABLE_DYNAMIC_CODE)
+  endif(FFTS_TARGET_AARCH64)
 
   add_definitions(-DHAVE_NEON)
 elseif(ENABLE_VFP)

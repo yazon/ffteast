@@ -83,7 +83,7 @@ S6.ip_a32       784   in-place runs equal to out of place on the reference a32
 S6.ip_e3        784   in-place runs equal to out of place on the reference e3
 S7.configure    1     NDK r30 configure of the work tree, default options and the shared library, API 37, with only the AArch64 dynamic-code warning
 S7.build        3     NDK API 37 build products (libffts.a, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
-R.allowed       19    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.allowed       22    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32

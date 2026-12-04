@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -36,6 +41,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "ffts.h"
 
+#if defined(__arm__)
+/* A32 only: JIT templates (src/neon.s) and transposes */
 void neon_x4(float *, size_t, float *);
 void neon_x8(float *, size_t, float *);
 void neon_x8_t(float *, size_t, float *);
@@ -47,7 +54,9 @@ void neon_end();
 
 void neon_transpose4(uint64_t *in, uint64_t *out, int w, int h); 
 void neon_transpose8(uint64_t *in, uint64_t *out, int w, int h); 
+#endif
 
+/* Static kernels: src/neon_static.s (ARM32) or the AArch64 kernels, same C signatures */
 void neon_static_e_f(ffts_plan_t*, const void*, void*);
 void neon_static_o_f(ffts_plan_t*, const void*, void*);
 void neon_static_x4_f(float*, const float*);
