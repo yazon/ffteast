@@ -116,7 +116,14 @@
 #       differences from ARM32) and so that the FPCR = 0 check compares without NaN canonicalisation (it fails in
 #       exactly the configurations the unchanged checker canonicalises); the library under test built without CMake's
 #       -ffp-contract=off (GCC's default contraction), and the work tree without the aligned_alloc size rounding on
-#       Android: NULL plans and bionic log lines at API 37, none at API 21
+#       Android: NULL plans and bionic log lines at API 37, none at API 21. The mutants (mutants/; quick tier: the
+#       subset marked quick): each defect of mutants/mutants.txt, an anchored edit of an S1 kernel source, assembled and
+#       judged, with S1's comparison with the pinned sources left out, by the symbolic checker of S1, the static checks
+#       of S2, the oracle of S3 on golden_n32-1024 and golden_big (the mutated source's kinds as provider port) and the
+#       union harness at base offset 64 B and in its special-value mode, on dumps of its own (N, n <= 2^13, x4 with 16
+#       repetitions; the same in every tier): every verdict equals its pin in mutants/verdicts.txt; the null controls
+#       (unmutated kernels) pass every stage, the equivalent rewrite every semantic check; a mutant whose anchor matches
+#       no line or two lines is refused, and a refused mutant fails its pins
 #   RT  release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test built with GCC 14 for AArch64 (-ffp-contract=off, no fused instruction) and its end
 #       to end against the same references as S6; CMake 4 configures the library under test, ARM32 config A, the
@@ -126,11 +133,11 @@
 # and, in the release tier, GCC 14 and CMake 4; a failed reference build; a usage error), 3 reference drift (a
 # reference hash file or a golden file differs from its pin).
 # Environment: GATE_JOBS (parallel harness processes, default nproc), GATE_JOB_TIMEOUT (seconds per harness process,
-# default 1800); ANDROID_NDK_ROOT or ANDROID_NDK_HOME (the NDK directory; otherwise ndk/30.0.16248370 under
-# ANDROID_HOME or ANDROID_SDK_ROOT); release tier: GATE_GCC14 (default aarch64-linux-gnu-gcc-14), GATE_CMAKE4 (the
-# CMake 4 executable; required). Host: x86-64 Linux with the Ubuntu 24.04 cross toolchains, qemu-user, cmake,
-# python3, pkg-config, and the Android NDK r30; the full tier runs an x86-64 -march=haswell build, so its host needs
-# AVX2 and FMA.
+# default 1800), GATE_MUTANT_TIMEOUT (seconds per process of a mutant, default 300); ANDROID_NDK_ROOT or
+# ANDROID_NDK_HOME (the NDK directory; otherwise ndk/30.0.16248370 under ANDROID_HOME or ANDROID_SDK_ROOT); release
+# tier: GATE_GCC14 (default aarch64-linux-gnu-gcc-14), GATE_CMAKE4 (the CMake 4 executable; required). Host: x86-64
+# Linux with the Ubuntu 24.04 cross toolchains, qemu-user, cmake, python3, pkg-config, and the Android NDK r30; the
+# full tier runs an x86-64 -march=haswell build, so its host needs AVX2 and FMA.
 set -euo pipefail
 export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
 umask 022
@@ -202,17 +209,18 @@ if [ "$(git -C "$anc" rev-parse --is-inside-work-tree 2>/dev/null || true)" = tr
 fi
 mkdir -p "$WORK" || die "cannot create $WORK"
 cd "$WORK"
-for d in src b h res ref log stage s1 s2 s3 s4 s8 rt h-selftest g k; do rm -rf "${WORK:?}/$d"; done
-mkdir -p src b h res/s3 res/s4 ref log s1 s2 s3 s4 s8 rt k
+for d in src b h res ref log stage s1 s2 s3 s4 s8 rt h-selftest g k m; do rm -rf "${WORK:?}/$d"; done
+mkdir -p src b h res/s3 res/s4 res/m ref log s1 s2 s3 s4 s8 rt k m
 RECORD=$WORK/criteria.txt
 : > "$RECORD"
 ulimit -c 0
 NPROC=$(nproc 2>/dev/null || echo 4)
 JOBS=${GATE_JOBS:-$NPROC}
 JOB_TIMEOUT=${GATE_JOB_TIMEOUT:-1800}
+MUT_TIMEOUT=${GATE_MUTANT_TIMEOUT:-300}
 BUILD_JOBS=4
-export WORK JOB_TIMEOUT
-export -f run_job run_oracle run_s4
+export WORK JOB_TIMEOUT MUT_TIMEOUT
+export -f run_job run_oracle run_s4 run_mut
 T0=$(date +%s)
 since() { echo "$(( $(date +%s) - $1 )) s"; }
 
@@ -299,6 +307,16 @@ declare -A S4_CARGS=([o]=7 [e]=8 [x]="6 6 4")
 S5_OFF=64
 # the checks of the special-value mode (S5): name, FPCR as the harness reports it
 S5_CHECKS="fzdn:03000000 dn0:00000000 rm:00800000"
+# the mutants of S8 (mutants/mutants.txt; quick tier: the subset marked quick). Every mutant runs on the same data in
+# every tier, so its pinned verdicts (mutants/verdicts.txt) hold in each: the union harnesses on dumps of their own
+# (writer arguments M_ARGS: N, n <= 2^13, x4 with 16 repetitions) at base offset 64 B, the oracle on golden_n32-1024 and
+# golden_big. The mutated kernel source's kinds are the oracle's port provider (M_KINDS), every other kind is ref.
+declare -A M_ARGS=([o]=13 [e]=13 [x]="13 13 16")
+declare -A M_KINDS=([o]=o=port [e]=e=port [x]=x4=port,x8=port,x8t=port)
+MTIER=quick; [ "$FULL" = 0 ] || MTIER=full
+MUTPY=(python3 -I -B "$HERE/mutants/mutants.py")
+MTAB=$HERE/mutants/mutants.txt
+MVER=$HERE/mutants/verdicts.txt
 # the plan fields each leaf kernel loads (S2), and their byte offsets as pinned for the AArch64 plan
 PLAN_E="offsets eo_ws ee_ws i0 i1 N"; PLAN_E_OFFS="0 24 32 56 64 80"
 PLAN_O="offsets oe_ws ee_ws i0 i1 N"; PLAN_O_OFFS="0 16 32 56 64 80"
@@ -638,6 +656,50 @@ if on S8 && [ "$FULL" = 1 ]; then
         xh64 "xh_s5_raw_$h" "$h" "$WORK/k/$h.plain.o" -DXH_PLANT_RAW || true
     done
 fi
+MLIST=
+if on S8; then
+    # the mutants of S8 (mutants/): each mutant of the tier applied to its S1 kernel source (mutants.py apply), assembled,
+    # and linked into g1_check (with the S1 objects of the other kernel sources) and into its union harness; the C
+    # objects of both are compiled once, like the oracle. res/m/<name>.prep: ok, refused (an anchor did not match),
+    # noasm (it did not assemble) or err (not linked); a mutant that is not ok is judged so in every stage
+    MLIST=$("${MUTPY[@]}" list "$MTAB" "$MTIER" 2> "$WORK/log/m_list.txt") || die "mutants/mutants.txt: $(head -n 1 "$WORK/log/m_list.txt")"
+    mkdir -p "$WORK/m/obj" "$WORK/h/m"
+    for f in g1_check g1v g1_model kut_ref kut_port ref; do
+        aarch64-linux-gnu-gcc "${OCF[@]}" -DKUT_PORT -c "$ORC/$f.c" -o "$WORK/m/obj/$f.o" >> "$WORK/log/m_obj.txt" 2>&1 ||
+            die "cannot compile oracle/$f.c for the mutants (log/m_obj.txt)"
+    done
+    for h in $S4_HARN; do
+        aarch64-linux-gnu-gcc "${OCF[@]}" -c "$KRN/${S4_SRC[$h]}.c" -o "$WORK/m/obj/${S4_SRC[$h]}.o" >> "$WORK/log/m_obj.txt" 2>&1 ||
+            die "cannot compile kernels/${S4_SRC[$h]}.c for the mutants (log/m_obj.txt)"
+    done
+    mprep() {   # mprep <name> <kernel source e|o|x>
+        local nm=$1 f=$2 st=ok
+        local -A ko=([e]="$WORK/k/e.plain.o" [o]="$WORK/k/o.plain.o" [x]="$WORK/k/x.plain.o")
+        if ! "${MUTPY[@]}" apply "$MTAB" "$nm" "$WORK/s1/gen/neon64_static_$f.S" "$WORK/m/$nm.S" > "$WORK/res/m/$nm.apply.txt" 2>&1; then
+            st=refused
+        elif ! aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$WORK/m/$nm.S" -o "$WORK/m/$nm.o" > "$WORK/res/m/$nm.as.txt" 2>&1; then
+            st=noasm
+        else
+            ko[$f]=$WORK/m/$nm.o
+            { aarch64-linux-gnu-gcc "$WORK"/m/obj/{g1_check,g1v,g1_model,kut_ref,kut_port,ref}.o "$WORK/k/canary64.o" "${ko[e]}" \
+                  "${ko[o]}" "${ko[x]}" -static -o "$WORK/h/m/g1c_$nm" &&
+              aarch64-linux-gnu-gcc "$WORK/m/obj/${S4_SRC[$f]}.o" "$WORK/m/obj/ref.o" "$WORK/k/canary64.o" "$WORK/m/$nm.o" -static \
+                  -o "$WORK/h/m/xh_$nm"; } > "$WORK/res/m/$nm.link.txt" 2>&1 || st=err
+        fi
+        echo "$st" > "$WORK/res/m/$nm.prep"
+    }
+    while read -r nm f _; do mprep "$nm" "$f" & done <<< "$MLIST"
+    wait
+    # the union harnesses' dumps of the mutants (writer arguments M_ARGS), written before the harness runs read them
+    for h in $S4_HARN; do
+        { st=0
+          # shellcheck disable=SC2086
+          timeout "$JOB_TIMEOUT" qemu-arm "$WORK/h/xh_${h}32" "$WORK/s4/m_$h.bin" ${M_ARGS[$h]} > "$WORK/res/m/dump_$h.txt" 2>&1 || st=$?
+          echo "$st" > "$WORK/res/m/dump_$h.rc"; } &
+    done
+    wait
+    info "S8 mutants ($MTIER tier): $(grep -c . <<< "$MLIST") prepared: $(cat "$WORK"/res/m/*.prep 2> /dev/null | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }'); dumps of the union harnesses: exit $(cat "$WORK"/res/m/dump_{o,e,x}.rc 2> /dev/null | tr '\n' ' ')"
+fi
 
 # harness binaries
 hl() {   # hl <name> <compiler and flags...>: link e2e/ffts_hash.c; log in log/link.<name>
@@ -761,9 +823,20 @@ fi
         fi
         if on RT; then echo "gcc14|q64|h/gcc14|-e|$k"; fi
     done
+    if on S8; then
+        # the mutants (lines "M|...", lib.sh run_mut), short, last: the oracle on golden_n32-1024 and golden_big, the
+        # union harness at base offset 64 B and its special-value mode
+        while read -r nm f _; do
+            [ -n "$nm" ] && [ "$(cat "$WORK/res/m/$nm.prep" 2> /dev/null)" = ok ] || continue
+            echo "M|$nm.s3s|h/m/g1c_$nm|-m both -k ${M_KINDS[$f]} g/${S3_GOLDEN[small]}"
+            echo "M|$nm.s3b|h/m/g1c_$nm|-m both -k ${M_KINDS[$f]} g/${S3_GOLDEN[big]}"
+            echo "M|$nm.s4|h/m/xh_$nm|s4/m_$f.bin 64"
+            echo "M|$nm.s5|h/m/xh_$nm|s4/m_$f.bin 64 s5"
+        done <<< "$MLIST"
+    fi
 } > "$WORK/jobs.txt"
 t=$(date +%s)
-xargs -P "$JOBS" -I{} bash -c 'case $1 in O\|*) run_oracle "${1#O|}" ;; S4\|*) run_s4 "${1#S4|}" ;; *) run_job "$1" ;; esac' _ {} < "$WORK/jobs.txt" || true
+xargs -P "$JOBS" -I{} bash -c 'case $1 in O\|*) run_oracle "${1#O|}" ;; S4\|*) run_s4 "${1#S4|}" ;; M\|*) run_mut "${1#M|}" ;; *) run_job "$1" ;; esac' _ {} < "$WORK/jobs.txt" || true
 info "harness runs: $(wc -l < "$WORK/jobs.txt") processes, $(since "$t")"
 fi
 
@@ -1214,6 +1287,8 @@ fi
 if on S8; then
     echo "== S8 negative controls (each planted defect must turn its check red)"
     t=$(date +%s)
+    # the plan offsets of the e/o kernel scan (S2 writes them; written here when S2 did not run)
+    [ -f "$WORK/s2/plan_offsets.txt" ] || plan_offsets aarch64-linux-gnu-gcc "$WORK/src/b/src" > "$WORK/s2/plan_offsets.txt"
     # a changed byte in a reference hash file: --check-refs exits 3; the unchanged copy exits 0
     mkdir -p "$WORK/s8/refs" "$WORK/s8/refs_ok"
     cp "$WORK"/ref/*.txt "$WORK/s8/refs/"; cp "$WORK"/ref/*.txt "$WORK/s8/refs_ok/"
@@ -1495,6 +1570,59 @@ if on S8; then
     fl=$(grep -m 1 '^  FAIL x4 ' "$f.txt" 2> /dev/null || true)
     check S8.s4_guard 2 "the x4 kernel writing 16 bytes past its data (forward), the x harness (writer exit $(wrc c_x)): base offset 64 B exit $r1, ${sg:-no SIGSEGV line}; base offset 16 B exit $r2, ${nf:-?} failing of ${nfw:-?} forward x4 configurations, ${nm:-?} with bytes changed outside the buffers and no data difference${fl:+, first: ${fl#  }}" \
         bash -c "[ '$(wrc c_x)' = 0 ] && [ '$r1' = 139 ] && [[ \"\$1\" == 'SIGSEGV at '*' region=data_L0_end during: x4 n=16 fwd P0 T0 rep 0' ]] && [ '$r2' = 1 ] && [ -n '$nf' ] && [ '$nf' -gt 0 ] && [ '$nf' = '$nfw' ] && [ '$nm' = '$nf' ] && ! grep -q '^SIGSEGV' '$f.txt'" _ "$sg"
+    # --- the mutants (mutants/), each judged with S1's comparison with the pinned sources left out: the symbolic
+    # checker of S1 (C) and the static checks of S2 here, the oracle of S3 (golden_n32-1024, golden_big) and the union
+    # harness at base offset 64 B (S4) and in its special-value mode (S5) from the harness runs; mutants.py classifies the
+    # results and compares them with the pinned verdicts of mutants/verdicts.txt
+    MR=$WORK/res/m
+    while read -r nm f _; do
+        [ -n "$nm" ] && [ "$(cat "$MR/$nm.prep" 2> /dev/null)" = ok ] || continue
+        s=0
+        case $f in
+            x) python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --src "$WORK/src/b/src/neon_static.s" --asm "$WORK/m/$nm.S" \
+                   --include-dir "$WORK/src/b/src" --cpp gcc > "$MR/$nm.c.txt" 2>&1 || s=$? ;;
+            *) python3 -I -B "$WORK/src/b/tools/neon64/gen_dsplit.py" --src "$WORK/src/b/src/neon_static.s" --func "$f" \
+                   --check-asm "$WORK/m/$nm.S" --include-dir "$WORK/src/b/src" --cpp gcc > "$MR/$nm.c.txt" 2>&1 || s=$? ;;
+        esac
+        echo "$s" > "$MR/$nm.c.rc"
+        s=0
+        case $f in x) scan_x "$WORK/m/$nm.o" "$MR/$nm.s2k.txt" || s=$? ;; *) scan_eo "$WORK/m/$nm.o" "$f" "$MR/$nm.s2k.txt" || s=$? ;; esac
+        echo "$s" > "$MR/$nm.s2k.rc"
+        s2_scan aarch64-linux-gnu-objdump "$WORK/m/$nm.o" > "$MR/$nm.s2i.txt" || true
+        s=0; arch_ok "$WORK/m/$nm.S" "$WORK/src/b/src" "$MR/$nm.s2a.txt" || s=$?
+        echo "$s" > "$MR/$nm.s2a.rc"
+    done <<< "$MLIST"
+    sj=0; "${MUTPY[@]}" judge "$MTAB" "$MVER" "$MR" "$MTIER" > "$WORK/log/s8_mutants.txt" 2>&1 || sj=$?
+    grep -v '^FAMILY ' "$WORK/log/s8_mutants.txt" | sed 's/^MUT //' | indent
+    for c in "o:the o kernel" "e:the e kernel" "x:the x4, x8 and x8_t kernels" \
+             "lib:four more defects of the x kernels" \
+             "equiv:the equivalent rewrite (every semantic check passes; the static scan refuses the form)" \
+             "null:the unmutated kernels through the same driver (every stage passes)"; do
+        fam=${c%%:*}
+        read -r a n <<< "$(awk -v f="$fam" '$1 == "FAMILY" && $2 == f { print $3, $4 }' "$WORK/log/s8_mutants.txt")"
+        check "S8.mut_$fam" "${n:--}" "mutants/ ($MTIER tier), $(cut -d: -f2- <<< "$c"): ${a:-?} of ${n:-?} give exactly their pinned verdicts in C, S2, S3 (golden_n32-1024, golden_big), S4 and S5 (judge exit $sj)" \
+            bash -c "[ -n '$n' ] && [ '$a' = '$n' ] && ! grep -qE '^MUT [^ ]+ $fam [^ ]+ DIFF' '$WORK/log/s8_mutants.txt'"
+    done
+    # the driver's own controls: an anchor that no longer matches (the anchored instruction changed in a copy of the S1 o
+    # source, as a generator change would) and an anchor that matches twice (the anchored line duplicated) are refused;
+    # a refused mutant is judged "refused" in every stage, which differs from its pins
+    mkdir -p "$WORK/s8/mut"
+    st=0; d=""
+    kplant "$WORK/s1/gen/neon64_static_o.S" "$WORK/s8/mut/drift.S" neon_static_o_i subst 'fmul v10.2s, v2.2s, v17.2s=>fmul v10.2s, v2.2s, v18.2s' || st=1
+    kplant "$WORK/s1/gen/neon64_static_o.S" "$WORK/s8/mut/twice.S" neon_static_o_i insert 'fmul v10.2s, v2.2s, v17.2s // 474: a second copy of the anchored line' || st=1
+    for p in drift:0 twice:2; do
+        s=0; r=$("${MUTPY[@]}" apply "$MTAB" o01 "$WORK/s8/mut/${p%%:*}.S" "$WORK/s8/mut/${p%%:*}.out.S" 2>&1) || s=$?
+        [ "$s" = 1 ] && grep -q "matches ${p#*:} lines, not exactly one" <<< "$r" && [ ! -e "$WORK/s8/mut/${p%%:*}.out.S" ] || st=1
+        d="$d; anchor ${p%%:*}: exit $s, ${r:0:140}"
+    done
+    cp -rs "$MR" "$WORK/s8/mut/res"
+    rm -f "$WORK/s8/mut/res/o01.prep"; echo refused > "$WORK/s8/mut/res/o01.prep"
+    s=0; "${MUTPY[@]}" judge "$MTAB" "$MVER" "$WORK/s8/mut/res" "$MTIER" > "$WORK/s8/mut/judge.txt" 2>&1 || s=$?
+    l=$(grep '^MUT o01 ' "$WORK/s8/mut/judge.txt" || true)
+    nd=$(grep -c '^MUT .* DIFF ' "$WORK/s8/mut/judge.txt" || true)
+    [ "$s" = 1 ] && [ "$nd" = 1 ] && [[ $l == 'MUT o01 o mutant DIFF C=refused S2=refused '* ]] || st=1
+    d="$d; o01 refused: judge exit $s, $nd mutant(s) differ: ${l:0:100}"
+    verdict S8.mut_anchor 3 "$st" "mutants.py refuses a mutant whose anchor matches no line or two lines, and judges a refused mutant 'refused' in every stage${d}"
     if [ "$FULL" = 1 ]; then
         # --- the special-value mode (S5), on the small dumps of the S4 controls: the unchanged checker passes every
         # check; the FZ|DN check run under FPCR = 0 must fail with words that differ from ARM32 both as NaN payloads (the
