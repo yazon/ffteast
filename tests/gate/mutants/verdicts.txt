@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# verdicts.txt - the pinned verdicts of the mutants of mutants.txt (gate stage S8): one line per mutant, one verdict
+# per stage that judges it, in the vocabulary of mutants.py. C: the symbolic checker of S1; S2: the static checks;
+# S3s, S3b: the per-pass oracle on golden_n32-1024 and golden_big; S4: the union harness at base offset 64 B; S5: its
+# special-value mode. A verdict that differs from its pin fails the gate, in either direction. A deliberate change
+# re-pins with "mutants.py judge ... --actual", and the diff of this file is reviewed.
+# name C          S2           S3s                           S3b                                S4                     S5
+o00    pass       pass         pass                          pass                               pass                   pass
+e00    pass       pass         pass                          pass                               pass                   pass
+x00    pass       pass         pass                          pass                               pass                   pass
+o01    red        pass         pass                          pass                               fail:73:d              fail:fzdn=14,dn0=14,rm=29
+o02    red:simerr pass         crash:iso                     crash:iso                          crash:in_L0_end        crash:in_L0_end
+o03    red        red:scan     crash:iso                     crash:iso                          crash:plan_poison_page crash:plan_poison_page
+o04    red        pass         fail:o=3,chain=3              fail:o=6,chain=6                   fail:101:d             fail:fzdn=19,dn0=19,rm=37
+e01    red        red:scan     crash:iso                     crash:iso                          fail:131:d             fail:fzdn=20,dn0=20,rm=53
+e02    red        red:scan     fail:e=3,chain=3              fail:e=6,chain=6                   fail:132:d             fail:fzdn=21,dn0=21,rm=53
+e03    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:148:d             fail:fzdn=35,dn0=35,rm=57
+e04    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:146:d             fail:fzdn=35,dn0=35,rm=54
+e05    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:134:d             fail:fzdn=21,dn0=21,rm=56
+e06    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:133:d             fail:fzdn=19,dn0=19,rm=57
+e07    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:148:d             fail:fzdn=36,dn0=36,rm=56
+e08    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:119:d             fail:fzdn=19,dn0=19,rm=46
+e09    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:122:d             fail:fzdn=20,dn0=20,rm=45
+e10    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:123:d             fail:fzdn=15,dn0=15,rm=53
+e11    red        pass         crash:iso                     crash:iso                          crash:unmapped         crash:unmapped
+e12    red        pass         crash:iso                     crash:iso                          crash:unmapped         crash:unmapped
+e13    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:117:d             fail:fzdn=28,dn0=28,rm=44
+e14    red        pass         pass                          pass                               crash:in_L0_end        crash:in_L0_end
+e15    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:108:d             fail:fzdn=14,dn0=14,rm=42
+e16    red        pass         crash:iso                     crash:iso                          crash:eo_ws_L0_end     crash:eo_ws_L0_end
+e17    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:116:d             fail:fzdn=21,dn0=21,rm=45
+e18    red        red:scan     fail:canary=9                 fail:canary=18                     fail:152:c             fail:fzdn=38,dn0=38,rm=57
+e19    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:136:d             fail:fzdn=28,dn0=28,rm=53
+e20    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:127:d             fail:fzdn=18,dn0=18,rm=53
+e21    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:131:d             fail:fzdn=18,dn0=18,rm=56
+e22    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:129:d             fail:fzdn=17,dn0=17,rm=55
+e23    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:149:d             fail:fzdn=36,dn0=36,rm=56
+e24    red        pass         pass                          pass                               fail:20:d              fail:fzdn=12,rm=28
+e25    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:131:d             fail:fzdn=21,dn0=21,rm=53
+x01    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=287:d          fail:fzdn=71,dn0=71,rm=108
+x02    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=288:d          fail:fzdn=72,dn0=72,rm=108
+x03    red        pass         fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=284:d        fail:fzdn=68,dn0=68,rm=108
+x04    red        red:scan     fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=287:d          fail:fzdn=71,dn0=71,rm=108
+x05    red        red:scan     fail:x4=57,chain=5            fail:x4=3642,chain=11              fail:x4=506:d          fail:fzdn=122,dn0=122,rm=192
+x06    red        pass         fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=286:d        fail:fzdn=70,dn0=70,rm=108
+x07    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=286:d          fail:fzdn=70,dn0=70,rm=108
+x08    red        pass         fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=287:d        fail:fzdn=71,dn0=71,rm=108
+x09    red        red:scan     fail:x4=57,chain=5            fail:x4=3642,chain=11              fail:x4=495:d          fail:fzdn=113,dn0=113,rm=190
+x10    red        pass         crash:iso                     crash:iso                          crash:ws_L0_end        crash:ws_L0_end
+x11    red        pass         fail:x8=22,chain=3            fail:x8=1807,chain=9               fail:x8=256:d          fail:fzdn=64,dn0=64,rm=96
+x12    red        pass         fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=288:d        fail:fzdn=72,dn0=72,rm=108
+x13    red        red:scan     fail:canary=171               fail:canary=10926                  fail:x4=512:c          fail:fzdn=128,dn0=128,rm=192
+x14    red        red:scan+isa fail:canary=144               fail:canary=10872                  fail:x8=288:c          fail:fzdn=72,dn0=72,rm=108
+x15    red        red:scan+isa pass                          pass                               fail:x8=72:dc          fail:fzdn=72,rm=108
+x16    red        red:scan+isa fail:x4=57,chain=5            fail:x4=3642,chain=11              fail:x4=487:d          fail:fzdn=117,dn0=116,rm=178
+x17    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=286:d          fail:fzdn=70,dn0=70,rm=108
+x18    red        pass         crash:iso                     crash:iso                          crash:ws_L0_end        crash:ws_L0_end
+eq1    pass       red:scan     pass                          pass                               pass                   pass
+lib01  red        red:scan     fail:x8=48,chain=4,canary=144 fail:x8=3624,chain=10,canary=10872 fail:x8=288:dc         fail:fzdn=72,dn0=72,rm=108
+lib02  red        pass         pass                          pass                               pass                   pass
+lib03  red        red:scan     fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=270:d        fail:fzdn=63,dn0=63,rm=102
+lib04  red        pass         fail:x8=22,chain=3            fail:x8=1807,chain=9               fail:x8=256:d          fail:fzdn=64,dn0=64,rm=96
