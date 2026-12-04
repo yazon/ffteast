@@ -6,9 +6,10 @@
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
 # quick: H, S0, S1 (kernel regeneration, .text pins), S2 (glibc and NDK API 37, plan-layout asserts, the BTI stub, the
-# kernel scans), S3 (the kernel oracle on golden_n32-1024 and golden_big), S4 (the union harnesses at N, n <= 2^13,
-# base offsets 64, 16 and 4 B), S6 (glibc, static and shared, numeric bound, in-place kinds), S7 (NDK API 37 builds),
-# R, the cheap S8 controls (the kernel gate's among them).
+# kernel scans; the NEON builds), S3 (the kernel oracle on golden_n32-1024 and golden_big), S4 (the union harnesses at
+# N, n <= 2^13, base offsets 64, 16 and 4 B), S6 (glibc, static and shared, numeric bound, in-place kinds; the default
+# build and the NEON build of the regenerated kernels), S7 (NDK API 37 builds, default and NEON), R, the cheap S8
+# controls (the kernel gate's and the raw-form kernel object among them).
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -37,6 +38,13 @@ S2.kern_eo      4     e and o objects (without and with -mbranch-protection=stan
 S2.kern_x       2     x objects (without and with -mbranch-protection=standard) clean by static_check_x48.py
 S2.kern_scan    6     kernel objects without a fused multiply-add, an FPCR/FPSR access or an x18 use
 S2.kern_armv80  3     kernel sources that select only .arch armv8-a and assemble with -march=armv8-a
+S2.neon_nm      20    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the regenerated kernels (glibc, NDK API 37; 10 each), no ref.c or scaffold symbol
+S2.neon_kern    6     kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 37 clang; e, o, x) clean by the kernel scans
+S2.neon_text    6     the same kernel objects whose .text has the pinned size and sha256 of S1
+S2.neon_scan    24    objects of libffts.a and libffts.so of the NEON builds (glibc 12, NDK API 37 12) without fused multiply-add, FPCR/FPSR access and (NDK) x18 use
+S2.neon_warn    14    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK API 37 clang 9)
+S2.neon_dynsym  2     shared libraries of the NEON builds (glibc, NDK API 37) that export exactly the 8 API functions, no kernel
+S2.neon_stack   4     libffts.so and ffts_test of the NEON builds with a non-executable stack (GNU_STACK RW)
 S3.golden       4     golden files regenerated from b22d839 (oracle/gen_golden.sh) equal to oracle/SHA256SUMS
 S3.small.port   234   records of golden_n32-1024 bit-exact with every kind port, iso and chain, canary clean
 S3.small.chain  12    transforms of golden_n32-1024 bit-exact in chain mode, every kind port
@@ -81,8 +89,19 @@ S6.ip_r1d       252   in-place runs equal to out of place, real 1-D
 S6.ip_c2d       196   in-place runs equal to out of place, complex 2-D
 S6.ip_a32       784   in-place runs equal to out of place on the reference a32
 S6.ip_e3        784   in-place runs equal to out of place on the reference e3
+S6.kern.build   2     libffts.a and libffts.so of the NEON build of the regenerated kernels (-DENABLE_NEON=ON, FFTS_A64_NEON_SOURCES override)
+S6.kern.configure 3   kernel objects of the override in its libffts.a (no ARM32 assembly, no codegen.c, HAVE_NEON and -ffp-contract=off, the dynamic-code warning alone)
+S6.kern.runs    1196  runs of the eight out-of-place kinds on the NEON build, all checks clean
+S6.kern.a32     812   complex runs of the NEON build equal to a32
+S6.kern.a32n    252   real 1-D runs of the NEON build equal to a32n
+S6.kern.e3      336   real 1-D and 2-D runs of the NEON build equal to e3
+S6.kern.shared  1980  runs of the NEON build's shared-library harness, byte-identical to its static one
+S6.kern.bound   156   pattern-0 out-of-place runs of the NEON build within the numeric error bound
+S6.kern.ip      784   in-place runs of the NEON build equal to out of place (the four kinds)
 S7.configure    1     NDK r30 configure of the work tree, default options and the shared library, API 37, with only the AArch64 dynamic-code warning
 S7.build        3     NDK API 37 build products (libffts.a, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
+S7.neon_configure 1   NDK r30 configure of the NEON build of the regenerated kernels, API 37, with only the AArch64 dynamic-code warning
+S7.neon_build   3     NDK API 37 NEON build products (libffts.a with the three kernel objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 R.allowed       22    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
@@ -129,3 +148,4 @@ S8.mut_lib     2     four more mutants of the x kernels, each with exactly its p
 S8.mut_equiv   1     the equivalent rewrite of an x4_f load: passes C, S3, S4 and S5; refused by the static scan, as pinned
 S8.mut_null    3     the unmutated e, o and x kernels through the mutant driver: every stage passes
 S8.mut_anchor  3     mutant driver controls: an anchor matching no line and one matching two lines are refused; a refused mutant fails its pins
+S8.raw_obj      2     checks red on the x kernels in the raw form assembled with branch protection (no property note; not FUNC GLOBAL HIDDEN)
