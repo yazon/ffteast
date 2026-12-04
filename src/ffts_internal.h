@@ -75,6 +75,20 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #error "FFTS: no dynamic code generator for AArch64; define DYNAMIC_DISABLED (CMake: DISABLE_DYNAMIC_CODE=ON)"
 #endif
 
+/* Layout of the twiddle table p->ws:
+ *   A: NEON kernels: ARM32 neon_static.s and NEON JIT, AArch64 static kernels (keyed on its consumers)
+ *   C: every ARM32 build without NEON, as upstream. Its only consumer is the ARM32 VFP JIT; ARM32
+ *      generic C (no NEON, or VFP with DYNAMIC_DISABLED) reads the table as layout B and is wrong
+ *      for N >= 32, an upstream defect that is left as is
+ *   B: generic C (V4SF macros) and SSE kernels */
+#if defined(HAVE_NEON) && (defined(__arm__) || defined(__aarch64__))
+#define FFTS_LUT_LAYOUT_A 1
+#elif defined(__arm__)
+#define FFTS_LUT_LAYOUT_C 1
+#else
+#define FFTS_LUT_LAYOUT_B 1
+#endif
+
 #if defined(HAVE_DECL_ALIGNED_ALLOC) && !HAVE_DECL_ALIGNED_ALLOC
 extern void *aligned_alloc(size_t, size_t);
 #endif
