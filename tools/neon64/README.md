@@ -8,7 +8,8 @@ Copyright (c) 2025–2026 Wojciech Czaplejewicz
 The AArch64 kernels `neon_static_{e,o,x4,x8,x8_t}_{f,i}` are not written by hand. They are generated from the
 ARM32 source `src/neon_static.s` by two Python generators, and every generated file is checked by an independent
 symbolic checker against that source. Generated files are never edited: a change to a kernel is a change to a
-generator plus regeneration.
+generator plus regeneration. The generated files are committed as `src/neon64_static_{e,o,x}.S`, byte for byte as
+`regen.sh` writes them; the gate regenerates them and fails if a committed file differs.
 
 | File | What it does |
 |---|---|
