@@ -9,9 +9,9 @@
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
 #        --stages   run only these stages (comma-separated); S2, S3, S4, S5, S6, S7 and R add S0 (the references and the
-#                   tool checks), S2, S3 and S4 add S1 (the regenerated kernels), S5 adds S6, S2, S8 and RT (release
-#                   tier only) add S6 and S7, S8 adds R, S3 and S4; S5 is in the full and release tiers only. Only the
-#                   expect entries of the stages that ran are checked.
+#                   tool checks), S2, S3 and S4 add S1 (the regenerated kernels), S5 adds S4 and S6, S2, S8 and RT
+#                   (release tier only) add S6 and S7, S8 adds R, S3 and S4; S5 is in the full and release tiers only.
+#                   Only the expect entries of the stages that ran are checked.
 #        <work-dir> build, run and log directory; it must not lie inside a git work tree. Its subdirectories of
 #                   earlier runs are replaced. Nothing is written into the repository.
 #   Internal entry points of the stage S8 controls (they run the same code as the main flow):
@@ -66,8 +66,16 @@
 #       gaps, guard pages), no output word left unwritten, inputs, twiddles and plan copy unchanged, in every
 #       configuration; the configuration counts are pinned. Full tier: N, n = 2^5...2^18 (o 336, e 544, x 5824
 #       configurations per offset); quick tier: N, n <= 2^13 (o 240, e 304, x 5248)
-#   S5  special values end to end (full tier): the harness's special-value patterns (-s) on the library under test and
-#       on e3 give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean
+#   S5  special values (full tier). The kernels: each union harness of S4 in its special-value mode (s5), at base offset
+#       64 B, on the S4 dump: the special-value patterns (subnormals, +-0, +-Inf, quiet and signalling NaNs with
+#       payloads, tiny and huge values) under FPCR = FZ|DN bit-identical to the ARM32 dump and to oracle/ref.c under
+#       FZ|DN; the same patterns under FPCR = 0 identical to oracle/ref.c under FPCR = 0 after NaN canonicalisation
+#       (every NaN becomes one pattern; ref.c may choose other NaN payloads), with nothing else differing and the two
+#       layouts bit-identical; the FP-safe patterns P4, P5 and P7 under RMode = RM bit-identical to oracle/ref.c under
+#       RM; in every check two layouts, the canary clean, nothing outside the buffers changed, the FPCR the harness set
+#       in force at each kernel call and after each ref.c call; under FPCR = 0 and RM some words differ from ARM32 (the
+#       mode took effect). End to end: the harness's special-value patterns (-s) on the library under test and on e3
+#       give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean
 #   S6  end to end: the library under test is the work tree built with the default AArch64 configure (generic C;
 #       CMakeLists.txt switches dynamic code off and adds -ffp-contract=off), static and shared; e2e/ffts_hash.c run
 #       through the public API under qemu-aarch64 -cpu cortex-a53 and compared run by run: complex kinds = a32, real
@@ -103,9 +111,12 @@
 #       distinct contents), an e kernel with i0 and i1 swapped (only the synthetic plans see it), an x4 kernel that
 #       rounds its data pointer down to 16 bytes (passes at base offsets 64 and 16, fails at 4), e, o and x4 kernels
 #       that write d9 (the harness canary), and an x4 kernel that writes 16 bytes past its data (the guard page at
-#       base offset 64, the gap check at 16). Full tier: the library under test
-#       built without CMake's -ffp-contract=off (GCC's default contraction), and the work tree without the
-#       aligned_alloc size rounding on Android: NULL plans and bionic log lines at API 37, none at API 21
+#       base offset 64, the gap check at 16). Full tier: the special-value mode (S5) on the same small dumps, with
+#       checkers built so that the FZ|DN check runs under FPCR = 0 (it fails with NaN payload and flushing
+#       differences from ARM32) and so that the FPCR = 0 check compares without NaN canonicalisation (it fails in
+#       exactly the configurations the unchanged checker canonicalises); the library under test built without CMake's
+#       -ffp-contract=off (GCC's default contraction), and the work tree without the aligned_alloc size rounding on
+#       Android: NULL plans and bionic log lines at API 37, none at API 21
 #   RT  release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test built with GCC 14 for AArch64 (-ffp-contract=off, no fused instruction) and its end
 #       to end against the same references as S6; CMake 4 configures the library under test, ARM32 config A, the
@@ -170,7 +181,7 @@ else
     for s in $sel; do case " $ALL_STAGES " in *" $s "*) ;; *) usage ;; esac; done
     case $sel in *" S2 "* | *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
     case $sel in *" S8 "*) sel="$sel R S3 S4 " ;; esac
-    case $sel in *" S5 "*) sel="$sel S6 " ;; esac
+    case $sel in *" S5 "*) sel="$sel S4 S6 " ;; esac
     case $sel in *" S2 "* | *" S3 "* | *" S4 "*) sel="$sel S1 " ;; esac
     case $sel in *" S2 "* | *" S3 "* | *" S4 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
     STAGES=
@@ -283,6 +294,11 @@ else declare -A S4_ARGS=([o]=13 [e]=13 [x]="13 13 64"); fi
 S4_OFFS="64 16 4"
 # the S8 controls of S4 run on small dumps of their own: these writer arguments
 declare -A S4_CARGS=([o]=7 [e]=8 [x]="6 6 4")
+# S5 runs the union harnesses' special-value mode on the S4 dump at base offset 64 B only: the floating-point results
+# do not depend on the address, and S4 already replays the special-value patterns under FZ|DN at 64, 16 and 4 B
+S5_OFF=64
+# the checks of the special-value mode (S5): name, FPCR as the harness reports it
+S5_CHECKS="fzdn:03000000 dn0:00000000 rm:00800000"
 # the plan fields each leaf kernel loads (S2), and their byte offsets as pinned for the AArch64 plan
 PLAN_E="offsets eo_ws ee_ws i0 i1 N"; PLAN_E_OFFS="0 24 32 56 64 80"
 PLAN_O="offsets oe_ws ee_ws i0 i1 N"; PLAN_O_OFFS="0 16 32 56 64 80"
@@ -575,9 +591,11 @@ xh32() {  # xh32 <harness o|e|x>: link the ARM32 writer h/xh_<harness>32; log in
     arm-linux-gnueabihf-gcc $F "$KRN/${S4_SRC[$1]}.c" "$WORK/b/a32/libffts.a" -lm -static -o "$WORK/h/xh_${1}32" \
         > "$WORK/log/link.xh_${1}32" 2>&1 || { rm -f "$WORK/h/xh_${1}32"; return 1; }
 }
-xh64() {  # xh64 <name> <harness o|e|x> <kernel object>: link an AArch64 checker h/<name>; log in log/link.<name>
-    aarch64-linux-gnu-gcc "${OCF[@]}" "$KRN/${S4_SRC[$2]}.c" "$ORC/ref.c" "$WORK/k/canary64.o" "$3" -static \
-        -o "$WORK/h/$1" > "$WORK/log/link.$1" 2>&1 || { rm -f "$WORK/h/$1"; return 1; }
+xh64() {  # xh64 <name> <harness o|e|x> <kernel object> [<flags>...]: link an AArch64 checker h/<name>; log in log/link.<name>
+    local name=$1 h=$2 obj=$3
+    shift 3
+    aarch64-linux-gnu-gcc "${OCF[@]}" "$@" "$KRN/${S4_SRC[$h]}.c" "$ORC/ref.c" "$WORK/k/canary64.o" "$obj" -static \
+        -o "$WORK/h/$name" > "$WORK/log/link.$name" 2>&1 || { rm -f "$WORK/h/$name"; return 1; }
 }
 if on S4; then
     nl=""
@@ -610,6 +628,15 @@ if on S8; then
     s4plant d9_e e neon_static_e_f insert 'movi d9, #0' || true
     s4plant d9_x x neon_static_x4_f insert 'movi d9, #0' || true
     s4plant oob x neon_static_x4_f insert 'add x9, x0, #128;st1 {v16.4s}, [x9]' || true
+fi
+if on S8 && [ "$FULL" = 1 ]; then
+    # the S8 controls of the special-value mode (S5): the checkers with the unchanged S1 kernels, built so that the
+    # FZ|DN check runs under FPCR = 0 (s5_fpcr0) and so that the FPCR = 0 check compares without NaN canonicalisation
+    # (s5_raw)
+    for h in $S4_HARN; do
+        xh64 "xh_s5_fpcr0_$h" "$h" "$WORK/k/$h.plain.o" -DXH_PLANT_FPCR0 || true
+        xh64 "xh_s5_raw_$h" "$h" "$WORK/k/$h.plain.o" -DXH_PLANT_RAW || true
+    done
 fi
 
 # harness binaries
@@ -664,13 +691,16 @@ fi
     if on S4; then
         for h in x e o; do
             c=""; for off in $S4_OFFS; do c="$c off$off:h/xh_${h}64:$off"; done
+            if on S5; then c="$c s5:h/xh_${h}64:$S5_OFF:s5"; fi
             echo "S4|$h|h/xh_${h}32|${S4_ARGS[$h]}|${c# }"
         done
     fi
     if on S8; then
-        echo "S4|c_x|h/xh_x32|${S4_CARGS[x]}|align64:h/xh_s4_align:64 align16:h/xh_s4_align:16 align4:h/xh_s4_align:4 d9:h/xh_s4_d9_x:64 oob64:h/xh_s4_oob:64 oob16:h/xh_s4_oob:16"
-        echo "S4|c_e|h/xh_e32|${S4_CARGS[e]}|i0i1:h/xh_s4_i0i1:64 d9:h/xh_s4_d9_e:64"
-        echo "S4|c_o|h/xh_o32|${S4_CARGS[o]}|eows:h/xh_s4_eows:64 d9:h/xh_s4_d9_o:64"
+        # the S5 controls (full tier): on each small dump the unchanged checker in the mode s5, then the two control builds
+        c5() { if [ "$FULL" = 1 ]; then echo " s5:h/xh_${1}64:$S5_OFF:s5 s5fpcr0:h/xh_s5_fpcr0_$1:$S5_OFF:s5 s5raw:h/xh_s5_raw_$1:$S5_OFF:s5"; fi; }
+        echo "S4|c_x|h/xh_x32|${S4_CARGS[x]}|align64:h/xh_s4_align:64 align16:h/xh_s4_align:16 align4:h/xh_s4_align:4 d9:h/xh_s4_d9_x:64 oob64:h/xh_s4_oob:64 oob16:h/xh_s4_oob:16$(c5 x)"
+        echo "S4|c_e|h/xh_e32|${S4_CARGS[e]}|i0i1:h/xh_s4_i0i1:64 d9:h/xh_s4_d9_e:64$(c5 e)"
+        echo "S4|c_o|h/xh_o32|${S4_CARGS[o]}|eows:h/xh_s4_eows:64 d9:h/xh_s4_d9_o:64$(c5 o)"
     fi
     if on S3; then
         for f in huge big small; do
@@ -987,8 +1017,31 @@ fi
 
 # ==============================================================================================================
 if on S5; then
-    echo "== S5 special values end to end: the library under test against e3, under the same FPCR"
+    echo "== S5 special values: the S1 kernels in the union harnesses' special-value mode (base offset $S5_OFF B); end to end, the library under test against e3 under the same FPCR"
     t=$(date +%s)
+    # the kernels: one criterion per harness and check, counted in configurations
+    for h in $S4_HARN; do
+        src=${S4_SRC[$h]}; f=$WORK/res/s4/$h.s5
+        rc=$(cat "$f.rc" 2> /dev/null || echo missing)
+        sg=$(grep -m 1 '^SIGSEGV' "$f.txt" 2> /dev/null || true)
+        for cf in $S5_CHECKS; do
+            ck=${cf%%:*}; fp=${cf#*:}
+            sum=$(s5_sum "$h.s5" "${src#xh_}" "$ck")
+            read -r xfp n _ _ dref canw canc lay dw _ anan aoth acfg nan nf <<< "$(s5_nums "$sum")"
+            st=0
+            { [ "$rc" = 0 ] && [ -n "$sum" ] && [ -z "$sg" ] && [ "$xfp" = "$fp" ] && [ "$n" -gt 0 ] && [ "$nf" = 0 ] &&
+              [ "$dref" = 0 ] && [ "$lay" = 0 ]; } 2> /dev/null || st=1
+            case $ck in
+                fzdn) { [ "$dw" = 0 ] && [ "$canw" = 0 ] && [ "$nan" -gt 0 ]; } 2> /dev/null || st=1
+                      d="the special-value patterns under FPCR = FZ|DN: bit-identical to the ARM32 dump and to oracle/ref.c under FZ|DN" ;;
+                dn0)  { [ "$dw" -gt 0 ] && [ "$nan" -gt 0 ]; } 2> /dev/null || st=1
+                      d="the special-value patterns under FPCR = 0: identical to oracle/ref.c under FPCR = 0 after NaN canonicalisation (${canw:-?} words in ${canc:-?} configurations equal only after it, every other word equal), the two layouts bit-identical; differing from ARM32 in ${acfg:-?} configurations (layout 0: ${anan:-?} words NaN on both sides, ${aoth:-?} other), so FZ and DN were off" ;;
+                rm)   { [ "$dw" -gt 0 ] && [ "$canw" = 0 ]; } 2> /dev/null || st=1
+                      d="P4, P5 and P7 under RMode = RM: bit-identical to oracle/ref.c under RM; differing from ARM32 in ${acfg:-?} configurations, so the rounding mode took effect" ;;
+            esac
+            verdict "S5.$h.$ck" "${n:--}" "$st" "kernels/$src.c s5, $d; two layouts, canary, FPCR $fp at every call: exit $rc; ${sum:-no SUMMARY line}${sg:+; $sg}"
+        done
+    done
     for m in 0:s0:fpcr0 fzdn:sz:fzdn; do
         f=${m%%:*}; x=${m#*:}; x=${x%%:*}; id=${m##*:}
         hash_file "e3_$x" $KIND12; hash_file "lut_$x" $KIND12
@@ -1443,6 +1496,35 @@ if on S8; then
     check S8.s4_guard 2 "the x4 kernel writing 16 bytes past its data (forward), the x harness (writer exit $(wrc c_x)): base offset 64 B exit $r1, ${sg:-no SIGSEGV line}; base offset 16 B exit $r2, ${nf:-?} failing of ${nfw:-?} forward x4 configurations, ${nm:-?} with bytes changed outside the buffers and no data difference${fl:+, first: ${fl#  }}" \
         bash -c "[ '$(wrc c_x)' = 0 ] && [ '$r1' = 139 ] && [[ \"\$1\" == 'SIGSEGV at '*' region=data_L0_end during: x4 n=16 fwd P0 T0 rep 0' ]] && [ '$r2' = 1 ] && [ -n '$nf' ] && [ '$nf' -gt 0 ] && [ '$nf' = '$nfw' ] && [ '$nm' = '$nf' ] && ! grep -q '^SIGSEGV' '$f.txt'" _ "$sg"
     if [ "$FULL" = 1 ]; then
+        # --- the special-value mode (S5), on the small dumps of the S4 controls: the unchanged checker passes every
+        # check; the FZ|DN check run under FPCR = 0 must fail with words that differ from ARM32 both as NaN payloads (the
+        # inputs exercise the default NaN) and otherwise (they exercise flushing); the FPCR = 0 check without NaN
+        # canonicalisation must fail in exactly the configurations the unchanged checker canonicalised
+        s5f() { s5_nums "$(s5_sum "$1" "$2" "$3")"; }   # s5f <name>.<label> <harness o|e|x48> <check>
+        sa=0; sb=0; na=0; nb=0; da=""; db=""
+        for c in o:o e:e x:x48; do
+            k=${c%%:*}; hn=${c#*:}
+            r0=$(crc "c_$k.s5"); ra=$(crc "c_$k.s5fpcr0"); rb=$(crc "c_$k.s5raw")
+            read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ f0z <<< "$(s5f "c_$k.s5" "$hn" fzdn)"
+            read -r _ _ _ _ _ cw0 cc0 _ _ _ _ _ _ _ f0d <<< "$(s5f "c_$k.s5" "$hn" dn0)"
+            read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ f0r <<< "$(s5f "c_$k.s5" "$hn" rm)"
+            read -r fpa nca _ _ _ _ _ _ _ _ ana aoa _ _ fa <<< "$(s5f "c_$k.s5fpcr0" "$hn" fzdn)"
+            read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ fad <<< "$(s5f "c_$k.s5fpcr0" "$hn" dn0)"
+            read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ far <<< "$(s5f "c_$k.s5fpcr0" "$hn" rm)"
+            read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ fbz <<< "$(s5f "c_$k.s5raw" "$hn" fzdn)"
+            read -r _ ncb _ _ drb _ _ _ _ _ _ _ _ _ fb <<< "$(s5f "c_$k.s5raw" "$hn" dn0)"
+            read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ fbr <<< "$(s5f "c_$k.s5raw" "$hn" rm)"
+            ok=0; { [ "$(wrc "c_$k")" = 0 ] && [ "$r0" = 0 ] && [ "$f0z" = 0 ] && [ "$f0d" = 0 ] && [ "$f0r" = 0 ]; } 2> /dev/null || ok=1
+            { [ "$ok" = 0 ] && [ "$ra" = 1 ] && [ "$fpa" = 00000000 ] && [ "$fa" -gt 0 ] && [ "$ana" -gt 0 ] && [ "$aoa" -gt 0 ] &&
+              [ "$fad" = 0 ] && [ "$far" = 0 ]; } 2> /dev/null || sa=1
+            { [ "$ok" = 0 ] && [ "$rb" = 1 ] && [ "$fb" -gt 0 ] && [ "$fb" = "$cc0" ] && [ "$drb" = "$cw0" ] && [ "$fbz" = 0 ] &&
+              [ "$fbr" = 0 ]; } 2> /dev/null || sb=1
+            na=$((na + ${fa:-0})); nb=$((nb + ${fb:-0}))
+            da="$da; ${S4_SRC[$k]}: unchanged exit $r0, control exit $ra, ${fa:-?} of ${nca:-?} configurations fail (layout 0 against ARM32: ${ana:-?} words NaN on both sides, ${aoa:-?} other), FPCR = 0 and RM checks failing ${fad:-?}/${far:-?}"
+            db="$db; ${S4_SRC[$k]}: unchanged exit $r0 (${cw0:-?} words in ${cc0:-?} configurations canonicalised), control exit $rb, ${fb:-?} of ${ncb:-?} configurations fail with ${drb:-?} differing words, FZ|DN and RM checks failing ${fbz:-?}/${fbr:-?}"
+        done
+        verdict S8.s5_fpcr0 "$na" "$sa" "the FZ|DN check of the special-value mode run under FPCR = 0 (checkers built with -DXH_PLANT_FPCR0, the S1 kernels), each union harness on its small dump$da"
+        verdict S8.s5_raw "$nb" "$sb" "the FPCR = 0 check of the special-value mode without NaN canonicalisation (checkers built with -DXH_PLANT_RAW), each union harness on its small dump$db"
         # the library under test built without CMake's -ffp-contract=off, that is with GCC's default contraction
         r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/b/contract/libffts.a" || true); read -r _ nf _ _ <<< "$r"
         hash_file contract bluestein r1d
