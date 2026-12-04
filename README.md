@@ -14,9 +14,10 @@ The library, its header and its pkg-config file keep their names: `libffts`, `ff
 
 ## Status
 
-An AArch64 port of the NEON code is in progress. It targets the ARMv8.0-A baseline, Linux and Android first. Until it
-is complete, the default AArch64 configure, for Linux (glibc) and for Android (NDK), builds the portable C code, with
-dynamic code generation switched off, because it is not supported on AArch64.
+An AArch64 port of the NEON code is in progress. It targets the ARMv8.0-A baseline, Linux and Android first. The
+default AArch64 configure, for Linux (glibc) and for Android (NDK), builds the AArch64 NEON code: `ENABLE_NEON` is on
+by default on AArch64 Linux and Android and off elsewhere, Apple and Windows included. `-DENABLE_NEON=OFF` builds the
+portable C code instead. Dynamic code generation is switched off on AArch64, because it is not supported there.
 
 ## Build
 

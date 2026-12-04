@@ -24,9 +24,28 @@ endif(NOT CMAKE_BUILD_TYPE)
 set(INCLUDE_INSTALL_DIR ${CMAKE_INSTALL_PREFIX}/include/ffts)
 set(LIB_INSTALL_DIR ${CMAKE_INSTALL_PREFIX}/lib)
 
+include(CheckCSourceCompiles)
+
+# AArch64 target? Ask the compiler, so that native, cross and NDK builds agree. Evaluated before the options, because
+# the default of ENABLE_NEON depends on it.
+check_c_source_compiles("
+#if !defined(__aarch64__)
+#error not AArch64
+#endif
+int main(void) { return 0; }" FFTS_TARGET_AARCH64)
+
+# NEON is on by default on AArch64 ELF targets, Linux and Android (the AArch64 kernels; -DENABLE_NEON=OFF selects the
+# portable C code). It is off elsewhere, Apple and Windows included: the kernel sources use ELF directives only.
+if(FFTS_TARGET_AARCH64 AND NOT APPLE AND NOT WIN32)
+  set(FFTS_ENABLE_NEON_DEFAULT ON)
+else()
+  set(FFTS_ENABLE_NEON_DEFAULT OFF)
+endif(FFTS_TARGET_AARCH64 AND NOT APPLE AND NOT WIN32)
+
 # common options
 option(ENABLE_NEON
-  "Enables the use of NEON instructions." OFF
+  "Enables the use of NEON instructions (default ON on AArch64 Linux and Android, OFF elsewhere)."
+  ${FFTS_ENABLE_NEON_DEFAULT}
 )
 
 option(ENABLE_VFP
@@ -57,7 +76,6 @@ set(FFTS_A64_NEON_SOURCES
   CACHE STRING "AArch64 static NEON kernel sources"
 )
 
-include(CheckCSourceCompiles)
 include(CheckCSourceRuns)
 include(CheckFunctionExists)
 include(CheckIncludeFile)
@@ -66,13 +84,6 @@ include(CheckSymbolExists)
 # Ensure defined when building FFTS (as opposed to using it from
 # another project). Used to export functions from Windows DLL.
 add_definitions(-DFFTS_BUILD)
-
-# AArch64 target? Ask the compiler, so that native, cross and NDK builds agree.
-check_c_source_compiles("
-#if !defined(__aarch64__)
-#error not AArch64
-#endif
-int main(void) { return 0; }" FFTS_TARGET_AARCH64)
 
 if(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
   # codegen.c has no AArch64 emitter; it would generate x86 code
