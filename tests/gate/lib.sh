@@ -443,3 +443,84 @@ arch_ok() {
     [ "$d" = '.arch armv8-a;' ] || return 1
     aarch64-linux-gnu-gcc -march=armv8-a -c -I"$2" "$1" -o "$3.o" >> "$3" 2>&1
 }
+
+# The twiddle-table layout (R.layout, S8.layout): the 7 preprocessor configurations, one per line,
+# "<label>|<compiler and flags>|<SIMD define>|<layout of the work tree>|<layout of b22d839>"; each adds LAYOUT_DEFS.
+# Layouts: A for the NEON kernels, B for generic C and the SSE kernels, C for every other ARM32 build (as upstream).
+# The work tree differs from b22d839 on AArch64 with HAVE_NEON only.
+LAYOUT_CFG="ARM32 NEON|arm-linux-gnueabihf-gcc $FL32|-DHAVE_NEON|A|A
+ARM32 VFP|arm-linux-gnueabihf-gcc $FL32|-DHAVE_VFP|C|C
+ARM32 none|arm-linux-gnueabihf-gcc $FL32||C|C
+AArch64 NEON|aarch64-linux-gnu-gcc|-DHAVE_NEON|A|B
+AArch64 none|aarch64-linux-gnu-gcc||B|B
+x86-64 SSE|gcc|-DHAVE_SSE|B|B
+x86-64 none|gcc||B|B"
+LAYOUT_DEFS="-DDYNAMIC_DISABLED -DFFTS_BUILD -DHAVE_STDLIB_H -DHAVE_STDINT_H -DHAVE_POSIX_MEMALIGN -DHAVE_STRING_H -DHAVE_SYS_MMAN_H"
+
+# layout_macro <tree> <compiler and flags...>: the letters of the FFTS_LUT_LAYOUT_* macros that
+# <tree>/src/ffts_internal.h defines (-E -dM), sorted and joined; "-" if it defines none, "E" if the preprocessor fails
+layout_macro() {
+    local t=$1 out
+    shift
+    out=$("$@" -E -dM -I"$t/include" -I"$t/src" "$t/src/ffts_internal.h" 2> /dev/null) || { echo E; return 0; }
+    out=$(sed -nE 's/^#define FFTS_LUT_LAYOUT_([A-Z])( .*)?$/\1/p' <<< "$out" | sort -u | tr -d '\n')
+    echo "${out:--}"
+}
+
+# layout_sites <tree> <compiler and flags...>: the layout that the three layout sites of <tree>/src/ffts.c select,
+# from ffts.c preprocessed with -fdirectives-only (the surviving branches keep their macro names; only the lines of
+# ffts.c itself count). Prints "<layout> <lut_size> <level 0> <levels 1+>": the table size half (layout C) or full
+# (A, B); each table loop A (V4SF2 split stores), B (V4SF re/im duplicates) or C (scalar); "-" where none survives,
+# "+" where more than one does. <layout> is the loops' letter when the three sites agree, "?" otherwise, "E" if the
+# preprocessor fails.
+layout_sites() {
+    local t=$1 out
+    shift
+    out=$("$@" -E -fdirectives-only -I"$t/include" -I"$t/src" "$t/src/ffts.c" 2> /dev/null) || { echo "E - - -"; return 0; }
+    awk 'function one(a, b, c, s) { s = (a ? "A" : "") (b ? "B" : "") (c ? "C" : ""); return length(s) == 1 ? s : (s == "" ? "-" : "+") }
+         /^# [0-9]+ "/ { me = ($3 ~ /\/src\/ffts\.c"$/); next }
+         !me { next }
+         index($0, "lut_size = leaf_N") { if (index($0, "sizeof(ffts_cpx_32f) / 2;")) h++; else if (index($0, "sizeof(ffts_cpx_32f);")) f++ }
+         index($0, "V4SF2_STORE_SPR(fw + j*2, temp0)") { a0++ }
+         index($0, "V4SF_ST(fw + j*4 + 4, im)") { b0++ }
+         index($0, "fw[j*2+1] = (sign < 0)") { c0++ }
+         index($0, "V4SF2_STORE_SPR(fw + j*2*3, temp0)") { a1++ }
+         index($0, "V4SF_ST(fw + j*2*6+4, im)") { b1++ }
+         index($0, "fw[j*6+1] = (sign < 0)") { c1++ }
+         END { l = (h == 1 && !f) ? "half" : ((f == 1 && !h) ? "full" : (h + f ? "+" : "-"))
+               s0 = one(a0 == 1, b0 == 1, c0 == 1); if (a0 + b0 + c0 > 1) s0 = "+"
+               s1 = one(a1 == 1, b1 == 1, c1 == 1); if (a1 + b1 + c1 > 1) s1 = "+"
+               ok = (s0 == s1 && s0 ~ /^[ABC]$/ && ((l == "half" && s0 == "C") || (l == "full" && s0 != "C")))
+               print (ok ? s0 : "?"), l, s0, s1 }' <<< "$out"
+}
+
+# layout_table <tree> <b22d839 tree>: one line per configuration of LAYOUT_CFG, "<label> (<define>): macro <m>, ffts.c
+# sites <layout> (lut_size .., level 0 .., levels 1+ ..); b22d839 sites <layout>; want <w>, b22d839 <b>: ok|WRONG".
+# A line is ok when the macro and the sites of <tree> both give the work-tree layout and the sites of the b22d839 tree
+# give b22d839's. Returns the number of WRONG lines.
+layout_table() {
+    local t=$1 p=$2 lb cc d w b m s l0 l1 l2 bs bad=0 r
+    while IFS='|' read -r lb cc d w b; do
+        # shellcheck disable=SC2086
+        m=$(layout_macro "$t" $cc $d $LAYOUT_DEFS)
+        # shellcheck disable=SC2086
+        read -r s l0 l1 l2 <<< "$(layout_sites "$t" $cc $d $LAYOUT_DEFS)"
+        # shellcheck disable=SC2086
+        read -r bs _ <<< "$(layout_sites "$p" $cc $d $LAYOUT_DEFS)"
+        if [ "$m" = "$w" ] && [ "$s" = "$w" ] && [ "$bs" = "$b" ]; then r=ok; else r=WRONG; bad=$((bad + 1)); fi
+        echo "$lb (${d:-no SIMD define}): macro $m, ffts.c sites $s (lut_size $l0, level 0 $l1, levels 1+ $l2); b22d839 sites $bs; want $w, b22d839 $b: $r"
+    done <<< "$LAYOUT_CFG"
+    return "$bad"
+}
+
+# layout_mutate <file> <out> <from> <to> [<from> <to> ...]: copies <file> to <out> with every line equal to a <from>
+# replaced by its <to> (an empty <to> deletes the line); prints the number of lines replaced or deleted
+layout_mutate() {
+    local in=$1 out=$2
+    shift 2
+    : > "$out"
+    LM_OUT=$out awk 'BEGIN { for (i = 2; i + 1 < ARGC; i += 2) { F[ARGV[i]] = ARGV[i + 1]; ARGV[i] = ""; ARGV[i + 1] = "" } }
+         ($0 in F) { n++; if (F[$0] != "") print F[$0] > ENVIRON["LM_OUT"]; next }
+         { print > ENVIRON["LM_OUT"] }
+         END { print n + 0 }' "$in" "$@"
+}

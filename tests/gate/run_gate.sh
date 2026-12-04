@@ -91,11 +91,18 @@
 #       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
 #       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
 #       against b22d839 are within the allowed list; the ARM32 config A build compiles the plan-layout asserts of
-#       src/ffts_static.c. Full tier: the x86-64 -march=haswell and ARM32 -mfpu=neon-vfpv4 builds equal b22d839's run
-#       by run, with as many fused multiply-adds
+#       src/ffts_static.c; the twiddle-table layout of 7 preprocessor configurations (ARM32 with NEON, VFP or
+#       neither, AArch64 with NEON or not, x86-64 with SSE or not): the FFTS_LUT_LAYOUT_* macro of
+#       src/ffts_internal.h (-E -dM) and the layout the three layout sites of src/ffts.c select (-fdirectives-only)
+#       equal their pins, and the sites of b22d839 select the pinned upstream layout (unchanged except AArch64 with
+#       NEON, which gets A). Full tier: the x86-64 -march=haswell and ARM32 -mfpu=neon-vfpv4 builds equal b22d839's
+#       run by run, with as many fused multiply-adds
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
-#       numeric error, changes outside the allowed-diff list, a toolchain emulator without -cpu cortex-a53, planted
+#       numeric error, changes outside the allowed-diff list, three defects of the twiddle-table layout selector
+#       (AArch64 with NEON not on A, the ARM32 layout-C branch removed, the table loops of src/ffts.c back on the
+#       upstream gates; each red in exactly its configurations of R's table), a toolchain emulator without -cpu
+#       cortex-a53, planted
 #       objects with a fused multiply-add, an FPCR access and an x18 use and a shared library with an extra exported
 #       function (S2), a planted compiler and a planted linker warning (S2, S7), each plan offset of
 #       src/ffts_asm_offsets.h changed by 8 (the AArch64 compile of S2 and the ARM32 config A compile of R stop with
@@ -1236,6 +1243,15 @@ if on R; then
     st=0; r=$(allowed_diff "$WORK/log/r_diff.txt") || st=$?
     [ -z "$r" ] || printf '%s\n' "$r"
     verdict R.allowed "$n" "$st" "the $n source changes under src/, include/ and tests/test.c against b22d839 are within the allowed-diff list ($(awk '{ print $1 }' "$WORK/log/r_diff.txt" | sort | uniq -c | awk '{ printf "%s %s ", $2, $1 }'))"
+    # the twiddle-table layout of the 7 preprocessor configurations (lib.sh LAYOUT_CFG): the FFTS_LUT_LAYOUT_* macro of
+    # the work tree's src/ffts_internal.h and the layout its three sites in src/ffts.c select equal the pinned layout,
+    # and the sites of b22d839 select the pinned upstream one: unchanged except AArch64 with HAVE_NEON, which gets A
+    st=0; r=$(layout_table "$WORK/src/b" "$WORK/src/p") || st=$?
+    printf '%s\n' "$r" > "$WORK/log/r_layout.txt"
+    printf '%s\n' "$r" | indent
+    n=$(grep -c . <<< "$r" || true)
+    lsq() { sed -nE "s/$1/\\1/p" <<< "$r" | tr '\n' ' ' | sed 's/ $//'; }
+    verdict R.layout "$n" "$st" "twiddle-table layout of the $n preprocessor configurations (ARM32 NEON, VFP, none; AArch64 NEON, none; x86-64 SSE, none): macro $(lsq '.*: macro ([^,]*),.*'), ffts.c sites $(lsq '.*, ffts\.c sites ([^ ]*) .*'); b22d839 sites $(lsq '.*; b22d839 sites ([^;]*);.*'); $st configuration(s) off their pins"
     hash_file ra32 $KIND7; hash_file x86p $KIND7; hash_file x86b $KIND7
     st=0; probs=$( { runs_done ra32 $KIND7; runs_done x86p $KIND7; runs_done x86b $KIND7; } ) || st=1
     [ -z "$probs" ] || printf '%s\n' "$probs"
@@ -1328,6 +1344,35 @@ if on S8; then
     n=$(grep -c 'outside the allowed-diff list' <<< "$r1" || true)
     check S8.allowed "$n" "allowed-diff list with a modified src/macros.h and include/ffts.h, a deleted src/neon_static.s and an added src/new_file.c: exit $s1, $n changes reported" \
         bash -c "[ $s1 = 1 ] && [ $n = 4 ]"
+    # the twiddle-table layout: planted defects of the selector in copies of the work tree's src/ and include/, each a
+    # set of exact-line edits with its pinned number of lines; the R.layout table must go red in exactly the pinned
+    # configurations, and the unchanged copy in none. aarch64: AArch64 with HAVE_NEON no longer gets A; elif: the ARM32
+    # layout-C branch removed; sites: both table loops of src/ffts.c back on the upstream __arm__/HAVE_NEON gates (the
+    # macro still says A there, so only the sites check sees it)
+    st=0; n=0; d=""
+    for lmu in null aarch64 elif sites; do
+        LDIR=$WORK/s8/layout/$lmu
+        mkdir -p "$LDIR"; cp -a "$WORK/src/b/src" "$WORK/src/b/include" "$LDIR/"
+        case $lmu in
+            null) nch=0; lwn=0; lpin="" ;;
+            aarch64) lwn=1; lpin="AArch64 NEON"
+                nch=$(layout_mutate "$WORK/src/b/src/ffts_internal.h" "$LDIR/src/ffts_internal.h" \
+                    '#if defined(HAVE_NEON) && (defined(__arm__) || defined(__aarch64__))' '#if defined(HAVE_NEON) && defined(__arm__)') ;;
+            elif) lwn=2; lpin="ARM32 VFP,ARM32 none"
+                nch=$(layout_mutate "$WORK/src/b/src/ffts_internal.h" "$LDIR/src/ffts_internal.h" \
+                    '#elif defined(__arm__)' '' '#define FFTS_LUT_LAYOUT_C 1' '') ;;
+            *) lwn=4; lpin="AArch64 NEON"
+                nch=$(layout_mutate "$WORK/src/b/src/ffts.c" "$LDIR/src/ffts.c" \
+                    '#if defined(FFTS_LUT_LAYOUT_A) || defined(FFTS_LUT_LAYOUT_C)' '#if defined(__arm__)' \
+                    '#ifdef FFTS_LUT_LAYOUT_A' '#ifdef HAVE_NEON') ;;
+        esac
+        r=$(layout_table "$LDIR" "$WORK/src/p") || true
+        printf '%s\n' "$r" > "$WORK/log/s8_layout.$lmu.txt"
+        lred=$(grep ': WRONG$' <<< "$r" | sed 's/ (.*//' | paste -sd, - || true)
+        d="$d; $lmu ($nch lines changed): ${lred:-none} red"
+        if [ "$nch" = "$lwn" ] && [ "$lred" = "$lpin" ]; then [ "$lmu" = null ] || n=$((n + 1)); else st=1; fi
+    done
+    verdict S8.layout "$n" "$st" "planted defects of the twiddle-table layout selector, each red in exactly its pinned configurations of the R.layout table (the unchanged copy in none): $n of 3 as pinned${d}"
     # a toolchain emulator without -cpu cortex-a53
     sed 's/;-cpu;cortex-a53//' "$TC64" > "$WORK/s8/aarch64-gnu.cmake"
     s1=0; toolchain_ok "$WORK/s8/aarch64-gnu.cmake" "$EMU64" || s1=$?
