@@ -7,10 +7,11 @@
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
 # full: quick + NDK API 21 (S2, S7) + the guards (S2) + golden_huge (S3) + S4 at every size (N, n = 2^5...2^18; o 336,
 # e 544 and x 5 824 configurations at each base offset) + S5 (the union harnesses' special-value mode at base offset
-# 64 B; end to end, the NEON build against e3z) + the offset replays and the install smoke test (S6) + the scaffold
-# NEON build, the plan-table dumps, the layout-A spec check and g1_gen/g1_e2e on both NEON builds (S6) + the bionic end
-# to end, default and NEON, and the BTI builds and runs (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the
-# special-value, contraction, allocator, raw-form library and layout-B controls (S8).
+# 64 B; end to end, the generic C build against e3 and the library under test, NEON, against e3z) + the offset replays
+# (both builds) and the install smoke test (the library under test) (S6) + the scaffold NEON build, the plan-table
+# dumps, the layout-A spec check and g1_gen/g1_e2e on both NEON builds (S6) + the bionic end to end, -DENABLE_NEON=OFF
+# and default (NEON), and the BTI builds and runs (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the special-value,
+# contraction, allocator, raw-form library and layout-B controls (S8).
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -28,20 +29,20 @@ S1.committed    3     committed kernel sources src/neon64_static_{e,o,x}.S equal
 S1.committed_check 3  committed kernel sources EQUIVALENT by their symbolic checker (gen_dsplit.py --check-asm for e and o, check_x48.py for x)
 S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (3100, 3156, 2004 bytes)
 S1.neon_static  1     src/neon_static.s, the generators' source, equal to its pinned sha256
-S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the library under test and of NDK API 21 and 37
+S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the generic C builds (-DENABLE_NEON=OFF), glibc and NDK API 21 and 37
 S2.fpcr         27    the same objects without an FPCR/FPSR access
-S2.x18          18    NDK API 21 and 37 objects (libffts.a 8, libffts.so 1 each) without an x18 use
-S2.warn_gcc     4     distinct GCC warnings of the library under test, all in the pinned set (the four unused double-precision tables)
-S2.warn_ndk     8     distinct clang warnings of the NDK builds, all in the pinned set (the four unused double-precision tables at API 21 and at API 37)
-S2.dynsym       3     shared libraries (glibc, NDK API 21 and 37) that export exactly the 8 API functions
-S2.asserts      9     plan-layout _Static_assert of src/ffts_static.c compiled for AArch64 with the library's flags and -DHAVE_NEON (7 offsets, pointer-sized ptrdiff_t, 8-byte offsets[] entries); none in the library's own compile
+S2.x18          18    NDK API 21 and 37 objects of the generic C builds (libffts.a 8, libffts.so 1 each) without an x18 use
+S2.warn_gcc     4     distinct GCC warnings of the generic C build, all in the pinned set (the four unused double-precision tables)
+S2.warn_ndk     8     distinct clang warnings of the NDK generic C builds, all in the pinned set (the four unused double-precision tables at API 21 and at API 37)
+S2.dynsym       3     shared libraries of the generic C builds (glibc, NDK API 21 and 37) that export exactly the 8 API functions
+S2.asserts      9     plan-layout _Static_assert of src/ffts_static.c compiled for AArch64 with the flags of the library under test, which define HAVE_NEON (7 offsets, pointer-sized ptrdiff_t, 8-byte offsets[] entries); none with the generic C build's flags
 S2.bti_note     4     stub assemblies with src/neon64_asm.h (GCC and NDK clang, with and without -mbranch-protection=standard): property note BTI, PAC and bti c only with it
 S2.kern_plan    2     leaf kernels (e, o) whose plan fields lie at the pinned offsets of src/ffts_asm_offsets.h (e 0 24 32 56 64 80, o 0 16 32 56 64 80)
 S2.kern_eo      4     e and o objects (without and with -mbranch-protection=standard) clean by static_check_eo.py
 S2.kern_x       2     x objects (without and with -mbranch-protection=standard) clean by static_check_x48.py
 S2.kern_scan    6     kernel objects without a fused multiply-add, an FPCR/FPSR access or an x18 use
 S2.kern_armv80  3     kernel sources that select only .arch armv8-a and assemble with -march=armv8-a
-S2.neon_default 5     NEON builds of the committed kernels (glibc, NDK API 21 and 37, the two BTI builds) configured with the default FFTS_A64_NEON_SOURCES (no override), kernel objects compiled from src/
+S2.neon_default 5     default AArch64 configures (glibc, NDK API 21 and 37, the two BTI builds) that build the NEON library of the committed kernels: no -DENABLE_NEON given, ENABLE_NEON ON, HAVE_NEON, the default FFTS_A64_NEON_SOURCES (no override), kernel objects compiled from src/
 S2.neon_nm      30    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the committed kernels (glibc, NDK API 21 and 37; 10 each), no ref.c or scaffold symbol
 S2.neon_kern    12    kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 21 and 37 clang, the BTI build; e, o, x) clean by the kernel scans
 S2.neon_text    9     the kernel objects of the builds without branch protection whose .text has the pinned size and sha256 of S1
@@ -99,27 +100,27 @@ S5.e.rm         204   e configurations of P4, P5 and P7 under RMode = RM bit-ide
 S5.x.fzdn       1456  x special-value configurations (x4 1024, x8 208, x8_t 224) under FZ|DN bit-identical to ARM32 and ref.c
 S5.x.dn0        1456  the same x configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
 S5.x.rm         2184  x configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (x4 1536, x8 312, x8_t 336)
-S5.fpcr0        1980  special-value runs (-s, every kind) under FPCR = 0, the library under test equal to e3
-S5.fzdn         1980  special-value runs (-s, every kind) under FZ|DN, the library under test equal to e3
-S5.neon_fpcr0   1932  special-value runs under FPCR = 0, NaNs canonicalised, every kind but the unsupported in-place pow2 N >= 32: the NEON build of the committed kernels equal to e3z
-S5.neon_fzdn    1932  the same runs under FZ|DN: the NEON build equal to e3z
-S6.build        2     libffts.a and libffts.so of the library under test
-S6.configure    3     default AArch64 configure: the dynamic-code warning alone, no codegen.c, -ffp-contract=off
-S6.runs         1196  runs of the eight out-of-place kinds, all checks clean
-S6.a32          812   complex runs equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
-S6.a32n         252   real 1-D runs equal to a32n
-S6.e3           336   real 1-D and 2-D runs equal to e3 (252 + 84)
-S6.shared       1980  runs of the shared-library harness, byte-identical to the static one
-S6.bound        156   pattern-0 out-of-place runs with a reference within the numeric error bound (40 complex pow2 1-D, 22 pow2 2-D, 8 pow2 3-D on the formula; 86 on the relative metrics)
-S6.ip_c1d_small 56    in-place runs equal to out of place, complex 1-D N <= 16
-S6.ip_bluestein 280   in-place runs equal to out of place, Bluestein
-S6.ip_r1d       252   in-place runs equal to out of place, real 1-D
-S6.ip_c2d       196   in-place runs equal to out of place, complex 2-D
+S5.fpcr0        1980  special-value runs (-s, every kind) under FPCR = 0, the generic C build (-DENABLE_NEON=OFF) equal to e3
+S5.fzdn         1980  special-value runs (-s, every kind) under FZ|DN, the generic C build equal to e3
+S5.neon_fpcr0   1932  special-value runs under FPCR = 0, NaNs canonicalised, every kind but the unsupported in-place pow2 N >= 32: the library under test (the default configure, NEON: the committed kernels) equal to e3z
+S5.neon_fzdn    1932  the same runs under FZ|DN: the library under test equal to e3z
+S6.build        2     libffts.a and libffts.so of the generic C build (-DENABLE_NEON=OFF)
+S6.configure    4     AArch64 configure with -DENABLE_NEON=OFF: generic C (ENABLE_NEON OFF, no HAVE_NEON, no NEON object), the dynamic-code warning alone, no codegen.c, -ffp-contract=off
+S6.runs         1196  runs of the eight out-of-place kinds on the generic C build, all checks clean
+S6.a32          812   complex runs of the generic C build equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
+S6.a32n         252   real 1-D runs of the generic C build equal to a32n
+S6.e3           336   real 1-D and 2-D runs of the generic C build equal to e3 (252 + 84)
+S6.shared       1980  runs of the generic C build's shared-library harness, byte-identical to its static one
+S6.bound        156   pattern-0 out-of-place runs of the generic C build with a reference within the numeric error bound (40 complex pow2 1-D, 22 pow2 2-D, 8 pow2 3-D on the formula; 86 on the relative metrics)
+S6.ip_c1d_small 56    in-place runs of the generic C build equal to out of place, complex 1-D N <= 16
+S6.ip_bluestein 280   in-place runs of the generic C build equal to out of place, Bluestein
+S6.ip_r1d       252   in-place runs of the generic C build equal to out of place, real 1-D
+S6.ip_c2d       196   in-place runs of the generic C build equal to out of place, complex 2-D
 S6.ip_a32       784   in-place runs equal to out of place on the reference a32
 S6.ip_e3        784   in-place runs equal to out of place on the reference e3
-S6.offset4      1148  out-of-place runs with the buffers 4 bytes after a 64-byte boundary equal to the aligned runs
-S6.offset16     1148  out-of-place runs with the buffers 16 bytes after a 64-byte boundary equal to the aligned runs
-S6.install      1     install smoke test
+S6.offset4      1148  out-of-place runs of the generic C build with the buffers 4 bytes after a 64-byte boundary equal to the aligned runs
+S6.offset16     1148  out-of-place runs of the generic C build with the buffers 16 bytes after a 64-byte boundary equal to the aligned runs
+S6.install      1     install smoke test of the library under test (the default configure, NEON)
 S6.lut_ref      1     plan-table dump of a32 (N = 2^5...2^20, both signs, 62 917 056 bytes) equal to its pinned sha256
 S6.scaf.build   2     libffts.a and libffts.so of the NEON build with the C stand-ins (scaffold/ref_kernels.c, oracle/ref.c)
 S6.scaf.configure 2   objects of the stand-ins in its libffts.a (no ARM32 assembly, no codegen.c, HAVE_NEON and -ffp-contract=off, the dynamic-code warning alone)
@@ -136,30 +137,30 @@ S6.scaf.lut     62917056 bytes of the scaffold build's plan-table dump, equal to
 S6.scaf.lutspec 6290848 words of p->ws of the scaffold build's plans equal to the layout-A scalar spec
 S6.scaf.g1gen   4     files of oracle/SHA256SUMS that g1_gen with ld --wrap reproduces through the scaffold build, no footprint violation
 S6.scaf.g1e2e   28    transforms of golden_big (24) and golden_huge (4) where the scaffold build equals the last golden pass
-S6.kern.build   2     libffts.a and libffts.so of the NEON build of the committed kernels (-DENABLE_NEON=ON, the default FFTS_A64_NEON_SOURCES)
+S6.kern.build   2     libffts.a and libffts.so of the library under test: the default configure, the NEON build of the committed kernels (the default FFTS_A64_NEON_SOURCES)
 S6.kern.configure 3   kernel objects of the default list in its libffts.a (no ARM32 assembly, no codegen.c, HAVE_NEON and -ffp-contract=off, the dynamic-code warning alone)
-S6.kern.runs    1196  runs of the eight out-of-place kinds on the NEON build, all checks clean
-S6.kern.a32     812   complex runs of the NEON build equal to a32
-S6.kern.a32n    252   real 1-D runs of the NEON build equal to a32n
-S6.kern.e3      336   real 1-D and 2-D runs of the NEON build equal to e3
-S6.kern.shared  1980  runs of the NEON build's shared-library harness, byte-identical to its static one
-S6.kern.bound   156   pattern-0 out-of-place runs of the NEON build within the numeric error bound
-S6.kern.ip      784   in-place runs of the NEON build equal to out of place (the four kinds)
-S6.kern.offset4 1148  out-of-place runs of the NEON build 4 bytes after a 64-byte boundary equal to the aligned runs
+S6.kern.runs    1196  runs of the eight out-of-place kinds on the library under test, all checks clean
+S6.kern.a32     812   complex runs of the library under test equal to a32
+S6.kern.a32n    252   real 1-D runs of the library under test equal to a32n
+S6.kern.e3      336   real 1-D and 2-D runs of the library under test equal to e3
+S6.kern.shared  1980  runs of the library under test's shared-library harness, byte-identical to its static one
+S6.kern.bound   156   pattern-0 out-of-place runs of the library under test within the numeric error bound
+S6.kern.ip      784   in-place runs of the library under test equal to out of place (the four kinds)
+S6.kern.offset4 1148  out-of-place runs of the library under test 4 bytes after a 64-byte boundary equal to the aligned runs
 S6.kern.offset16 1148 the same 16 bytes after a 64-byte boundary
-S6.kern.lut     62917056 bytes of the NEON build's plan-table dump, equal to a32's
-S6.kern.lutspec 6290848 words of p->ws of the NEON build's plans equal to the layout-A scalar spec
-S6.kern.g1gen   4     files of oracle/SHA256SUMS that g1_gen with ld --wrap reproduces through the NEON build, no footprint violation
-S6.kern.g1e2e   28    transforms of golden_big (24) and golden_huge (4) where the NEON build equals the last golden pass
-S7.configure    2     NDK r30 configures of the work tree, default options and the shared library, API 21 and 37, with only the AArch64 dynamic-code warning
-S7.build        6     NDK API 21 and 37 build products (libffts.a, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
-S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against bionic API 21, equal to glibc, no aligned_alloc failure
-S7.bionic37     1196  runs of the eight out-of-place kinds, harness static against bionic API 37, equal to glibc, no aligned_alloc failure
-S7.neon_configure 2   NDK r30 configures of the NEON build of the committed kernels, API 21 and 37, with only the AArch64 dynamic-code warning
-S7.neon_build   6     NDK API 21 and 37 NEON build products (libffts.a with the three kernel objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
-S7.neon_bionic21 1196 runs of the eight out-of-place kinds, harness static against the bionic API 21 NEON build, equal to the glibc NEON build
-S7.neon_bionic37 1196 runs of the eight out-of-place kinds, harness static against the bionic API 37 NEON build, equal to the glibc NEON build
-S7.bti_build    6     products of the BTI builds (API 37; branch protection on C and ASM; on C only, copied to ASM, linked with -z force-bti)
+S6.kern.lut     62917056 bytes of the library under test's plan-table dump, equal to a32's
+S6.kern.lutspec 6290848 words of p->ws of the library under test's plans equal to the layout-A scalar spec
+S6.kern.g1gen   4     files of oracle/SHA256SUMS that g1_gen with ld --wrap reproduces through the library under test, no footprint violation
+S6.kern.g1e2e   28    transforms of golden_big (24) and golden_huge (4) where the library under test equals the last golden pass
+S7.configure    2     NDK r30 configures of the work tree with -DENABLE_NEON=OFF and the shared library, API 21 and 37, with only the AArch64 dynamic-code warning
+S7.build        6     NDK API 21 and 37 generic C build products (libffts.a without NEON objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
+S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against the bionic API 21 generic C build, equal to the glibc generic C build, no aligned_alloc failure
+S7.bionic37     1196  runs of the eight out-of-place kinds, harness static against the bionic API 37 generic C build, equal to the glibc generic C build, no aligned_alloc failure
+S7.neon_configure 2   NDK r30 configures of the work tree, default options (NEON, the committed kernels) and the shared library, API 21 and 37, with only the AArch64 dynamic-code warning
+S7.neon_build   6     NDK API 21 and 37 default build products (libffts.a with the three kernel objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
+S7.neon_bionic21 1196 runs of the eight out-of-place kinds, harness static against the bionic API 21 default build (NEON), equal to the glibc library under test
+S7.neon_bionic37 1196 runs of the eight out-of-place kinds, harness static against the bionic API 37 default build (NEON), equal to the glibc library under test
+S7.bti_build    6     products of the BTI builds (API 37, the default configure; branch protection on C and ASM; on C only, copied to ASM, linked with -z force-bti)
 S7.bti_note     12    files with the property BTI, PAC (3 kernel objects, libffts.so, ffts_test of each BTI build; the BTI harness; bti_ind)
 S7.bti_pad      20    kernel entries that start with bti c (10 in each BTI build)
 S7.bti_run      700   runs of complex 1-D, Bluestein and 2-D under BTI enforcement (qemu-aarch64 -cpu max) equal to a32
@@ -170,6 +171,7 @@ R.layout        7     preprocessor configurations whose twiddle-table layout (ma
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
+R.default_off   4     default configures of the work tree outside AArch64 Linux and Android (ARM32, the toolchain file alone; x86-64; AArch64 as an Apple and as a Windows target, configure only) with ENABLE_NEON OFF and no HAVE_NEON, as b22d839
 R.a32_text      11    ARM32 config A objects compared by .text (libffts.a 10, ffts_test 1); exactly the six that inline the allocator differ
 R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)
 R.fused         4     build pairs with equal fused multiply-add counts, b22d839 against the work tree (ARM32 config A and neon-vfpv4, x86-64 default and haswell)
@@ -181,9 +183,12 @@ S8.halfrun      28    runs printed by a harness that stops cleanly after half of
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
 S8.layout       3     planted defects of the twiddle-table layout selector, each red in exactly its pinned configurations of R.layout
+S8.default_neon 1     CMakeLists.txt with the defaults of ENABLE_NEON swapped: its default AArch64 build fails the default-is-NEON check of S2.neon_default
+S8.default_off  4     the same copy: its four default configures of R.default_off (ARM32, x86-64, AArch64 Apple and Windows) fail the default-is-OFF check
+S8.default_elf  2     CMakeLists.txt without the Apple and Windows exclusions of the default: its AArch64 Apple and Windows configures fail the default-is-OFF check of R.default_off
 S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
-S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning)
+S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning) in the logs of the default builds (glibc, NDK API 37)
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)
@@ -217,12 +222,12 @@ S8.mut_anchor  3     mutant driver controls: an anchor matching no line and one 
 S8.raw_obj      2     checks red on the x kernels in the raw form assembled with branch protection (no property note; not FUNC GLOBAL HIDDEN)
 S8.s5_fpcr0     163   special-value configurations of the small S4 control dumps (o, e, x) whose FZ|DN check fails when it runs under FPCR = 0
 S8.s5_raw       76    configurations of the small S4 control dumps whose FPCR = 0 check fails without NaN canonicalisation (exactly those it canonicalises)
-S8.contract     2     comparisons that go red without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
-S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, NDK API 37
-S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, NDK API 37
-S8.alloc37_r2d  84    NULL plans of the 84 real 2-D runs without the aligned_alloc size rounding, NDK API 37
-S8.alloc37_log  518   bionic 'aligned_alloc(' log lines on stderr without the size rounding, NDK API 37 (one per NULL plan)
-S8.alloc21      616   Bluestein, real 1-D and real 2-D runs without the size rounding at NDK API 21, equal to glibc, no log line
+S8.contract     2     comparisons that go red when the library under test (NEON) is built without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
+S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, default NDK build (NEON), API 37
+S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, default NDK build, API 37
+S8.alloc37_r2d  84    NULL plans of the 84 real 2-D runs without the aligned_alloc size rounding, default NDK build, API 37
+S8.alloc37_log  518   bionic 'aligned_alloc(' log lines on stderr without the size rounding, default NDK build, API 37 (one per NULL plan)
+S8.alloc21      616   Bluestein, real 1-D and real 2-D runs without the size rounding, default NDK build at API 21, equal to the glibc library under test, no log line
 S8.raw_lib      5     checks red with the raw-form x kernels in the NDK API 37 BTI build (object note, libffts.so property, exports, HIDDEN, -z force-bti link)
 S8.neon_default 2     NEON builds that override FFTS_A64_NEON_SOURCES (the scaffold build, the raw-form build) seen by the default-list check of S2
 S8.layout_b     191   complex 1-D runs (of 224) that differ from a32 with the selector forced to layout B (the plan-table dump and the layout-A spec check fail too)

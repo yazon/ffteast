@@ -123,24 +123,26 @@ allowed_diff() {
         END { exit bad }' "$1"
 }
 
-# build <name> <source dir> <cmake args...>: configure and build in $WORK/b/<name>; status in $WORK/log/<name>.rc.
-# The CMake executable is $BUILD_CMAKE (default cmake).
+# build <name> <source dir> <cmake args...>: configure and build in $WORK/b/<name>; status in $WORK/log/<name>.rc, the
+# CMake arguments, one per line, in $WORK/log/<name>.args. The CMake executable is $BUILD_CMAKE (default cmake).
 build() {
     local name=$1 src=$2 st=0 cm=${BUILD_CMAKE:-cmake}
     shift 2
     rm -rf "$WORK/b/$name"
+    printf '%s\n' "$@" > "$WORK/log/$name.args"
     { "$cm" -S "$src" -B "$WORK/b/$name" "$@" > "$WORK/log/$name.cfg" 2>&1 &&
       "$cm" --build "$WORK/b/$name" -j "$BUILD_JOBS" > "$WORK/log/$name.build" 2>&1; } || st=$?
     echo "$st" > "$WORK/log/$name.rc"
 }
 built() { [ "$(cat "$WORK/log/$1.rc" 2>/dev/null)" = 0 ]; }
 
-# configure <name> <source dir> <cmake args...>: configure only, in $WORK/b/<name>; status in $WORK/log/<name>.cfgrc.
-# The CMake executable is $BUILD_CMAKE (default cmake).
+# configure <name> <source dir> <cmake args...>: configure only, in $WORK/b/<name>; status in $WORK/log/<name>.cfgrc,
+# the CMake arguments in $WORK/log/<name>.args. The CMake executable is $BUILD_CMAKE (default cmake).
 configure() {
     local name=$1 src=$2 st=0 cm=${BUILD_CMAKE:-cmake}
     shift 2
     rm -rf "$WORK/b/$name"
+    printf '%s\n' "$@" > "$WORK/log/$name.args"
     "$cm" -S "$src" -B "$WORK/b/$name" "$@" > "$WORK/log/$name.cfg" 2>&1 || st=$?
     echo "$st" > "$WORK/log/$name.cfgrc"
 }
@@ -185,8 +187,8 @@ fused_count() {
 }
 
 # The pinned compiler warning sets of the AArch64 builds ("<file>: <message> [<option>]", without line and column).
-# GCC: the four unused double-precision constant tables of ffts_static.c and, in NEON builds, MULI_SIGN of ffts.c.
-# Clang (NDK): the four unused tables.
+# GCC: the four unused double-precision constant tables of ffts_static.c and, in NEON builds (the default AArch64
+# configure), MULI_SIGN of ffts.c. Clang (NDK), generic C builds (-DENABLE_NEON=OFF): the four unused tables.
 WARN_GCC="src/ffts_static.c: 'ffts_constants_small_64f' defined but not used [-Wunused-const-variable=]
 src/ffts_static.c: 'ffts_constants_small_inv_64f' defined but not used [-Wunused-const-variable=]
 src/ffts_static.c: 'ffts_constants_64f' defined but not used [-Wunused-const-variable=]
@@ -196,8 +198,9 @@ WARN_CLANG="src/ffts_static.c: unused variable 'ffts_constants_small_64f' [-Wunu
 src/ffts_static.c: unused variable 'ffts_constants_small_inv_64f' [-Wunused-const-variable]
 src/ffts_static.c: unused variable 'ffts_constants_64f' [-Wunused-const-variable]
 src/ffts_static.c: unused variable 'ffts_constants_inv_64f' [-Wunused-const-variable]"
-# Clang (NDK), NEON builds: the four unused tables, MULI_SIGN of ffts.c, and the generic C passes of ffts_static.c that
-# the NEON kernels replace (static functions, so clang reports them; GCC does not warn about them)
+# Clang (NDK), NEON builds (the default AArch64 configure): the four unused tables, MULI_SIGN of ffts.c, and the generic
+# C passes of ffts_static.c that the NEON kernels replace (static functions, so clang reports them; GCC does not warn
+# about them)
 WARN_CLANG_NEON="$WARN_CLANG
 src/ffts.c: variable 'MULI_SIGN' set but not used [-Wunused-but-set-variable]
 src/ffts_static.c: unused function 'V4SF_X_4' [-Wunused-function]
