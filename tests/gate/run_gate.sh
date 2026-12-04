@@ -981,7 +981,6 @@ if on S4; then
             check "S4.$h.off$off" "${n:--}" "kernels/$src.c, the S1 kernels at base offset $off B under qemu-aarch64 -cpu cortex-a53 (two layouts, canary), against ARM32 and oracle/ref.c: exit $rc; ${sum:-no SUMMARY line}${sg:+; $sg}" \
                 bash -c "[ '$rc' = 0 ] && [ -n '$n' ] && [ '$n' = '$na' ] && [ '$nf' = 0 ] && [[ \"\$1\" == *', differing words 0, differing bits 0, '* ]] && [ -z \"\$2\" ]" _ "$sum" "$sg"
         done
-        info "S4 $h at base offset 64 B (special values under FPCR = 0 and RMode = RM against oracle/ref.c, not gated): $(grep -m 1 '^SUMMARY info:' "$WORK/res/s4/$h.off64.txt" 2> /dev/null || echo 'no info line')"
     done
     info "S4 evaluation: $(since "$t")"
 fi
