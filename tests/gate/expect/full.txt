@@ -6,9 +6,9 @@
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
 # full: quick + NDK API 21 (S2, S7) + the guards (S2) + golden_huge (S3) + S4 at every size (N, n = 2^5...2^18; o 336,
-# e 544 and x 5 824 configurations at each base offset) + S5 + the offset replays and the install
-# smoke test (S6) + the bionic end to end (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the contraction and allocator
-# controls (S8).
+# e 544 and x 5 824 configurations at each base offset) + S5 (the union harnesses' special-value mode at base offset
+# 64 B; end to end) + the offset replays and the install smoke test (S6) + the bionic end to end (S7) + x86-64 haswell
+# and ARM32 neon-vfpv4 (R) + the special-value, contraction and allocator controls (S8).
 H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -78,6 +78,15 @@ S4.x.a32        5824  x configurations written by the ARM32 reference run (x4 40
 S4.x.off64      5824  x configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
 S4.x.off16      5824  the same at base offset 16 B
 S4.x.off4       5824  the same at base offset 4 B
+S5.o.fzdn       84    o special-value configurations (P2, P6) under FPCR = FZ|DN bit-identical to ARM32 and ref.c, base offset 64 B, two layouts, canary and memory clean, FPCR kept
+S5.o.dn0        84    the same o configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
+S5.o.rm         126   o configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c
+S5.e.fzdn       136   e special-value configurations (84 real plans, 28 with i1 = 0, 24 with i0 != i1) under FZ|DN bit-identical to ARM32 and ref.c
+S5.e.dn0        136   the same e configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
+S5.e.rm         204   e configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (126 real plans, 42 with i1 = 0, 36 with i0 != i1)
+S5.x.fzdn       1456  x special-value configurations (x4 1024, x8 208, x8_t 224) under FZ|DN bit-identical to ARM32 and ref.c
+S5.x.dn0        1456  the same x configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
+S5.x.rm         2184  x configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (x4 1536, x8 312, x8_t 336)
 S5.fpcr0        1980  special-value runs (-s, every kind) under FPCR = 0, the library under test equal to e3
 S5.fzdn         1980  special-value runs (-s, every kind) under FZ|DN, the library under test equal to e3
 S6.build        2     libffts.a and libffts.so of the library under test
@@ -140,6 +149,8 @@ S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swappe
 S8.s4_align     3     base offsets of an x4_f that rounds its data pointer down to 16 B: passes at 64 and 16, every forward x4 fails at 4
 S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9 (e_f, o_f, x4_f) in every forward configuration
 S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16
+S8.s5_fpcr0     163   special-value configurations of the small S4 control dumps (o, e, x) whose FZ|DN check fails when it runs under FPCR = 0
+S8.s5_raw       76    configurations of the small S4 control dumps whose FPCR = 0 check fails without NaN canonicalisation (exactly those it canonicalises)
 S8.contract     2     comparisons that go red without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
 S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, NDK API 37
 S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, NDK API 37

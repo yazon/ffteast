@@ -319,13 +319,13 @@ run_oracle() {
     echo "$st" > "res/s3/$name.rc"
 }
 
-# run_s4 "<name>|<writer>|<writer arguments>|<label>:<checker>:<base offset> ...": one job of the union harnesses (S4)
-# or of their S8 controls, from the work directory. The ARM32 writer runs under qemu-arm and writes the dump
-# s4/<name>.bin; then every checker reads it under qemu-aarch64 -cpu cortex-a53 at its base offset, all of them in
-# parallel. Output in $WORK/res/s4/<name>.<a32|label>.{txt,err,rc}; no checker runs if the writer failed. Exported for
-# xargs.
+# run_s4 "<name>|<writer>|<writer arguments>|<label>:<checker>:<base offset>[:<mode>] ...": one job of the union
+# harnesses (S4, and their special-value mode s5 for S5) or of their S8 controls, from the work directory. The ARM32
+# writer runs under qemu-arm and writes the dump s4/<name>.bin; then every checker reads it under qemu-aarch64 -cpu
+# cortex-a53 at its base offset (in its mode, if one is given), all of them in parallel. Output in
+# $WORK/res/s4/<name>.<a32|label>.{txt,err,rc}; no checker runs if the writer failed. Exported for xargs.
 run_s4() {
-    local name w wa cks c lbl bin off st=0
+    local name w wa cks c lbl bin off mode st=0
     IFS='|' read -r name w wa cks <<< "$1"
     cd "$WORK" || return 1
     # shellcheck disable=SC2086
@@ -333,9 +333,10 @@ run_s4() {
     echo "$st" > "res/s4/$name.a32.rc"
     [ "$st" = 0 ] || return 0
     for c in $cks; do
-        IFS=: read -r lbl bin off <<< "$c"
+        IFS=: read -r lbl bin off mode <<< "$c"
         { st=0
-          { timeout "$JOB_TIMEOUT" qemu-aarch64 -cpu cortex-a53 "$bin" "s4/$name.bin" "$off" > "res/s4/$name.$lbl.txt" \
+          # shellcheck disable=SC2086
+          { timeout "$JOB_TIMEOUT" qemu-aarch64 -cpu cortex-a53 "$bin" "s4/$name.bin" "$off" $mode > "res/s4/$name.$lbl.txt" \
                 2> "res/s4/$name.$lbl.err" || st=$?; } 2> /dev/null
           echo "$st" > "res/s4/$name.$lbl.rc"; } &
     done
@@ -348,6 +349,18 @@ s4_sum() { grep -m 1 "^SUMMARY xh_$2: base offset " "$WORK/res/s4/$1.txt" 2> /de
 s4_configs() { sed -nE 's/^SUMMARY xh_[a-z0-9]+: base offset [0-9]+ B, ([0-9]+) configs.*/\1/p' <<< "$1"; }
 # s4_fails <SUMMARY line>: its number of failing configurations
 s4_fails() { sed -nE 's/.*, failing configs ([0-9]+)$/\1/p' <<< "$1"; }
+# s5_sum <name>.<label> <harness o|e|x48> <check fzdn|dn0|rm>: the SUMMARY line of one check of a checker run in the
+# special-value mode s5 (empty if there is none)
+s5_sum() { grep -m 1 "^SUMMARY xh_$2 S5 $3: base offset " "$WORK/res/s4/$1.txt" 2> /dev/null || true; }
+# s5_nums <SUMMARY line of s5_sum>: its fields "<FPCR> <configs> <kernel runs> <words> <differing from ref.c>
+# <canonicalised words> <canonicalised configs> <layout differences> <differing from ARM32> <their bits> <layout 0:
+# both NaN> <layout 0: other> <configs differing from ARM32> <NaN in both> <failing configs>", or nothing
+s5_nums() {
+    local re='^SUMMARY [a-z0-9_]+ +S5 [a-z0-9]+: base offset [0-9]+ B, FPCR ([0-9a-f]+), ([0-9]+) configs, ([0-9]+) kernel runs, ([0-9]+) words, '
+    re+='vs ref\.c ([0-9]+) differing \(canonicalised ([0-9]+) in ([0-9]+) configs\), layouts ([0-9]+) differing, vs ARM32 ([0-9]+) differing '
+    re+='\(([0-9]+) bits; layout 0: both NaN ([0-9]+), other ([0-9]+), in ([0-9]+) configs\), NaN in both ([0-9]+), failing configs ([0-9]+)$'
+    if [[ $1 =~ $re ]]; then echo "${BASH_REMATCH[*]:1}"; fi
+}
 
 # s3_check <name> <provider line> <records "e o x4 x8 x8_t"> <chain transforms> <canary line or ->: one g1_check run
 # in $WORK/res/s3: exit 0, the provider line first, no CRASH: or CANARY: line, the SUMMARY line with exactly these

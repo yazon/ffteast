@@ -17,7 +17,8 @@
  *           counted). Base offset 64: in and out 64-byte aligned, as on ARM32; 16 or 4: that many bytes after a 64-byte
  *           boundary. It links no FFTS library: its plan layout is the work tree's (ffts_internal.h), checked against
  *           the offsets the kernels load (ffts_asm_offsets.h).
- *   usage: ARM32 xh_o <dump-out> [maxlg]   (default 17)      AArch64 xh_o <dump-in> [base offset 64|16|4]   (default 64)
+ *   usage: ARM32 xh_o <dump-out> [maxlg]   (default 17)
+ *          AArch64 xh_o <dump-in> [base offset 64|16|4 [s5]]   (default 64; s5: the special-value mode, below)
  *
  * Union of both earlier input sets plus new stressors:
  *   plans:    real ffts_init_1d plans of the ARM32 side (offsets, i0, i1, N), N = 2^5 .. 2^maxlg (odd log2), f and i.
@@ -40,13 +41,23 @@
  *             copy must be unchanged;
  *   ABI:      x18-x29, d8-d15 seeded and checked, SP and FPCR checked; caller-saved x3-x16, v0-v31 filled with
  *             garbage that differs between the two calls (the output must not depend on it).
- * FPCR (A64 only; A32 NEON always uses StandardFPCR): 0 for FP-safe patterns, FZ|DN for P2/P6.
- * Info runs (A64 only, base offset 64 only, not compared with A32): P2/P6 under FPCR = 0 and P4/P5/P7 under
- * FPCR.RMode = RM: the kernel and ref.c must agree with each other if they perform the same IEEE operations in the
- * same operand order.
+ * FPCR (A64 only; A32 NEON always uses StandardFPCR: DN and FZ set, round to nearest, A32 shared_pseudocode.txt:430):
+ * the default mode (gate stage S4) runs the FP-safe patterns under FPCR = 0 and P2/P6 under FZ|DN. The special-value
+ * mode s5 (gate stage S5) runs, in the same two layouts and through the same canary, only these checks:
+ *   fzdn  P2/P6 under FPCR = FZ|DN: bit-identical to ARM32 and to ref.c under FZ|DN;
+ *   dn0   P2/P6 under FPCR = 0 (subnormals neither flushed on input nor on output, A64 shared_pseudocode.txt:5440,5368;
+ *         NaN operands propagated instead of the default NaN, :5332): identical to ref.c under FPCR = 0 after NaN
+ *         canonicalisation (every NaN, of any sign and payload, becomes one pattern; ref.c performs the same operations
+ *         but does not keep the kernel's NaN operand order, so its NaN payloads may differ), and the two layouts
+ *         bit-identical to each other;
+ *   rm    P4/P5/P7 under FPCR.RMode = RM (round towards minus infinity, :5384,5212): bit-identical to ref.c under RM;
+ * each with the FPCR it set in force at every kernel call (as the canary read it) and after every ref.c call. The words
+ * that differ from ARM32 under dn0 and rm are counted: they show that the mode took effect.
+ * Test-only builds for the gate's negative controls: -DXH_PLANT_FPCR0 runs the fzdn check under FPCR = 0;
+ * -DXH_PLANT_RAW compares the dn0 check without NaN canonicalisation.
  * A SIGSEGV handler names the configuration and the region that was hit before exiting with status 139.
- * Exit status (AArch64): 0 every configuration passed, 1 a configuration failed, 2-4 a usage error or a missing, short
- * or inconsistent dump, 139 a fault.
+ * Exit status (AArch64): 0 every configuration passed (every check in the mode s5), 1 a configuration failed, 2-4 a usage
+ * error or a missing, short or inconsistent dump, 139 a fault.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -214,9 +225,11 @@ extern void neon_static_o_i(ffts_plan_t *, const void *, void *);
  * before/after (the trampoline restores FPCR after the call) */
 extern void g1_canary_call(void *fn, const void *a0, const void *a1, const void *a2, uint64_t *st);
 static inline void set_fpcr(uint64_t v) { __asm__ volatile("msr fpcr, %0" :: "r"(v)); }
+static inline uint64_t get_fpcr(void) { uint64_t v; __asm__ volatile("mrs %0, fpcr" : "=r"(v)); return v; }
 static uint64_t sm;
 static uint64_t r64(void) { sm += 0x9e3779b97f4a7c15ull; uint64_t z = sm; z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
                             z = (z ^ (z >> 27)) * 0x94d049bb133111ebull; return z ^ (z >> 31); }
+static uint64_t fpcr_in;                  /* FPCR at the last kernel call, as the canary trampoline read it */
 /* returns a bit mask of ABI violations; 0 = clean */
 static unsigned run_canary(kfn fn, ffts_plan_t *p, const void *in, void *out, uint64_t seed)
 {
@@ -231,6 +244,7 @@ static unsigned run_canary(kfn fn, ffts_plan_t *p, const void *in, void *out, ui
     for (int r = 18; r <= 29; r++) st[r] = 0xc0de000000000000ull | ((uint64_t) r << 40) | (seed & 0xffffffffu);
     for (int k = 8; k <= 15; k++) st[32 + 2 * k] = 0xd00d000000000000ull | ((uint64_t) k << 40) | (seed & 0xffffffffu);
     g1_canary_call((void *) fn, p, in, out, st);
+    fpcr_in = st[197];
     unsigned bad = 0;
     for (int r = 0; r < 12; r++) if (st[100 + r] != st[18 + r]) bad |= 1u << r;           /* x18..x29 */
     for (int k = 0; k < 8; k++) if (st[132 + 2 * (8 + k)] != st[32 + 2 * (8 + k)]) bad |= 1u << (12 + k);   /* d8..d15 */
@@ -240,6 +254,28 @@ static unsigned run_canary(kfn fn, ffts_plan_t *p, const void *in, void *out, ui
 }
 #define ISNAN(w) (((w) & 0x7f800000u) == 0x7f800000u && ((w) & 0x7fffffu))
 static size_t ndiff(const uint32_t *a, const uint32_t *b, size_t n) { size_t c = 0; for (size_t i = 0; i < n; i++) c += a[i] != b[i]; return c; }
+/* the checks of a configuration: s4 (FP-safe patterns, FPCR = 0) and fzdn (P2/P6) in the default mode; fzdn, dn0 and rm
+ * in the mode s5 (see the top of this file). FPCR bits as in StandardFPCR: DN 25, FZ 24, RMode 23:22 (0b10 = RM). */
+enum { CK_S4, CK_FZDN, CK_DN0, CK_RM, NCK };
+static const char *const CK_NAME[NCK] = { "s4", "fzdn", "dn0", "rm" };
+#ifdef XH_PLANT_FPCR0
+static const uint64_t CK_FPCR[NCK] = { 0, 0, 0, 0x00800000u };            /* negative control: fzdn under FPCR = 0 */
+#else
+static const uint64_t CK_FPCR[NCK] = { 0, 0x03000000u, 0, 0x00800000u };
+#endif
+/* NaN canonicalisation (dn0): every NaN becomes the default NaN pattern, every other word stays */
+#ifdef XH_PLANT_RAW
+static uint32_t canon(uint32_t w) { return w; }                          /* negative control: no canonicalisation */
+#else
+static uint32_t canon(uint32_t w) { return ISNAN(w) ? 0x7fc00000u : w; }
+#endif
+/* the totals of one check of the mode s5: configurations, kernel runs, words, failing configurations; words and bits that
+ * differ from ARM32 (both layouts), and of layout 0's such words those that are NaN on both sides and the others, and
+ * the configurations with any; words that differ from ref.c (after canonicalisation in dn0), words that are equal only
+ * after canonicalisation and their configurations; words that differ between the layouts; words that are NaN in the
+ * kernel's (layout 0) and in ref.c's output */
+typedef struct { size_t cfg, runs, words, fails, dw, db, anan, aoth, acfg, dref, canw, canc, lay, nan; } ckstat;
+static ckstat CS[NCK];
 #else
 extern void neon_static_o_f(ffts_plan_t *, const void *, void *);
 extern void neon_static_o_i(ffts_plan_t *, const void *, void *);
@@ -251,7 +287,7 @@ typedef struct { uint32_t magic, lg, inv, i0, i1, no; } plan_hdr;
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);     /* every finished line is out before a fault ends the process */
-    if (argc < 2) { printf("usage: xh_o <dump file> [maxlg (ARM32 side) | base offset 64|16|4 (AArch64 side)]\n"); return 2; }
+    if (argc < 2) { printf("usage: xh_o <dump file> [maxlg (ARM32 side) | base offset 64|16|4 [s5] (AArch64 side)]\n"); return 2; }
     PG = (size_t) sysconf(_SC_PAGESIZE);
     NOPAGE = mmap(NULL, PG, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (NOPAGE == MAP_FAILED) { perror("mmap"); return 9; }
@@ -260,12 +296,14 @@ int main(int argc, char **argv)
 #ifdef __aarch64__
     size_t off = argc > 2 ? (size_t) atoi(argv[2]) : 64, mis = off % 64;
     if (off != 64 && off != 16 && off != 4) { printf("xh_o: the base offset must be 64, 16 or 4\n"); return 2; }
+    int s5 = argc > 3 && strcmp(argv[3], "s5") == 0;
+    if (argc > 4 || (argc > 3 && !s5)) { printf("xh_o: the only mode is s5\n"); return 2; }
     FILE *f = fopen(argv[1], "rb");
     if (!f) { printf("%s missing\n", argv[1]); return 2; }
     uint32_t hdr[2];
     if (fread(hdr, 4, 2, f) != 2 || hdr[0] != XH_MAGIC) { printf("%s: not a dump of xh_o\n", argv[1]); return 4; }
     int maxlg = (int) hdr[1];
-    size_t fails = 0, configs = 0, words = 0, bits = 0, dwords = 0, runs = 0, info_cfg = 0, info_ds_ref = 0, info_ref_nonnan = 0;
+    size_t fails = 0, configs = 0, words = 0, bits = 0, dwords = 0, runs = 0;
     size_t sum_minus0 = 0, sum_nan = 0;
 #else
     size_t mis = 0;                                    /* ARM32: in and out 64-byte aligned */
@@ -338,49 +376,76 @@ int main(int argc, char **argv)
 #ifdef __aarch64__
             if (fread(a32, 4, nw, f) != nw) { printf("%s short\n", argv[1]); return 4; }
             kfn K = inv ? neon_static_o_i : neon_static_o_f;
-            uint64_t fpcr = special ? 0x03000000u : 0;
-            size_t d[2], db[2], unw[2], rzbad[2], pad[2], dref, nminus0 = 0, nnan = 0;
-            unsigned canary[2], memchg[2];
-            for (int k = 0; k < 2; k++) {              /* k = memory layout */
-                for (size_t i = 0; i < nw; i++) out[k][i] = SENT;
-                unsigned char *rz = k == 0 ? (unsigned char *) out[k] - RZ : (unsigned char *) (out[k] + nw);
-                memset(rz, 0xa5, RZ);
-                set_fpcr(fpcr);
-                canary[k] = run_canary(K, &q[k], in[k], out[k], 0x1000u * (uint64_t) configs + 17u * (uint64_t) k + 1u);
-                set_fpcr(0);
-                memcpy(o[k], out[k], 4 * nw);
-                d[k] = 0; db[k] = 0;
-                for (size_t i = 0; i < nw; i++) if (o[k][i] != a32[i]) { d[k]++; db[k] += (size_t) __builtin_popcount(o[k][i] ^ a32[i]); }
-                unw[k] = 0; for (size_t i = 0; i < nw; i++) unw[k] += o[k][i] == SENT;
-                rzbad[k] = 0; for (int i = 0; i < RZ; i++) rzbad[k] += rz[i] != 0xa5;
-                pad[k] = gcheck();
-                memchg[k] = (memcmp(in[k], in_copy, 4 * nw) != 0) | (memcmp(offs[k], offs0, no * sizeof(ptrdiff_t)) != 0) << 1 |
-                            (memcmp(ee[k], ee_c, 16) != 0 || memcmp(oe[k], oe_c, 16) != 0 || memcmp(eo[k], DECOY, 16) != 0) << 2 |
-                            (memcmp(&q[k], &q_copy[k], sizeof q[k]) != 0) << 3;
-                words += nw; bits += db[k]; dwords += d[k]; runs++;
+            int ck[2], nck = 0;                        /* the checks of this configuration */
+            if (!s5) ck[nck++] = special ? CK_FZDN : CK_S4;
+            else if (special) { ck[nck++] = CK_FZDN; ck[nck++] = CK_DN0; }
+            else if (pat == 4 || pat == 5 || pat == 7) ck[nck++] = CK_RM;
+            for (int c = 0; c < nck; c++) {
+                uint64_t fpcr = CK_FPCR[ck[c]];
+                if (s5) snprintf(CUR, sizeof CUR, "%s N=%zu %s P%d T%d i0=%u i1=%u", CK_NAME[ck[c]], N, inv ? "inv" : "fwd", pat, tw, h.i0, h.i1);
+                size_t d[2], db[2], unw[2], rzbad[2], pad[2], dref, nminus0 = 0, nnan = 0;
+                unsigned canary[2], memchg[2], fpbad = 0;
+                for (int k = 0; k < 2; k++) {          /* k = memory layout */
+                    for (size_t i = 0; i < nw; i++) out[k][i] = SENT;
+                    unsigned char *rz = k == 0 ? (unsigned char *) out[k] - RZ : (unsigned char *) (out[k] + nw);
+                    memset(rz, 0xa5, RZ);
+                    set_fpcr(fpcr);
+                    canary[k] = run_canary(K, &q[k], in[k], out[k], 0x1000u * (uint64_t) configs + 0x100u * (uint64_t) c + 17u * (uint64_t) k + 1u);
+                    fpbad |= fpcr_in != fpcr;
+                    set_fpcr(0);
+                    memcpy(o[k], out[k], 4 * nw);
+                    d[k] = 0; db[k] = 0;
+                    for (size_t i = 0; i < nw; i++) if (o[k][i] != a32[i]) { d[k]++; db[k] += (size_t) __builtin_popcount(o[k][i] ^ a32[i]); }
+                    unw[k] = 0; for (size_t i = 0; i < nw; i++) unw[k] += o[k][i] == SENT;
+                    rzbad[k] = 0; for (int i = 0; i < RZ; i++) rzbad[k] += rz[i] != 0xa5;
+                    pad[k] = gcheck();
+                    memchg[k] = (memcmp(in[k], in_copy, 4 * nw) != 0) | (memcmp(offs[k], offs0, no * sizeof(ptrdiff_t)) != 0) << 1 |
+                                (memcmp(ee[k], ee_c, 16) != 0 || memcmp(oe[k], oe_c, 16) != 0 || memcmp(eo[k], DECOY, 16) != 0) << 2 |
+                                (memcmp(&q[k], &q_copy[k], sizeof q[k]) != 0) << 3;
+                    words += nw; bits += db[k]; dwords += d[k]; runs++;
+                }
+                set_fpcr(fpcr); ref_static_o(&q[0], in[0], ref, inv); fpbad |= get_fpcr() != fpcr; set_fpcr(0);
+                for (size_t i = 0; i < nw; i++) { nminus0 += a32[i] == 0x80000000u; nnan += ISNAN(a32[i]); }
+                int bad = 0;
+                for (int k = 0; k < 2; k++) bad |= unw[k] || rzbad[k] || pad[k] || canary[k] || memchg[k];
+                if (!s5) {                             /* stage S4: against ARM32 and ref.c */
+                    dref = ndiff(ref, a32, nw);
+                    bad |= dref != 0 || d[0] || d[1];
+                    fails += bad; sum_minus0 += nminus0; sum_nan += nnan;
+                    printf("N=%-7zu %s P%d T%d FPCR=%08llx i0=%-5u i1=%-5u | L0 diff=%zu (%zu bits) L1 diff=%zu (%zu bits) ref diff=%zu | "
+                           "unwritten %zu/%zu redzone %zu/%zu pad %zu/%zu | canary %x/%x mem %x/%x | -0 %zu NaN %zu %s\n",
+                           N, inv ? "inv" : "fwd", pat, tw, (unsigned long long) fpcr, h.i0, h.i1, d[0], db[0], d[1], db[1], dref,
+                           unw[0], unw[1], rzbad[0], rzbad[1], pad[0], pad[1], canary[0], canary[1], memchg[0], memchg[1], nminus0,
+                           nnan, bad ? "FAIL" : "ok");
+                    continue;
+                }
+                /* stage S5: fzdn against ARM32 and ref.c bit for bit; dn0 against ref.c after canonicalisation, the two
+                   layouts bit for bit; rm against ref.c bit for bit */
+                ckstat *s = &CS[ck[c]];
+                size_t dr[2] = { 0, 0 }, cw = 0, lay = 0, an = 0, ao = 0, nb = 0;
+                for (int k = 0; k < 2; k++)
+                    for (size_t i = 0; i < nw; i++) {
+                        uint32_t x = o[k][i], r = ref[i];
+                        if (ck[c] == CK_DN0 ? canon(x) != canon(r) : x != r) dr[k]++;
+                        else if (x != r) cw++;          /* dn0: equal only after canonicalisation */
+                    }
+                for (size_t i = 0; i < nw; i++) {
+                    lay += o[0][i] != o[1][i]; nb += ISNAN(o[0][i]) && ISNAN(ref[i]);
+                    if (o[0][i] != a32[i]) { if (ISNAN(o[0][i]) && ISNAN(a32[i])) an++; else ao++; }
+                }
+                bad |= dr[0] || dr[1] || lay || fpbad;
+                if (ck[c] == CK_FZDN) bad |= d[0] || d[1];
+                s->cfg++; s->runs += 2; s->words += 2 * nw; s->fails += bad; s->dw += d[0] + d[1]; s->db += db[0] + db[1];
+                s->anan += an; s->aoth += ao; s->acfg += d[0] != 0; s->dref += dr[0] + dr[1]; s->canw += cw; s->canc += cw != 0;
+                s->lay += lay; s->nan += nb;
+                printf("%-4s N=%-7zu %s P%d T%d FPCR=%08llx i0=%-5u i1=%-5u | vs ref.c L0 %zu L1 %zu (canonicalised %zu) layouts %zu | "
+                       "vs ARM32 L0 %zu (%zu bits; both NaN %zu, other %zu) L1 %zu | unwritten %zu/%zu redzone %zu/%zu pad %zu/%zu | "
+                       "canary %x/%x FPCR %s mem %x/%x | NaN in both %zu %s\n",
+                       CK_NAME[ck[c]], N, inv ? "inv" : "fwd", pat, tw, (unsigned long long) fpcr, h.i0, h.i1, dr[0], dr[1], cw, lay,
+                       d[0], db[0], an, ao, d[1], unw[0], unw[1], rzbad[0], rzbad[1], pad[0], pad[1], canary[0], canary[1],
+                       fpbad ? "LOST" : "ok", memchg[0], memchg[1], nb, bad ? "FAIL" : "ok");
             }
-            set_fpcr(fpcr); ref_static_o(&q[0], in[0], ref, inv); set_fpcr(0);
-            dref = ndiff(ref, a32, nw);
-            for (size_t i = 0; i < nw; i++) { nminus0 += a32[i] == 0x80000000u; nnan += (a32[i] & 0x7f800000u) == 0x7f800000u && (a32[i] & 0x7fffffu); }
-            int bad = dref != 0;
-            for (int k = 0; k < 2; k++) bad |= d[k] || unw[k] || rzbad[k] || pad[k] || canary[k] || memchg[k];
-            fails += bad; configs++; sum_minus0 += nminus0; sum_nan += nnan;
-            printf("N=%-7zu %s P%d T%d FPCR=%08llx i0=%-5u i1=%-5u | L0 diff=%zu (%zu bits) L1 diff=%zu (%zu bits) ref diff=%zu | "
-                   "unwritten %zu/%zu redzone %zu/%zu pad %zu/%zu | canary %x/%x mem %x/%x | -0 %zu NaN %zu %s\n",
-                   N, inv ? "inv" : "fwd", pat, tw, (unsigned long long) fpcr, h.i0, h.i1, d[0], db[0], d[1], db[1], dref,
-                   unw[0], unw[1], rzbad[0], rzbad[1], pad[0], pad[1], canary[0], canary[1], memchg[0], memchg[1], nminus0,
-                   nnan, bad ? "FAIL" : "ok");
-            /* info runs: same op, same operand order => identical under any FPCR */
-            uint64_t info_fpcr = special ? 0 : (pat == 4 || pat == 5 || pat == 7) ? 0x00800000u : (uint64_t) -1;
-            if (info_fpcr != (uint64_t) -1 && mis == 0) {
-                set_fpcr(info_fpcr); run_canary(K, &q[0], in[0], o[0], 7); set_fpcr(0);
-                set_fpcr(info_fpcr); ref_static_o(&q[0], in[0], ref, inv); set_fpcr(0);
-                size_t dr = ndiff(o[0], ref, nw), da = ndiff(o[0], a32, nw), drn = 0;
-                for (size_t i = 0; i < nw; i++) drn += o[0][i] != ref[i] && !(ISNAN(o[0][i]) && ISNAN(ref[i]));
-                info_cfg++; info_ds_ref += dr != 0; info_ref_nonnan += drn;
-                printf("  info FPCR=%08llx: kernel vs ref.c %zu (not both NaN: %zu), kernel vs ARM32 %zu (expected > 0 only for specials/RM)\n",
-                       (unsigned long long) info_fpcr, dr, drn, da);
-            }
+            configs++;
 #else
             (void) special;                            /* A32 NEON always runs under StandardFPCR */
             for (int L = 0; L < 2; L++) {
@@ -412,12 +477,21 @@ int main(int argc, char **argv)
 #endif
     fclose(f);
 #ifdef __aarch64__
+    if (s5) {
+        size_t sf = 0;
+        for (int c = CK_FZDN; c < NCK; c++) {
+            ckstat *s = &CS[c];
+            printf("SUMMARY xh_o S5 %s: base offset %zu B, FPCR %08llx, %zu configs, %zu kernel runs, %zu words, vs ref.c %zu differing "
+                   "(canonicalised %zu in %zu configs), layouts %zu differing, vs ARM32 %zu differing (%zu bits; layout 0: both NaN %zu, "
+                   "other %zu, in %zu configs), NaN in both %zu, failing configs %zu\n", CK_NAME[c], off, (unsigned long long) CK_FPCR[c],
+                   s->cfg, s->runs, s->words, s->dref, s->canw, s->canc, s->lay, s->dw, s->db, s->anan, s->aoth, s->acfg, s->nan, s->fails);
+            sf += s->fails;
+        }
+        return sf != 0;
+    }
     printf("SUMMARY xh_o: base offset %zu B, %zu configs, %zu kernel runs, %zu words compared with ARM32 (+ ref.c), "
            "differing words %zu, differing bits %zu, -0 words %zu, NaN words %zu, failing configs %zu\n",
            off, configs, runs, words, dwords, bits, sum_minus0, sum_nan, fails);
-    if (mis == 0)
-        printf("SUMMARY info: %zu runs (specials under FPCR=0, P4/P5/P7 under RMode=RM): kernel != ref.c in %zu (words where not both NaN: %zu)\n",
-               info_cfg, info_ds_ref, info_ref_nonnan);
     return fails != 0;
 #else
     printf("xh_o ARM32: reference written for %zu configs (2 layouts each); configs with unwritten words, red-zone or "
