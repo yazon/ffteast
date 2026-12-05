@@ -55,6 +55,12 @@
 #          the pushed commits. spdx-exempt.txt is read from each tip's tree.
 #   C2     a file under src/arch/ that is added or modified at a tip carries either line
 #          (SPDX_TXT, NEWC_TXT below, anywhere in the file); the base has neither there.
+#   N1     an identifier of the private documentation (decision, hazard, pending-decision,
+#          probe and gap numbers and the like; N_RE below), matched case-sensitively as a
+#          whole word (grep -w -E) in commit and tag objects, pushed ref names, paths and
+#          --text input. Blobs are not scanned: file contents use such tokens legitimately.
+#          Signature blocks of commit and tag objects (GitHub signs its merges) are blanked
+#          before the scan. A path with a hit is printed as "path #<n>".
 #
 # identity-allow.txt (next to this script): one address per line. The first is the
 # project's own GitHub noreply address ("own"): author and committer of every pushed
@@ -94,6 +100,8 @@ D_PATS=(                                                                        
     '0[0-9]-[A-Za-z0-9]+(-[A-Za-z0-9]+)*-(too''ls|artif''acts)'
     'G0[0-9]-G[0-9]+-too''ls'
 )
+N_RE='D[0-9]{1,2}|HZ[0-9]+|PD[0-9]+|P0[0-9][a-c]?|G0[0-9]|DM[0-9]+|MA[0-9]'    # grep -w -E
+SIG_RE=' (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----$'          # awk, after -----BEGIN/END
 P2_DIR='docs/arm64''-port/'
 P3_DIR='docs/i''sa/'
 EMAIL_RE='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
@@ -297,6 +305,25 @@ scan_deny() {       # X<n> -> $1
     done
 }
 
+scan_ids() {        # N1 -> $1: the corpus without blobs; signature blocks blanked, line numbers kept
+    local f n
+    mkdir -p "$WORK/n"
+    for f in "$WORK"/c/*; do
+        [ -e "$f" ] || continue
+        n=${f##*/}
+        case $n in
+            blob.*) ;;
+            commit.* | tag.*)
+                awk -v R="$SIG_RE" '{ s = $0; sub(/^(gpgsig(-sha256)? | )/, "", s) }
+                    !sig && s ~ ("^-----BEGIN" R) { sig = 1 }
+                    sig { print ""; if (s ~ ("^-----END" R)) sig = 0; next }
+                    { print }' "$f" > "$WORK/n/$n" ;;
+            *) cp -- "$f" "$WORK/n/$n" ;;
+        esac
+    done
+    (cd "$WORK/n" && g -r -a -n -w -E -e "$N_RE" .) | to_hits N1 >> "$1"
+}
+
 scan_ident() {      # I1 -> $1: author, committer, tagger of every commit and tag object
     local f
     for f in "$WORK"/c/commit.* "$WORK"/c/tag.*; do
@@ -400,8 +427,8 @@ obj_field() {       # field of line $2 in raw object $1: header key or message:<
         { m++; if (NR == L) { print "message:" m; exit } }' "$1"
 }
 
-label() {           # printable location of a hit; never the matched text
-    local name=$1 where=$2 sha path field
+label() {           # printable location of a hit ($3 its rule); never the matched text
+    local name=$1 where=$2 rule=${3:-} sha path field
     case $name in
         blob.*)
             sha=${name#blob.}
@@ -420,7 +447,7 @@ label() {           # printable location of a hit; never the matched text
             echo "${name%%.*} ${sha:0:12} $field" ;;
         paths)
             path=$(sed -n "${where}p" "$WORK/c/paths")
-            if withheld "$path"; then echo "path #$where"; else echo "path $path"; fi ;;
+            if [ "$rule" = N1 ] || withheld "$path"; then echo "path #$where"; else echo "path $path"; fi ;;
         refs)
             if [ $((where % 2)) -eq 1 ]; then field=local; else field=remote; fi
             echo "pushed ref $(((where + 1) / 2)) ($field name)" ;;
@@ -447,7 +474,7 @@ criterion() {       # $1 id, $2 title, $3 hits file
         echo "FAIL: $1 $2: $n hit(s)"
         NFAIL=$((NFAIL + 1))
         while IFS=$'\t' read -r name where rule; do
-            echo "  $(label "$name" "$where") $rule"
+            echo "  $(label "$name" "$where" "$rule") $rule"
         done < "$3.u" | sort
     fi
 }
@@ -475,6 +502,12 @@ deny_criterion() {      # H8 on the corpus
     else
         echo "INFO: H8 deny-list skipped: the list is absent in CI"
     fi
+}
+
+ids_criterion() {       # H10 on the corpus
+    : > "$WORK/h10"
+    scan_ids "$WORK/h10"
+    criterion H10 "docs-repository identifiers [N1]" "$WORK/h10"
 }
 
 # --- modes --------------------------------------------------------------------------------
@@ -511,6 +544,7 @@ run_ranges() {      # $1 = discover tags (1/0), $2 = pre-push (1/0)
     echo "INFO: H9 scope: $SPDX_TIPS tip(s), $SPDX_FILES added or modified file(s) against the base," \
         "$SPDX_EXEMPTED exempt, $SPDX_ARCH under $ARCH_DIR"
     criterion H9 "SPDX header [C1-C2]" "$WORK/h9"
+    ids_criterion
     summary
 }
 
@@ -567,6 +601,7 @@ mode_text() {
     echo "stage H: text, $((nlines)) line(s)"
     content_criteria
     deny_criterion
+    ids_criterion
     summary
 }
 
@@ -665,6 +700,16 @@ st_commit() {
     t=$(GIT_INDEX_FILE=$idx git write-tree)
     c=$(git commit-tree "$t" "${pargs[@]}" -F "$msg")
     git update-ref "refs/heads/$br" "$c"
+}
+
+# st_signed <branch> <signature line> <message line>: a commit on the base with the tree of
+# c_N1m and a gpgsig header in GitHub's form (the signature is not valid; nothing checks it)
+st_signed() {
+    printf 'tree %s\nparent %s\nauthor selftest <%s> 0 +0000\ncommitter selftest <%s> 0 +0000\n' \
+        "$(git rev-parse "c_N1m^{tree}")" "$BASE" "$OWN" "$OWN" > "$ST/signed"
+    printf 'gpgsig -----BEGIN PGP SIGNATURE-----\n \n %s\n -----END PGP SIGNATURE-----\n\n%s\n' \
+        "$2" "$3" >> "$ST/signed"
+    git update-ref "refs/heads/$1" "$(git hash-object -t commit -w -- "$ST/signed")"
 }
 
 # expect_red <case> <rule> <needle-file or -> <plain|word> <command...>: exit 1, a hit of
@@ -853,6 +898,48 @@ mode_self_test() {
     printf '%s\n' "$s" > "$ST/msg"
     st_commit c_M1l "$ST/msg" "$BASE" add selftest/clean.txt "$ST/content"
     expect_red M1-73-characters M1 - plain H --range "$BASE..c_M1l"
+
+    # 6a. identifiers of the private documentation (N1): red in --text input (one form of the
+    #     pattern per line, each reported), in a commit message (also after a signature
+    #     block), in a path and in a pushed annotated tag; clean for near-misses and inside
+    #     a signature block. The planted identifiers are assembled from pieces.
+    printf '%s\n' 'D''24' 'HZ''12' 'PD''5' 'P0''6c' 'G0''1' 'DM''7' 'MA''2' > "$ST/needle"
+    { printf 'A pull request body.\n\n'; sed 's/^/It cites /; s/$/ by mistake./' "$ST/needle"; } > "$ST/text.md"
+    expect_red N1-text N1 "$ST/needle" word H --text "$ST/text.md"
+    if ! grep -q '^FAIL: H10 .*: 7 hit(s)$' "$ST/log"; then ctl_bad "N1 did not report every planted form"; fi
+    { st_hdr '#'; printf 'clean\n'; } > "$ST/n1.txt"
+    s='PD''12'
+    printf '%s\n' "$s" > "$ST/needle"
+    printf 'Self-test case N1 in a commit message, %s\n' "$s" > "$ST/msg"
+    st_commit c_N1m "$ST/msg" "$BASE" add selftest/clean.txt "$ST/n1.txt"
+    expect_red N1-commit-message N1 "$ST/needle" word H --range "$BASE..c_N1m"
+    st_signed c_N1sm 'wsFcBAABCAAQ' "Self-test case N1 after a signature block, $s"
+    expect_red N1-message-of-a-signed-commit N1 "$ST/needle" word H --range "$BASE..c_N1sm"
+    s='D''24'
+    printf '%s\n' "$s" > "$ST/needle"
+    printf 'Self-test case N1 in a path\n' > "$ST/msg"
+    st_commit c_N1p "$ST/msg" "$BASE" add "selftest/$s.txt" "$ST/n1.txt"
+    expect_red N1-path N1 "$ST/needle" word H --range "$BASE..c_N1p"
+    printf 'Self-test case N1 in a tag message\n' > "$ST/msg"
+    st_commit c_N1t "$ST/msg" "$BASE" add selftest/clean.txt "$ST/n1.txt"
+    s='HZ''3'
+    printf '%s\n' "$s" > "$ST/needle"
+    git tag -a -m "Release notes that cite $s" t_N1 c_N1t
+    printf 'refs/tags/t_N1 %s refs/tags/t_N1 %s\n' "$(git rev-parse t_N1)" \
+        0000000000000000000000000000000000000000 > "$ST/refs.in"
+    expect_red N1-pushed-tag N1 "$ST/needle" word prepush_from_file
+    s='It builds with -O1 and checks the d24 and d8 registers, the 2-D and N-D transforms, stages S5 and H9'
+    printf 'A pull request body.\n\n%s.\n' "$s" > "$ST/text.md"
+    expect_clean N1-near-misses-in-text H --text "$ST/text.md"
+    printf 'Self-test case N1 near-misses d24 2-D N-D S5 H9 -O1\n' > "$ST/msg"
+    st_commit c_N1n "$ST/msg" "$BASE" add selftest/clean.txt "$ST/n1.txt"
+    expect_clean N1-near-misses-in-a-commit-message H --range "$BASE..c_N1n"
+    git tag -a -m "Release notes: $s." t_N1n c_N1t
+    printf 'refs/tags/t_N1n %s refs/tags/t_N1n %s\n' "$(git rev-parse t_N1n)" \
+        0000000000000000000000000000000000000000 > "$ST/refs.in"
+    expect_clean N1-near-misses-in-a-pushed-tag prepush_from_file
+    st_signed c_N1s 'wsFc+PD''12/AAAA' 'Self-test case N1 inside a signature block'
+    expect_clean N1-inside-a-signature-block H --range "$BASE..c_N1s"
 
     # 7. every deny-list entry (only where the list exists)
     if [ "$have_deny" = 1 ]; then

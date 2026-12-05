@@ -242,8 +242,10 @@ equivalent rewrite and the null controls. The full and release tiers run every m
 ## Stage H and the deny-list
 
 Stage H (`hygiene.sh`) checks everything a push would publish: local paths, names of private documents, e-mail
-addresses, commit identities, the one-line commit message form and the SPDX headers. `bash tests/gate/hygiene.sh
---install-hook` installs the clone's pre-push and commit-msg hooks.
+addresses, commit identities, the one-line commit message form and the SPDX headers. Identifiers of the private
+documentation (decision, hazard, pending-decision, probe and gap numbers) are refused in commit and tag messages, ref
+names, paths and public text; file contents are exempt, because they use such tokens legitimately. `bash
+tests/gate/hygiene.sh --install-hook` installs the clone's pre-push and commit-msg hooks.
 
 H also reads a private deny-list from `.git/info/hygiene-deny` (one string per line). The list stays local: no commit
 carries it, because naming its strings in a public file would publish them. Without it a local run stops with exit 2.
