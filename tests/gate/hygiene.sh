@@ -56,9 +56,11 @@
 #   C2     a file under src/arch/ that is added or modified at a tip carries either line
 #          (SPDX_TXT, NEWC_TXT below, anywhere in the file); the base has neither there.
 #   N1     an identifier of the private documentation (decision, hazard, pending-decision,
-#          probe and gap numbers and the like; N_RE below), matched case-sensitively as a
-#          whole word (grep -w -E) in commit and tag objects, pushed ref names, paths and
-#          --text input. Blobs are not scanned: file contents use such tokens legitimately.
+#          probe, gap, step and question numbers and the like; N_RE below), matched
+#          case-sensitively as a whole word in commit and tag objects, pushed ref names, paths
+#          and --text input; step and question numbers (O0-O7, Q1-Q8) only where no '-'
+#          precedes them, so that compiler flags such as -O2 pass. Blobs are not scanned: file
+#          contents use such tokens legitimately.
 #          Signature blocks of commit and tag objects (GitHub signs its merges) are blanked
 #          before the scan. A path with a hit is printed as "path #<n>".
 #
@@ -100,7 +102,9 @@ D_PATS=(                                                                        
     '0[0-9]-[A-Za-z0-9]+(-[A-Za-z0-9]+)*-(too''ls|artif''acts)'
     'G0[0-9]-G[0-9]+-too''ls'
 )
-N_RE='D[0-9]{1,2}|HZ[0-9]+|PD[0-9]+|P0[0-9][a-c]?|G0[0-9]|DM[0-9]+|MA[0-9]'    # grep -w -E
+N_WORD='D[0-9]{1,2}|HZ[0-9]+|PD[0-9]+|P0[0-9][a-c]?|G0[0-9]|DM[0-9]+|MA[0-9]'  # whole words
+N_NODASH='O[0-7]|Q[1-8]'                                                         # whole words not after '-'
+N_RE="(^|[^[:alnum:]_])($N_WORD)([^[:alnum:]_]|\$)|(^|[^-[:alnum:]_])($N_NODASH)([^[:alnum:]_]|\$)"   # grep -E
 SIG_RE=' (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----$'          # awk, after -----BEGIN/END
 P2_DIR='docs/arm64''-port/'
 P3_DIR='docs/i''sa/'
@@ -321,7 +325,7 @@ scan_ids() {        # N1 -> $1: the corpus without blobs; signature blocks blank
             *) cp -- "$f" "$WORK/n/$n" ;;
         esac
     done
-    (cd "$WORK/n" && g -r -a -n -w -E -e "$N_RE" .) | to_hits N1 >> "$1"
+    (cd "$WORK/n" && g -r -a -n -E -e "$N_RE" .) | to_hits N1 >> "$1"
 }
 
 scan_ident() {      # I1 -> $1: author, committer, tagger of every commit and tag object
@@ -901,12 +905,13 @@ mode_self_test() {
 
     # 6a. identifiers of the private documentation (N1): red in --text input (one form of the
     #     pattern per line, each reported), in a commit message (also after a signature
-    #     block), in a path and in a pushed annotated tag; clean for near-misses and inside
-    #     a signature block. The planted identifiers are assembled from pieces.
-    printf '%s\n' 'D''24' 'HZ''12' 'PD''5' 'P0''6c' 'G0''1' 'DM''7' 'MA''2' > "$ST/needle"
+    #     block), in a path, in a pushed annotated tag and in a pushed branch name; clean for
+    #     near-misses (among them compiler flags and register names) and inside a signature
+    #     block. The planted identifiers are assembled from pieces.
+    printf '%s\n' 'D''24' 'HZ''12' 'PD''5' 'P0''6c' 'G0''1' 'DM''7' 'MA''2' 'O''1' 'Q''3' > "$ST/needle"
     { printf 'A pull request body.\n\n'; sed 's/^/It cites /; s/$/ by mistake./' "$ST/needle"; } > "$ST/text.md"
     expect_red N1-text N1 "$ST/needle" word H --text "$ST/text.md"
-    if ! grep -q '^FAIL: H10 .*: 7 hit(s)$' "$ST/log"; then ctl_bad "N1 did not report every planted form"; fi
+    if ! grep -q '^FAIL: H10 .*: 9 hit(s)$' "$ST/log"; then ctl_bad "N1 did not report every planted form"; fi
     { st_hdr '#'; printf 'clean\n'; } > "$ST/n1.txt"
     s='PD''12'
     printf '%s\n' "$s" > "$ST/needle"
@@ -928,10 +933,20 @@ mode_self_test() {
     printf 'refs/tags/t_N1 %s refs/tags/t_N1 %s\n' "$(git rev-parse t_N1)" \
         0000000000000000000000000000000000000000 > "$ST/refs.in"
     expect_red N1-pushed-tag N1 "$ST/needle" word prepush_from_file
-    s='It builds with -O1 and checks the d24 and d8 registers, the 2-D and N-D transforms, stages S5 and H9'
+    s='Q''7'
+    printf '%s\n' "$s" > "$ST/needle"
+    printf 'Self-test case N1 in a commit message, answer to %s\n' "$s" > "$ST/msg"
+    st_commit c_N1q "$ST/msg" "$BASE" add selftest/clean.txt "$ST/n1.txt"
+    expect_red N1-question-number-in-a-commit-message N1 "$ST/needle" word H --range "$BASE..c_N1q"
+    s='O''2'
+    printf '%s\n' "$s" > "$ST/needle"
+    printf 'refs/heads/%s-loads %s refs/heads/%s-loads %s\n' "$s" "$(git rev-parse c_N1t)" "$s" \
+        0000000000000000000000000000000000000000 > "$ST/refs.in"
+    expect_red N1-step-number-in-a-branch-name N1 "$ST/needle" word prepush_from_file
+    s='It builds with -O1, -O2 and -O3 and checks the d24, d8 and q3 registers, the 2-D and N-D transforms, stages S5 and H9'
     printf 'A pull request body.\n\n%s.\n' "$s" > "$ST/text.md"
     expect_clean N1-near-misses-in-text H --text "$ST/text.md"
-    printf 'Self-test case N1 near-misses d24 2-D N-D S5 H9 -O1\n' > "$ST/msg"
+    printf 'Self-test case N1 near-misses d24 q3 2-D N-D S5 H9 -O1 -O2 -O3\n' > "$ST/msg"
     st_commit c_N1n "$ST/msg" "$BASE" add selftest/clean.txt "$ST/n1.txt"
     expect_clean N1-near-misses-in-a-commit-message H --range "$BASE..c_N1n"
     git tag -a -m "Release notes: $s." t_N1n c_N1t

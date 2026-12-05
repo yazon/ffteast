@@ -7,7 +7,7 @@
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
 # release: full + RT (GCC 14 and CMake 4; without them the tier stops with exit 2 before any criterion runs).
 H.range         9     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
-H.selftest      66    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
+H.selftest      68    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
 S0.qemu         2     qemu-aarch64 and qemu-arm >= 8.2 (cortex-a53 and max CPUs)
 S0.base         1     the upstream base b22d839 is in the repository
