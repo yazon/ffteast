@@ -13,13 +13,13 @@ generator plus regeneration. The generated files are committed as `src/neon64_st
 
 | File | What it does |
 |---|---|
-| `gen_dsplit.py` | Generator of the e and o kernels (`--func e\|o`, `src/neon_static.s:36-420` and `:422-815`). "D-split" mapping: every A32 D register value lives in its own A64 V register, used as `.2s`; a Q operation becomes two `.2s` operations; `vswp`/`vorr` become renames; `vtrn.32` becomes `trn1`/`trn2`. Writes `<f>_dsplit.S` plus mapping rows, statistics and executed-instruction counts. Its `--check-asm FILE` mode is the symbolic checker of the e/o kernels: store streams, vector-load footprints, GPR effects, branch conditions and plan fields against the A32 source, on both control paths and both directions; `d8`–`d15` and SP restored, `x18`–`x30` untouched, `.2s` only. |
+| `gen_dsplit.py` | Generator of the e and o kernels (`--func e\|o`, `src/neon_static.s:36-420` and `:422-815`). "D-split" mapping: every A32 D register value lives in its own A64 V register, used as `.2s`; a Q operation becomes two `.2s` operations; `vswp`/`vorr` become renames; `vtrn.32` becomes `trn1`/`trn2`. The loops EE, OO and EE2 then run four leaves per iteration (below). Writes `<f>_dsplit.S` plus mapping rows, statistics and executed-instruction counts. An internal self-check compares the two-leaf code (the tails, seams, prologue and epilogue) with the A32 source symbolically. Its `--check-asm FILE` mode checks the two-leaf D-split form only (store streams, vector-load footprints, GPR effects, branch conditions and plan fields against the A32 source; `.2s` only, one loop per A32 loop): it refuses the committed four-leaf kernels, which `check_eo.py` proves. |
 | `gen_x48.py` | Generator of the x4, x8 and x8_t kernels (`src/neon_static.s:817-1224`). Register image A32 `q0`–`q7` → `v0`–`v7`, `q8`–`q15` → `v16`–`v23`; every Q operation is one `.4s` operation with the same operand order; no callee-saved register, no frame. Writes `x48.S` plus mapping rows, counts and the list of A32 forms. Its `--check-asm FILE` mode calls `check_x48.py`. |
 | `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator). Default trace mode: memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. `--mode final-state`: the final content of every output word and the final ABI state, under stated preconditions (below). |
-| `check_eo.py` | Independent final-state checker of the e and o kernels (`--func e\|o`), with its own A32 and A64 front ends (it imports nothing from `gen_dsplit.py`). It proves, for an enumeration of plans, that every output word ends with the A32 source's expression and that the ABI state is intact, under stated preconditions (below). It accepts other loop shapes, store orders and lane layouts (`.4s`, `.2d` element moves) than the D-split mapping. |
-| `static_check_eo.py` | Static scan of an assembled e/o object (`objdump -d --no-show-raw-insn` text): no fused FP op, no system-register access, no `x18`; the plan pointer `x0` neither written nor copied; callee-saved `d8`–`d15` saved before the first write, and the last write of each is its reload; SP adjusted in multiples of 16, or only by −N and +N (`sp=N`); the exact set of plan fields loaded by `ldr`/`ldp [x0, #imm]`, and no other access through `x0` (`expect=`); `.2s` operands only, and FP instructions on `.2s` vectors only, so no scalar or by-element form (`dsplit`). With `obj=FILE` also the object: every global symbol `FUNC GLOBAL HIDDEN` with a size, `.note.GNU-stack` present, no relocations in `.text`, and a `bti c` landing pad as the first instruction of every function exactly when the object carries the BTI property note. |
+| `check_eo.py` | Independent final-state checker of the e and o kernels (`--func e\|o`), with its own A32 and A64 front ends (it imports nothing from `gen_dsplit.py`). It proves, for an enumeration of plans, that every output word ends with the A32 source's expression and that the ABI state is intact, under stated preconditions (below). It accepts other loop shapes, store orders and lane layouts (`.4s`, `.2d` element moves) than the D-split mapping, and it is the checker of the committed e and o kernels (`regen.sh`, gate stage S1). |
+| `static_check_eo.py` | Static scan of an assembled e/o object (`objdump -d --no-show-raw-insn` text): no fused FP op, no system-register access, no `x18`; the plan pointer `x0` neither written nor copied; callee-saved `d8`–`d15` saved before the first write, and the last write of each is its reload; SP adjusted in multiples of 16, or only by −N and +N (`sp=N`); the exact set of plan fields loaded by `ldr`/`ldp [x0, #imm]`, and no other access through `x0` (`expect=`); the four-leaf vocabulary (`fourleaf`): FP instructions on `.2s` or `.4s` vectors only (no scalar or by-element operand, no `.2d` or other arrangement), no permute other than `trn1`/`trn2`/`zip1`/`zip2` and `dup vN.2d, vM.d[i]`, and no other vector arrangement than `.2s` and `.4s`. With `obj=FILE` also the object: every global symbol `FUNC GLOBAL HIDDEN` with a size, `.note.GNU-stack` present, no relocations in `.text`, and a `bti c` landing pad as the first instruction of every function exactly when the object carries the BTI property note. |
 | `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only `v0`–`v7`, `v16`–`v23`, `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. |
-| `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs both checkers on the written files. The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
+| `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs the checkers on the written files (`check_eo.py` for e and o, `check_x48.py` for x). The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
 
 All Python tools run with `python3` (standard library only); the checkers also need a C preprocessor driver
 (`--cpp`, default `gcc`), and the static scans need the AArch64 binutils (`aarch64-linux-gnu-objdump`, `-readelf`).
@@ -42,6 +42,41 @@ The checkers accept only this form. They reject a file without `#include "neon64
 `.global`/`.type`/`.size`/`.hidden` or `.note.GNU-stack`, with literal plan offsets, or without exactly one
 `ffts_a64_func`/`ffts_a64_endfunc` pair per function. They then run the file through `<cpp> -E -P -I <include-dir>`
 and walk each function from `ffts_a64_func <name>` to `ffts_a64_endfunc <name>`.
+
+## Four leaves per iteration in the e and o kernels
+
+Each leaf loop of `src/neon_static.s` (EE, OO, EE2) computes two leaves per iteration and advances each of its eight
+input streams by 16 bytes, so iterations k and k+1 read 32 contiguous bytes of every stream. `gen_dsplit.py` runs two
+A32 iterations per A64 iteration:
+
+* **Lanes.** The four-leaf body is the D-split body widened lane by lane: each `ld2 {.2s} #16` becomes
+  `ld2 {.4s} #32`, which puts structure element e in lane e, so iteration k lands in lanes 0–1 and k+1 in lanes 2–3
+  `[A64 ld2_advsimd_mult.txt:106]`; each `fadd`/`fsub`/`fmul`/`trn1`/`trn2` on `.2s` becomes the same operation on
+  `.4s`. These work element by element or within 64-bit lane pairs `[A64 fadd_advsimd.txt:87, fsub_advsimd.txt:87,
+  fmul_advsimd_vec.txt:87, trn1_advsimd.txt:72, trn2_advsimd.txt:72]`, so lanes 2–3 compute iteration k+1 with the same
+  operations and operand order as lanes 0–1 compute k.
+* **Stores.** After the A32 `vtrn`, each A32 `vst2` (two `st2 {.2s}` to consecutive 16-byte chunks of one 64-byte block)
+  becomes `zip1`/`zip2` and one `stp q` per destination block: `zip1` gives the words `st2` writes for iteration k,
+  `zip2` those of k+1 `[A64 zip1_advsimd.txt:72, zip2_advsimd.txt:72, st2_advsimd_mult.txt:104, stp_fpsimd.txt:137]`.
+  The scatter's one temporary is the lowest register that holds no live value at that store and is not callee-saved.
+* **Output pointers.** Iteration t writes the blocks of `offsets[2t]` and `offsets[2t+1]`; iterations k and k+1 load
+  their four entries with two `ldp` into `x3`, `x13` and `x14`, `x15` `[A64 ldp_gen.txt:113]`.
+* **Leaf constants.** `ee_ws` (`d16`, `d17`, loop invariants) is duplicated as a 64-bit pair with `dup vN.2d, vN.d[0]`
+  `[A64 dup_advsimd_elt.txt:146]`, so iteration k+1 multiplies by exactly the words iteration k uses, whatever the
+  table holds. The `dup` follows the loop-skip `cbz`, so a call that runs no four-leaf iteration does not execute it.
+* **Counts.** For a loop count c ≥ 1 in `x11`: `lsr x16, x11, #1`, `cbz x16` past the four-leaf loop, the four-leaf
+  loop counting `x16` down, then `tbz x11, #0` past the tail: an odd count runs one two-leaf iteration last, the D-split
+  body without its `subs`/`b.ne` `[A64 lsr_ubfm.txt:74, cbz.txt:49, tbz.txt:54]`. Every count c ≥ 1 is handled; real
+  plans have odd `i0` and odd (e) or even (o) `i1`, so some tails and no-tail exits run only on synthetic plans.
+* **Unchanged.** The prologue, the seams EO and OE, the reloads, the guards and the epilogue are the D-split code byte
+  for byte; so are the tails. The plan contract and `src/neon_static.s` are unchanged.
+
+The generator asserts the conditions the stage relies on: only `ee_ws` is live at a loop head, no value of a loop is
+live after it, the stored values die at their `st2` (the back edge and the tail included), `x13` is not read between
+the two offsets loads, and `x3`, `x13` and `x11`, which end a loop with other values than in the two-leaf form, are
+written before they are read again. In place for power-of-two N ≥ 32, which the library does not support, the four-leaf
+loads read iteration k+1's input before iteration k's stores, so that unsupported output differs from the two-leaf
+kernels'.
 
 ## The final-state mode of check_x48.py
 
@@ -82,8 +117,9 @@ derives from it (S8).
 ## The final-state checker of the e and o kernels (check_eo.py)
 
 `gen_dsplit.py --check-asm` compares ordered store streams and rebuilds the A32 side with the generator's own
-lowering; it accepts only the D-split shape (`.2s`, `subs #1`, one loop per A32 loop). `check_eo.py` proves the same
-final-state property as `check_x48.py --mode final-state`, for the e and o kernels, without either restriction:
+lowering; it accepts only the two-leaf D-split shape (`.2s`, `subs #1`, one loop per A32 loop), so it cannot check the
+four-leaf kernels. `check_eo.py` proves the same final-state property as `check_x48.py --mode final-state`, for the e
+and o kernels, without either restriction; it is the checker of the committed e and o kernels:
 `python3 tools/neon64/check_eo.py --src src/neon_static.s --func e|o --asm FILE.S [--include-dir DIR] [--cpp CMD]`.
 
 * **Front ends.** Its own A32 front end expands the e or o macro of `src/neon_static.s` for each direction and gives
@@ -119,7 +155,8 @@ final-state property as `check_x48.py --mode final-state`, for the e and o kerne
   refuse it, so a defect confined to a tail shows up only at its parity.
 * **Limits.** Expressions are compared, not values (as in `check_x48.py`). The FPSR exception flags of discarded lanes
   are not compared. Counts beyond the enumeration are not proven; the gate's per-pass oracle (S3) and union harnesses
-  (S4) run the kernels on real plans of larger sizes.
+  (S4) run the kernels on real plans of larger sizes, and the union harnesses also on the plans of the enumeration
+  (the parity grid).
 
 The gate runs `check_eo.py` on the committed e and o sources (S1) and on fixtures and plants that
 `tests/gate/eofs/variants.py` derives from them (S8).
