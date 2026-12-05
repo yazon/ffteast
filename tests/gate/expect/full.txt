@@ -12,8 +12,8 @@
 # dumps, the layout-A spec check and g1_gen/g1_e2e on both NEON builds (S6) + the bionic end to end, -DENABLE_NEON=OFF
 # and default (NEON), and the BTI builds and runs (S7) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the special-value,
 # contraction, allocator, raw-form library and layout-B controls (S8).
-H.range         8     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
-H.selftest      57    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
+H.range         9     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
+H.selftest      66    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
 S0.qemu         2     qemu-aarch64 and qemu-arm >= 8.2 (cortex-a53 and max CPUs)
 S0.base         1     the upstream base b22d839 is in the repository
