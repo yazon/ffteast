@@ -248,3 +248,8 @@ addresses, commit identities, the one-line commit message form and the SPDX head
 H also reads a private deny-list from `.git/info/hygiene-deny` (one string per line). The list stays local: no commit
 carries it, because naming its strings in a public file would publish them. Without it a local run stops with exit 2.
 CI has no list, and the rule reports INFO there.
+
+Public text outside git is filled in from `templates/`, without the leading comment block, and passes
+`bash tests/gate/hygiene.sh --text <file>` before it is posted. `templates/tag-message.md` gives the message of an
+annotated release tag (`git tag -a v<version> -F <file>`; a push of the tag checks it again, with the tagger) and the
+body of a GitHub Release; its `{{NOTES}}` line takes the release notes, none of them starting with `#`, which git drops.
