@@ -33,7 +33,8 @@
 #       kernel sources into the work directory, each checker reports EQUIVALENT, and each source equals its pinned
 #       sha256 (REGEN_SHA below); each committed source equals the regenerated one byte for byte (cmp), and each
 #       checker reports EQUIVALENT on the committed source itself; check_x48.py in its final-state mode reports the
-#       committed x source EQUIVALENT under exactly the preconditions XFS_PRE; the .text of each committed kernel, assembled without
+#       committed x source EQUIVALENT under exactly the preconditions XFS_PRE, and check_eo.py the committed e and o
+#       sources under exactly EOFS_PRE (every (i0, i1) in {1..5} x {0..4}); the .text of each committed kernel, assembled without
 #       branch protection, has its pinned size and sha256 (TEXT_SHA); the generators' source src/neon_static.s has its
 #       pinned sha256
 #   S2  static checks of the AArch64 objects of the generic C builds (-DENABLE_NEON=OFF: glibc and the NDK; static and
@@ -161,7 +162,13 @@
 #       fixtures and plants of the final-state mode of check_x48.py (xfs/variants.py, derived from the committed x
 #       source: x8 and x8_t without the spill and with reordered stores EQUIVALENT and refused by the trace mode; a stale
 #       register, a lost store, swapped operands, fadd made fsub, a write past the rows, a spill into another row, an
-#       unplaced load and an x4 swap refused with their pinned findings, XFS_CASES), a
+#       unplaced load and an x4 swap refused with their pinned findings, XFS_CASES), the fixtures and plants of
+#       check_eo.py (eofs/variants.py, derived from the committed e and o sources: every loop unrolled twice with a
+#       two-leaf tail, reordered stores, both, and lane moves in the unrolled OO loop EQUIVALENT and refused by
+#       gen_dsplit.py --check-asm; zip1 made zip2, the block addresses of iterations k and k+1 swapped, a tail that
+#       reads lanes 2-3, a stream step of 16 for 32, swapped fsub (in a tail) and fadd operands, a lost store, a store
+#       past its block, d8 not restored, an even-count exit into the tail, eo_ws for oe_ws and an unplaced load refused
+#       at their pinned plans with their pinned findings, EOFS_CASES), a
 #       plan offset changed by 8 (the plan-field cross-check of S2), and kernels that write d9, set FPCR.FZ (S2 scan
 #       and canary), read past their region (iso: fault, named) and write past it (chain: blamed on that call). The
 #       union harnesses, on small dumps of their own: an o kernel that loads eo_ws for oe_ws (data, through the
@@ -437,6 +444,33 @@ outside|neon_static_x8_f (n = 32): A64: 8 write(s) outside the output rows|neon_
 alias|neon_static_x8_f (n = 32): 16 output word(s) end with a different value|neon_static_x8_f (iteration j): 16 output word(s) end with a different value
 undecided|neon_static_x8_i (n = 32): A64: 8 load(s) outside data[0,256) and ws[0,96) at n = 32: aliasing cannot be decided|neon_static_x8_i (induction): A64: 8 load(s) outside the chunks of iteration j: aliasing cannot be decided
 x4_swap|neon_static_x4_i: 16 output word(s) end with a different value|-"
+# the preconditions that tools/neon64/check_eo.py, the final-state checker of the e and o kernels, must print in its
+# EQUIVALENT line (S1, S8)
+EOFS_PRE="N = 16*(i0 + 1 + 2*i1), i0 >= 1; the N/8 output blocks out + 4*offsets[k] + [0,64) (k < N/8) pairwise disjoint; in[0,8N), the plan, offsets[0,N/8) and the leaf constants ee_ws[0,16), eo_ws[0,16), oe_ws[0,16) disjoint from every output block; the stack below the entry SP disjoint from all of them"
+# the fixtures and plants of check_eo.py (S8), each derived from the committed e or o source by
+# tests/gate/eofs/variants.py, one line each: <name>|<EQUIVALENT (a fixture), or the line naming the plans that refuse
+# the plant>|<a finding of the first refusing plan, or ->. A fixture must also be refused by gen_dsplit.py --check-asm
+# and assemble.
+EOFS_CASES="e_unroll|EQUIVALENT|-
+o_unroll|EQUIVALENT|-
+e_reorder|EQUIVALENT|-
+o_reorder|EQUIVALENT|-
+e_unroll_reorder|EQUIVALENT|-
+o_unroll_reorder|EQUIVALENT|-
+e_lanes|EQUIVALENT|-
+o_lanes|EQUIVALENT|-
+zip_swap|neon_static_e_f: refused at 15 of 25 plans: (i0, i1) = (1,2) (1,3) (1,4) (2,2) (2,3) (2,4) (3,2) (3,3) (3,4) (4,2) (4,3) (4,4) (5,2) (5,3) (5,4)|neon_static_e_f (i0 = 1, i1 = 2, N = 96): A64: 4 output word(s) end with a different value
+dest_swap|neon_static_o_i: refused at 20 of 25 plans: (i0, i1) = (2,0) (2,1) (2,2) (2,3) (2,4) (3,0) (3,1) (3,2) (3,3) (3,4) (4,0) (4,1) (4,2) (4,3) (4,4) (5,0) (5,1) (5,2) (5,3) (5,4)|neon_static_o_i (i0 = 2, i1 = 0, N = 48): A64: 64 output word(s) end with a different value
+tail_lanes|neon_static_o_f: refused at 10 of 25 plans: (i0, i1) = (1,1) (1,3) (2,1) (2,3) (3,1) (3,3) (4,1) (4,3) (5,1) (5,3)|neon_static_o_f (i0 = 1, i1 = 1, N = 64): A64: 8 output word(s) end with a different value
+post16|neon_static_e_i: refused at 15 of 25 plans: (i0, i1) = (1,2) (1,3) (1,4) (2,2) (2,3) (2,4) (3,2) (3,3) (3,4) (4,2) (4,3) (4,4) (5,2) (5,3) (5,4)|neon_static_e_i (i0 = 1, i1 = 2, N = 96): A64: 64 output word(s) end with a different value
+swap_fsub|neon_static_e_f: refused at 15 of 25 plans: (i0, i1) = (1,0) (1,1) (1,2) (1,3) (1,4) (3,0) (3,1) (3,2) (3,3) (3,4) (5,0) (5,1) (5,2) (5,3) (5,4)|neon_static_e_f (i0 = 1, i1 = 0, N = 32): A64: 16 output word(s) end with a different value
+swap_fadd|neon_static_o_i: refused at 25 of 25 plans: (i0, i1) = all|neon_static_o_i (i0 = 1, i1 = 0, N = 32): A64: 8 output word(s) end with a different value
+lost|neon_static_e_i: refused at 20 of 25 plans: (i0, i1) = (1,1) (1,2) (1,3) (1,4) (2,1) (2,2) (2,3) (2,4) (3,1) (3,2) (3,3) (3,4) (4,1) (4,2) (4,3) (4,4) (5,1) (5,2) (5,3) (5,4)|neon_static_e_i (i0 = 1, i1 = 1, N = 64): A64: 4 output word(s) written by the A32 source are not written by the A64 code
+outside|neon_static_o_f: refused at 25 of 25 plans: (i0, i1) = all|neon_static_o_f (i0 = 1, i1 = 0, N = 32): A64: 4 write(s) outside the output blocks (outside the 64-byte block of offsets[1])
+d8|neon_static_e_f: refused at 25 of 25 plans: (i0, i1) = all|neon_static_e_f (i0 = 1, i1 = 0, N = 32): A64: the low half of v8 (d8) is not preserved
+noexit|neon_static_e_i: refused at 10 of 25 plans: (i0, i1) = (1,2) (1,4) (2,2) (2,4) (3,2) (3,4) (4,2) (4,4) (5,2) (5,4)|neon_static_e_i (i0 = 1, i1 = 2, N = 96): A64: 2 GPR load(s) outside the plan fields and offsets[] (outside offsets[0,N/8))
+field|neon_static_o_f: refused at 25 of 25 plans: (i0, i1) = all|neon_static_o_f (i0 = 1, i1 = 0, N = 32): A64: 16 output word(s) end with a different value
+undecided|neon_static_e_f: refused at 25 of 25 plans: (i0, i1) = all|neon_static_e_f (i0 = 1, i1 = 0, N = 32): A64: 4 load(s) at an address that no region of the preconditions places: aliasing cannot be decided"
 # text_ok <object> <e|o|x>: the object's .text has that kernel's pinned size and sha256 (TEXT_SHA); prints
 # "<size> B, sha256 <first 16 digits>"
 text_ok() {
@@ -493,6 +527,16 @@ fcheck() {
     python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --mode final-state --src "$s/neon_static.s" --asm "$1" \
         --include-dir "$s" --cpp gcc > "$2" 2>&1 || st=$?
     if [ "$st" = 0 ] && ! head -n 1 "$2" | grep -qF "check-asm ${1##*/} neon_static_{x4,x8,x8_t}_{f,i}: EQUIVALENT in the final state under the preconditions $XFS_PRE ("; then st=1; fi
+    return "$st"
+}
+# eocheck <e or o kernel source> <e|o> <log>: tools/neon64/check_eo.py of the work tree on that source
+# (src/neon_static.s, include directory src/); returns its exit status, or 1 if it exits 0 and its first line does not
+# report EQUIVALENT under exactly the preconditions EOFS_PRE
+eocheck() {
+    local s=$WORK/src/b/src st=0
+    python3 -I -B "$WORK/src/b/tools/neon64/check_eo.py" --src "$s/neon_static.s" --func "$2" --asm "$1" \
+        --include-dir "$s" --cpp gcc > "$3" 2>&1 || st=$?
+    if [ "$st" = 0 ] && ! head -n 1 "$3" | grep -qF "check-asm ${1##*/} neon_static_$2_{f,i}: EQUIVALENT in the final state under the preconditions $EOFS_PRE ("; then st=1; fi
     return "$st"
 }
 # neon_cfg <build>: "<value of ENABLE_NEON in its CMakeCache.txt, or -> <number of its ffts_static and ffts_shared
@@ -1295,6 +1339,16 @@ if on S1; then
     r=$(head -n 1 "$WORK/log/s1_final_x.txt" 2> /dev/null | sed -nE 's/^check-asm [^ ]+ [^ ]+: (EQUIVALENT|[0-9]+ finding\(s\)).*/\1/p')
     check S1.final_state 1 "check_x48.py --mode final-state on the committed x source (src/neon_static.s, include directory src/; $t ms): exit $s, ${r:-no verdict line}; every output word of the six functions and their ABI state, under the preconditions $XFS_PRE" \
         [ "$s" = 0 ]
+    # check_eo.py on the committed e and o sources: for every plan of its enumeration, every output word ends with the
+    # A32 expression and the ABI state is intact, under the preconditions it prints, which must be EOFS_PRE
+    n=0; d=""; t=$(date +%s%N)
+    for k in e o; do
+        if eocheck "$KSRC/neon64_static_$k.S" "$k" "$WORK/log/s1_final_$k.txt"; then n=$((n + 1))
+        else d="$d; $k: $(sed -n '1s/.*: \([0-9]* finding(s)\).*/\1/p; 2p' "$WORK/log/s1_final_$k.txt" 2> /dev/null | tr '\n' ' ' | cut -c1-160)"; fi
+    done
+    t=$(( ($(date +%s%N) - t) / 1000000 ))
+    check S1.final_state_eo "$n" "check_eo.py on the committed e and o sources (src/neon_static.s, include directory src/; $t ms): $n of 2 EQUIVALENT in the final state, every output word of the four functions and their ABI state, (i0, i1) in {1..5} x {0..4} with N = 16*(i0 + 1 + 2*i1), under the preconditions $EOFS_PRE${d}" \
+        [ "$n" = 2 ]
     n=0; d=""
     for k in e o x; do
         r=$(text_ok "$WORK/k/$k.plain.o" "$k") && n=$((n + 1))
@@ -2363,6 +2417,45 @@ if on S8; then
     done <<< "$XFS_CASES"
     verdict S8.xfs_fixture "$nf" "$sf" "the final-state mode of check_x48.py on the fixtures of tests/gate/xfs/variants.py, derived from the committed x source ($(grep '|EQUIVALENT|' <<< "$XFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//'): x8 and x8_t without the spill, with their stores reordered, both): $nf of $(grep -c '|EQUIVALENT|' <<< "$XFS_CASES") EQUIVALENT under the pinned preconditions, refused by the trace mode and assembled${df}"
     verdict S8.xfs_plant "$np" "$sp" "the same mode on its plants ($(grep -v '|EQUIVALENT|' <<< "$XFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')): $np of $(grep -vc '|EQUIVALENT|' <<< "$XFS_CASES") assembled and refused with their pinned findings, of the whole-function walk at n = 32 and of the induction step${dp}"
+    # check_eo.py (S1.final_state_eo): the fixtures and plants of tests/gate/eofs/variants.py, each derived from the
+    # committed e or o source and assembled; a fixture must be EQUIVALENT under EOFS_PRE and refused by gen_dsplit.py
+    # --check-asm, a plant refused by check_eo.py at exactly its pinned plans and with its pinned finding (EOFS_CASES)
+    mkdir -p "$WORK/s8/eofs"
+    EOFSPY=(python3 -I -B "$HERE/eofs/variants.py")
+    vl=$("${EOFSPY[@]}" list 2> "$WORK/log/s8_eofs_list.log" || true)
+    nf=0; np=0; sf=0; sp=0; df=""; dp=""
+    if [ "$(cut -d' ' -f1 <<< "$vl" | sort)" != "$(cut -d'|' -f1 <<< "$EOFS_CASES" | sort)" ]; then
+        sf=1; sp=1; df="; variants.py lists $(cut -d' ' -f1 <<< "$vl" | tr '\n' ' ')- not the names of EOFS_CASES"; dp=$df
+    fi
+    while IFS='|' read -r nm w1 w2; do
+        [ -n "$nm" ] || continue
+        p=$WORK/s8/eofs/$nm
+        kind=$(awk -v n="$nm" '$1 == n { print $2 }' <<< "$vl")
+        k=$(awk -v n="$nm" '$1 == n { print $3 }' <<< "$vl")
+        if [ "$w1" = EQUIVALENT ]; then want=fixture; else want=plant; fi
+        e=""
+        if [ "$kind" != "$want" ] || [[ "$k" != [eo] ]]; then e="variants.py calls it '${kind:-unknown} ${k:-?}', EOFS_CASES a $want"
+        elif ! "${EOFSPY[@]}" make "$nm" "$KSRC/neon64_static_$k.S" "$p.S" 2> "$p.make.log"; then
+            e="refused: $(head -n 1 "$p.make.log" | cut -c1-120)"
+        else
+            a=0; aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$p.S" -o "$p.o" > "$p.as.log" 2>&1 || a=$?
+            s=0; eocheck "$p.S" "$k" "$p.fs.txt" || s=$?
+            if [ "$want" = fixture ]; then
+                t=0; python3 -I -B "$WORK/src/b/tools/neon64/gen_dsplit.py" --src "$WORK/src/b/src/neon_static.s" --func "$k" \
+                    --check-asm "$p.S" --include-dir "$WORK/src/b/src" --cpp gcc > "$p.tr.txt" 2>&1 || t=$?
+                if ! { [ "$a" = 0 ] && [ "$s" = 0 ] && [ "$t" = 1 ] && head -n 1 "$p.tr.txt" | grep -q ' finding(s)$'; }; then
+                    e="assembler exit $a, check_eo.py exit $s, gen_dsplit.py --check-asm exit $t"
+                fi
+            elif ! { [ "$a" = 0 ] && [ "$s" = 1 ] && grep -qxF -- "   $w1" "$p.fs.txt" && grep -qF -- "$w2" "$p.fs.txt"; }; then
+                e="assembler exit $a, check_eo.py exit $s, $(sed -n 2p "$p.fs.txt" | cut -c1-120)"
+            fi
+        fi
+        if [ "$want" = fixture ]; then
+            if [ -z "$e" ]; then nf=$((nf + 1)); else sf=1; df="$df; $nm: $e"; fi
+        elif [ -z "$e" ]; then np=$((np + 1)); else sp=1; dp="$dp; $nm: $e"; fi
+    done <<< "$EOFS_CASES"
+    verdict S8.eofs_fixture "$nf" "$sf" "check_eo.py on the fixtures of tests/gate/eofs/variants.py, derived from the committed e and o sources ($(grep '|EQUIVALENT|' <<< "$EOFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//'): every loop unrolled twice with a two-leaf tail, stores reordered, both, and the unrolled OO loop with ld2 .4s, zip/uzp/ext/dup/ins lane moves and st1/st4 stores): $nf of $(grep -c '|EQUIVALENT|' <<< "$EOFS_CASES") EQUIVALENT under the pinned preconditions, refused by gen_dsplit.py --check-asm and assembled${df}"
+    verdict S8.eofs_plant "$np" "$sp" "check_eo.py on its plants ($(grep -v '|EQUIVALENT|' <<< "$EOFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')): $np of $(grep -vc '|EQUIVALENT|' <<< "$EOFS_CASES") assembled and refused at exactly their pinned plans (tail and no-tail plants only at their parity of i0 or i1) with their pinned findings${dp}"
     plan_plus8 FFTS_PLAN_EO_WS < "$WORK/src/b/src/ffts_asm_offsets.h" > "$WORK/s8/pins/src/ffts_asm_offsets.h"
     pe=$(plan_offsets aarch64-linux-gnu-gcc "$WORK/s8/pins/src" | awk -v want=" $PLAN_E " 'index(want, " " $1 " ") { print $2 }' | sort -n | tr '\n' ' ' | sed 's/ $//')
     check S8.kern_plan 1 "FFTS_PLAN_EO_WS changed by 8 in a copy of src/ffts_asm_offsets.h: the e plan fields lie at $pe, the S2 cross-check against $PLAN_E_OFFS fails" \
