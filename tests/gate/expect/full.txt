@@ -29,6 +29,7 @@ S1.regen        3     kernel sources (e, o, x) written by tools/neon64/regen.sh 
 S1.committed    3     committed kernel sources src/neon64_static_{e,o,x}.S equal to the regenerated ones byte for byte (cmp)
 S1.committed_check 3  committed kernel sources EQUIVALENT by their symbolic checker (gen_dsplit.py --check-asm for e and o, check_x48.py for x)
 S1.final_state  1     committed x source EQUIVALENT by check_x48.py --mode final-state under exactly the pinned preconditions
+S1.final_state_eo 2   committed e and o sources EQUIVALENT by check_eo.py (final state, 25 plans per function) under exactly the pinned preconditions
 S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (3100, 3156, 2004 bytes)
 S1.neon_static  1     src/neon_static.s, the generators' source, equal to its pinned sha256
 S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the generic C builds (-DENABLE_NEON=OFF), glibc and NDK API 21 and 37
@@ -218,6 +219,8 @@ S8.neon_static  1     copy of src/neon_static.s with one byte added: the S1 sha2
 S8.committed    1     copy of the committed kernel sources with one byte of the o source changed (a comment): the S1 comparison finds it
 S8.xfs_fixture  3     fixtures derived from the committed x source (no spill, reordered stores, both): EQUIVALENT in the final state, refused by the trace mode
 S8.xfs_plant    9     plants derived from the committed x source, each refused by the final-state mode with its pinned findings (walk at n = 32 and induction step)
+S8.eofs_fixture 8     fixtures derived from the committed e and o sources (unrolled with tails, reordered stores, both, lane moves): EQUIVALENT by check_eo.py, refused by gen_dsplit.py --check-asm
+S8.eofs_plant   12    plants derived from the committed e and o sources, each refused by check_eo.py at exactly its pinned plans with its pinned finding
 S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
 S8.s4_eows      41    forward o configurations (of 48) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
 S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swapped in e_f, before a synthetic plan stops it
