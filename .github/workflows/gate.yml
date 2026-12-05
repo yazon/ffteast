@@ -46,7 +46,8 @@ jobs:
       - name: Check out the full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # the reference builds and stage H need the upstream base b22d839
+          # the reference builds and stage H need the upstream base b22d839, stage AB the release tag
+          # v0.10.0 (a full fetch brings the tags too)
           fetch-depth: 0
           # Pull requests: the head commit, not the synthetic merge ref. Other events: the
           # expression is empty and the commit of the event is checked out.
