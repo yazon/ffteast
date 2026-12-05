@@ -221,8 +221,8 @@ S8.s4_grid      6     plants on the paths no real plan takes (o's OO and EE2 tai
 S8.s4_align     3     base offsets of an x4_f that rounds its data pointer down to 16 B: passes at 64 and 16, every forward x4 fails at 4
 S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9 (e_f, o_f, x4_f) in every forward configuration
 S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16
-S8.mut_o       4     mutants of the o kernel (every mutant of mutants/mutants.txt), each with exactly its pinned verdicts in C, S2, S3 (small, big), S4 and S5
-S8.mut_e       25    mutants of the e kernel, each with exactly its pinned verdicts
+S8.mut_o       8     mutants of the o kernel (every mutant of mutants/mutants.txt), each with exactly its pinned verdicts in C, S2, S3 (small, big), S4 and S5
+S8.mut_e       32    mutants of the e kernel, each with exactly its pinned verdicts
 S8.mut_x       18    mutants of the x4, x8 and x8_t kernels, each with exactly its pinned verdicts
 S8.mut_lib     4     four more mutants of the x kernels, each with exactly its pinned verdicts
 S8.mut_equiv   1     the equivalent rewrite of an x4_f load: passes C, S3, S4 and S5; refused by the static scan, as pinned

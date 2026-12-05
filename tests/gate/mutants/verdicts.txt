@@ -14,6 +14,10 @@ o01    red        pass         pass                          pass               
 o02    red        pass         crash:iso                     crash:iso                          crash:in_L0_end        crash:in_L0_end
 o03    red        red:scan     crash:iso                     crash:iso                          crash:plan_poison_page crash:plan_poison_page
 o04    red        pass         fail:o=3,chain=3              fail:o=6,chain=6                   fail:578:d             fail:fzdn=107,dn0=108,rm=222
+o05    red        red:scan     pass                          pass                               fail:277:d             fail:fzdn=50,dn0=50,rm=113
+o06    red        pass         pass                          pass                               fail:204:d             fail:fzdn=41,dn0=41,rm=76
+o07    red        pass         pass                          pass                               fail:195:d             fail:fzdn=32,dn0=32,rm=75
+o08    red        pass         fail:o=3,chain=3              fail:o=6,chain=6                   crash:offsets_L0_end   crash:offsets_L0_end
 e01    red        red:scan     crash:iso                     crash:iso                          fail:660:d             fail:fzdn=108,dn0=108,rm=268
 e02    red        red:scan     fail:e=3,chain=3              fail:e=6,chain=6                   fail:660:d             fail:fzdn=109,dn0=109,rm=268
 e03    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:735:d             fail:fzdn=177,dn0=177,rm=276
@@ -39,6 +43,13 @@ e22    red        pass         fail:e=3,chain=3              fail:e=6,chain=6   
 e23    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:732:d             fail:fzdn=174,dn0=174,rm=277
 e24    red        pass         pass                          pass                               fail:84:d              fail:fzdn=55,rm=127
 e25    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:651:d             fail:fzdn=102,dn0=102,rm=267
+e26    red        pass         fail:e=2,chain=2              fail:e=5,chain=5                   fail:566:d             fail:fzdn=128,dn0=128,rm=219
+e27    red        pass         fail:e=2,chain=2              fail:e=5,chain=5                   crash:out_L0_end       crash:out_L0_end
+e28    red        pass         fail:e=2,chain=2              fail:e=5,chain=5                   fail:430:d             fail:fzdn=99,dn0=99,rm=162
+e29    red        pass         fail:e=2,chain=2              fail:e=5,chain=5                   fail:540:d             fail:fzdn=106,dn0=106,rm=216
+e30    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:393:d             fail:fzdn=61,dn0=61,rm=151
+e31    red        pass         fail:e=3,chain=3              fail:e=6,chain=6                   fail:257:d             fail:fzdn=34,dn0=34,rm=104
+e32    red        pass         pass                          pass                               crash:in_L0_end        crash:in_L0_end
 x01    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=287:d          fail:fzdn=71,dn0=71,rm=108
 x02    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=288:d          fail:fzdn=72,dn0=72,rm=108
 x03    red        pass         fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=284:d        fail:fzdn=68,dn0=68,rm=108

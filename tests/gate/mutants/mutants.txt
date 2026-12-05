@@ -32,6 +32,14 @@ o03 | o | full | mutant | o_f: oe_ws loaded from the plan field at offset 8 (ws)
 o03 | neon_static_o_f | 617 | ldr x11, [x0, #PLAN_OE_WS] | ldr x11, [x0, #8]
 o04 | o | full | mutant | o_f: one fsub of the odd-even seam made an fadd (one +-i rotation)
 o04 | neon_static_o_f | 638 | fsub v25.2s, v19.2s, v16.2s | fadd v25.2s, v19.2s, v16.2s
+o05 | o | full | mutant | o_i: ee_ws before EE2 broadcast as a 32-bit element instead of a 64-bit pair (real twiddles are lane-uniform)
+o05 | neon_static_o_i | 721 | dup v16.2d, v16.d[0] | dup v16.4s, v16.s[0]
+o06 | o | quick | mutant | o_f: one fadd of the two-leaf OO tail made fsub (no real plan runs that tail)
+o06 | neon_static_o_f | 559 | fadd v22.2s, v18.2s, v16.2s | fsub v22.2s, v18.2s, v16.2s
+o07 | o | full | mutant | o_i: one fadd of the two-leaf EE2 tail made fsub (no real plan runs that tail)
+o07 | neon_static_o_i | 734 | fadd v0.2s, v0.2s, v30.2s | fsub v0.2s, v0.2s, v30.2s
+o08 | o | full | mutant | o_f: the tail test of EE inverted (tbnz: the tail on even counts, none on odd ones)
+o08 | neon_static_o_f | 549 | tbz x11, #0, 12f | tbnz x11, #0, 12f
 
 # --- e (neon_static_e_f, neon_static_e_i) -------------------------------------------------------------------------
 e01 | e | quick | mutant | e_f: eo_ws loaded from the oe_ws plan field
@@ -90,6 +98,20 @@ e24 | e | quick | mutant | e_f: an fsub computed as -(b - a): only the signs of 
 e24 | neon_static_e_f | 223 | fsub v30.2s, v26.2s, v22.2s | fsub v30.2s, v22.2s, v26.2s;fneg v30.2s, v30.2s
 e25 | e | full | mutant | e_f: eo_ws loaded de-interleaved (ld2 instead of ld1)
 e25 | neon_static_e_f | 192 | ld1 {v20.2s, v21.2s}, [x11] | ld2 {v20.2s, v21.2s}, [x11]
+e26 | e | quick | mutant | e_f: the zip1 of iteration k's first chunk made zip2 (iteration k+1's words in k's block)
+e26 | neon_static_e_f | 157 | zip1 v0.4s, v18.4s, v19.4s | zip2 v0.4s, v18.4s, v19.4s
+e27 | e | full | mutant | e_i: iteration k+1's first chunk of a block stored through iteration k's block pointer
+e27 | neon_static_e_i | 316 | stp q21, q1, [x14], #32 | stp q21, q1, [x3], #32
+e28 | e | full | mutant | e_f: one load of the four-leaf EE2 body left unwidened (ld2 .2s, #16)
+e28 | neon_static_e_f | 330 | ld2 {v28.4s, v29.4s}, [x1], #32 | ld2 {v28.2s, v29.2s}, [x1], #16
+e29 | e | full | mutant | e_f: the dup of d17 before EE dropped (lanes 2-3 of one ee_ws register stay zero)
+e29 | neon_static_e_f | 74 | dup v17.2d, v17.d[0] | nop
+e30 | e | full | mutant | e_f: one fadd of the two-leaf EE tail made fsub
+e30 | neon_static_e_f | 87 | fadd v0.2s, v0.2s, v30.2s | fsub v0.2s, v0.2s, v30.2s
+e31 | e | full | mutant | e_i: one fsub of the two-leaf EE2 tail made fadd
+e31 | neon_static_e_i | 335 | fsub v2.2s, v28.2s, v26.2s | fadd v2.2s, v28.2s, v26.2s
+e32 | e | quick | mutant | e_i: the no-tail exit of OO made a nop (an extra two-leaf iteration for an even count; real plans have odd ones)
+e32 | neon_static_e_i | 322 | tbz x11, #0, 22f | nop
 
 # --- x (neon_static_x4, _x8, _x8_t) -------------------------------------------------------------------------------
 x01 | x | full | mutant | x8_f: a spill stored to the wrong region
