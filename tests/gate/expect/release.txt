@@ -75,24 +75,24 @@ S3.huge.iso_x8  21840 x8 records of golden_huge bit-exact in iso mode with x8 al
 S3.huge.iso_x8_t 4    x8_t records of golden_huge bit-exact in iso mode with x8_t alone port
 S3.huge.ref     43694 records of golden_huge bit-exact with every kind ref (oracle/ref.c), iso and chain
 S3.e2e          40    transforms of golden_n32-1024, golden_big and golden_huge where e3 end to end equals the last golden pass
-S4.o.a32        336   o configurations written by the ARM32 reference run (N = 2^5...2^17, odd log2 N), every check clean
-S4.o.off64      336   o configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
-S4.o.off16      336   the same at base offset 16 B
-S4.o.off4       336   the same at base offset 4 B
-S4.e.a32        544   e configurations written by the ARM32 reference run (N = 2^6...2^18: 336 real plans, 112 with i1 = 0, 96 with i0 != i1)
-S4.e.off64      544   e configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
-S4.e.off16      544   the same at base offset 16 B
-S4.e.off4       544   the same at base offset 4 B
+S4.o.a32        1536  o configurations written by the ARM32 reference run (336 real plans, N = 2^5...2^17, odd log2 N; 1200 of the parity grid), every check clean
+S4.o.off64      1536  o configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.o.off16      1536  the same at base offset 16 B
+S4.o.off4       1536  the same at base offset 4 B
+S4.e.a32        1744  e configurations written by the ARM32 reference run (N = 2^6...2^18: 336 real plans, 112 with i1 = 0, 96 with i0 != i1; 1200 of the parity grid)
+S4.e.off64      1744  e configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.e.off16      1744  the same at base offset 16 B
+S4.e.off4       1744  the same at base offset 4 B
 S4.x.a32        5824  x configurations written by the ARM32 reference run (x4 4096, x8 n = 2^5...2^17 832, x8_t n = 2^5...2^18 896)
 S4.x.off64      5824  x configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
 S4.x.off16      5824  the same at base offset 16 B
 S4.x.off4       5824  the same at base offset 4 B
-S5.o.fzdn       84    o special-value configurations (P2, P6) under FPCR = FZ|DN bit-identical to ARM32 and ref.c, base offset 64 B, two layouts, canary and memory clean, FPCR kept
-S5.o.dn0        84    the same o configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
-S5.o.rm         126   o configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c
-S5.e.fzdn       136   e special-value configurations (84 real plans, 28 with i1 = 0, 24 with i0 != i1) under FZ|DN bit-identical to ARM32 and ref.c
-S5.e.dn0        136   the same e configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
-S5.e.rm         204   e configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (126 real plans, 42 with i1 = 0, 36 with i0 != i1)
+S5.o.fzdn       384   o special-value configurations (P2, P6; 84 real plans, 300 of the parity grid) under FPCR = FZ|DN bit-identical to ARM32 and ref.c, base offset 64 B, two layouts, canary and memory clean, FPCR kept
+S5.o.dn0        384   the same o configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
+S5.o.rm         576   o configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (126 real plans, 450 of the parity grid)
+S5.e.fzdn       436   e special-value configurations (84 real plans, 28 with i1 = 0, 24 with i0 != i1, 300 of the parity grid) under FZ|DN bit-identical to ARM32 and ref.c
+S5.e.dn0        436   the same e configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
+S5.e.rm         654   e configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (126 real plans, 42 with i1 = 0, 36 with i0 != i1, 450 of the parity grid)
 S5.x.fzdn       1456  x special-value configurations (x4 1024, x8 208, x8_t 224) under FZ|DN bit-identical to ARM32 and ref.c
 S5.x.dn0        1456  the same x configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
 S5.x.rm         2184  x configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (x4 1536, x8 312, x8_t 336)
@@ -215,8 +215,9 @@ S8.xfs_plant    9     plants derived from the committed x source, each refused b
 S8.eofs_fixture 6     fixtures derived from the committed e and o sources (reordered stores, str q and element-insert forms, tails first): EQUIVALENT by check_eo.py, refused by gen_dsplit.py --check-asm
 S8.eofs_plant   14    plants derived from the committed e and o sources, each refused by check_eo.py at exactly its pinned plans with its pinned finding
 S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
-S8.s4_eows      41    forward o configurations (of 48) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
+S8.s4_eows      566   forward o configurations (of 648: 48 real plans, 600 of the parity grid) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
 S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swapped in e_f, before a synthetic plan stops it
+S8.s4_grid      6     plants on the paths no real plan takes (o's OO and EE2 tails; the no-tail exits of e's three loops and of o's EE): every real plan passes, the parity grid refuses each at its parity
 S8.s4_align     3     base offsets of an x4_f that rounds its data pointer down to 16 B: passes at 64 and 16, every forward x4 fails at 4
 S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9 (e_f, o_f, x4_f) in every forward configuration
 S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16
@@ -228,8 +229,8 @@ S8.mut_equiv   1     the equivalent rewrite of an x4_f load: passes C, S3, S4 an
 S8.mut_null    3     the unmutated e, o and x kernels through the mutant driver: every stage passes
 S8.mut_anchor  3     mutant driver controls: an anchor matching no line and one matching two lines are refused; a refused mutant fails its pins
 S8.raw_obj      2     checks red on the x kernels in the raw form assembled with branch protection (no property note; not FUNC GLOBAL HIDDEN)
-S8.s5_fpcr0     163   special-value configurations of the small S4 control dumps (o, e, x) whose FZ|DN check fails when it runs under FPCR = 0
-S8.s5_raw       76    configurations of the small S4 control dumps whose FPCR = 0 check fails without NaN canonicalisation (exactly those it canonicalises)
+S8.s5_fpcr0     756   special-value configurations of the small S4 control dumps (o, e, x; the parity grid included) whose FZ|DN check fails when it runs under FPCR = 0
+S8.s5_raw       515   configurations of the small S4 control dumps whose FPCR = 0 check fails without NaN canonicalisation (exactly those it canonicalises)
 S8.contract     2     comparisons that go red when the library under test (NEON) is built without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
 S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, default NDK build (NEON), API 37
 S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, default NDK build, API 37

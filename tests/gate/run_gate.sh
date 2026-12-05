@@ -70,15 +70,17 @@
 #       record counts (S3_PIN), the provider line, no canary violation; e3 end to end equals the last golden pass
 #   S4  the union harnesses of the kernels (kernels/): for e, o and x4/x8/x8_t, a writer linked against a32 runs the
 #       pristine ARM32 kernels under qemu-arm with 64-byte aligned buffers on the harness's test data (real plans of
-#       a32, synthetic e plans with i1 = 0 and with i0 != i1, poisoned unused plan fields, eo_ws and oe_ws with
+#       a32, synthetic e plans with i1 = 0 and with i0 != i1, the parity grid of e and o: every (i0, i1) in
+#       {1..5} x {0..4} on a synthetic plan of N = 16*(i0 + 1 + 2*i1) whose offsets[] permute the output blocks,
+#       poisoned unused plan fields, eo_ws and oe_ws with
 #       different contents, eight input patterns, three or four twiddle sets) and writes the plan data and every
 #       output word; a checker with the S1 kernels runs each configuration in two memory layouts (every buffer flush
 #       against a PROT_NONE page after it, then before it), through the ABI and FPCR canary (canary64.S), at base
 #       offsets 64, 16 and 4 bytes of in/out (data for x), and compares every word with the ARM32 output and with
 #       oracle/ref.c: 0 differing bits, canary clean, no fault and no byte changed outside the buffers (red zones,
 #       gaps, guard pages), no output word left unwritten, inputs, twiddles and plan copy unchanged, in every
-#       configuration; the configuration counts are pinned. Full tier: N, n = 2^5...2^18 (o 336, e 544, x 5824
-#       configurations per offset); quick tier: N, n <= 2^13 (o 240, e 304, x 5248)
+#       configuration; the configuration counts are pinned. Full tier: N, n = 2^5...2^18 (o 1536, e 1744, x 5824
+#       configurations per offset); quick tier: N, n <= 2^13 (o 1440, e 1504, x 5248); the grid in both
 #   S5  special values (full tier). The kernels: each union harness of S4 in its special-value mode (s5), at base offset
 #       64 B, on the S4 dump: the special-value patterns (subnormals, +-0, +-Inf, quiet and signalling NaNs with
 #       payloads, tiny and huge values) under FPCR = FZ|DN bit-identical to the ARM32 dump and to oracle/ref.c under
@@ -175,7 +177,9 @@
 #       plan offset changed by 8 (the plan-field cross-check of S2), and kernels that write d9, set FPCR.FZ (S2 scan
 #       and canary), read past their region (iso: fault, named) and write past it (chain: blamed on that call). The
 #       union harnesses, on small dumps of their own: an o kernel that loads eo_ws for oe_ws (data, through the
-#       distinct contents), an e kernel with i0 and i1 swapped (only the synthetic plans see it), an x4 kernel that
+#       distinct contents), an e kernel with i0 and i1 swapped (only the synthetic plans see it), one e or o plant per
+#       loop on a path that no real plan takes (o's OO and EE2 tails, the no-tail exits of e's three loops and of o's
+#       EE: only the parity grid sees them, at their parity), an x4 kernel that
 #       rounds its data pointer down to 16 bytes (passes at base offsets 64 and 16, fails at 4), e, o and x4 kernels
 #       that write d9 (the harness canary), and an x4 kernel that writes 16 bytes past its data (the guard page at
 #       base offset 64, the gap check at 16). Full tier: the special-value mode (S5) on the same small dumps, with
@@ -967,6 +971,17 @@ if on S8; then
     s4plant eows o neon_static_o_f subst '[x0, #PLAN_OE_WS]=>[x0, #PLAN_EO_WS]' || true
     s4plant i0i1 e neon_static_e_f subst '[x0, #PLAN_I0]=>[x0, #PLAN_SWAPPED]' neon_static_e_f subst '[x0, #PLAN_I1]=>[x0, #PLAN_I0]' \
         neon_static_e_f subst '[x0, #PLAN_I1]=>[x0, #PLAN_I0]' neon_static_e_f subst '[x0, #PLAN_SWAPPED]=>[x0, #PLAN_I1]' || true
+    # the parity grid: one plant per loop of e and o on the path that no real plan takes, the two-leaf tails of o's OO
+    # and EE2 (odd i1; the EE2 anchor's first copy, in EE's tail, is masked by a second blank and restored) and the
+    # no-tail exits of e's three loops and of o's EE (even i0 or i1)
+    s4plant g_o_oo_tail o neon_static_o_f subst 'fadd v22.2s, v18.2s, v16.2s=>fsub v22.2s, v18.2s, v16.2s' || true
+    s4plant g_o_ee2_tail o neon_static_o_f subst 'fadd v0.2s, v0.2s, v30.2s=>fadd  v0.2s, v0.2s, v30.2s' \
+        neon_static_o_f subst 'fadd v0.2s, v0.2s, v30.2s=>fsub v0.2s, v0.2s, v30.2s' \
+        neon_static_o_f subst 'fadd  v0.2s, v0.2s, v30.2s=>fadd v0.2s, v0.2s, v30.2s' || true
+    s4plant g_o_ee_exit o neon_static_o_f subst 'tbz x11, #0, 12f=>nop' || true
+    s4plant g_e_ee_exit e neon_static_e_f subst 'tbz x11, #0, 12f=>nop' || true
+    s4plant g_e_oo_exit e neon_static_e_f subst 'tbz x11, #0, 22f=>nop' || true
+    s4plant g_e_ee2_exit e neon_static_e_f subst 'tbz x11, #0, 32f=>nop' || true
     s4plant align x neon_static_x4_f insert 'and x0, x0, #-16' || true
     s4plant d9_o o neon_static_o_f insert 'movi d9, #0' || true
     s4plant d9_e e neon_static_e_f insert 'movi d9, #0' || true
@@ -1201,8 +1216,10 @@ fi
         # the S5 controls (full tier): on each small dump the unchanged checker in the mode s5, then the two control builds
         c5() { if [ "$FULL" = 1 ]; then echo " s5:h/xh_${1}64:$S5_OFF:s5 s5fpcr0:h/xh_s5_fpcr0_$1:$S5_OFF:s5 s5raw:h/xh_s5_raw_$1:$S5_OFF:s5"; fi; }
         echo "S4|c_x|h/xh_x32|${S4_CARGS[x]}|align64:h/xh_s4_align:64 align16:h/xh_s4_align:16 align4:h/xh_s4_align:4 d9:h/xh_s4_d9_x:64 oob64:h/xh_s4_oob:64 oob16:h/xh_s4_oob:16$(c5 x)"
-        echo "S4|c_e|h/xh_e32|${S4_CARGS[e]}|i0i1:h/xh_s4_i0i1:64 d9:h/xh_s4_d9_e:64$(c5 e)"
-        echo "S4|c_o|h/xh_o32|${S4_CARGS[o]}|eows:h/xh_s4_eows:64 d9:h/xh_s4_d9_o:64$(c5 o)"
+        gc=""; for p in ee oo ee2; do gc="$gc g_${p}_exit:h/xh_s4_g_e_${p}_exit:64"; done
+        echo "S4|c_e|h/xh_e32|${S4_CARGS[e]}|i0i1:h/xh_s4_i0i1:64 d9:h/xh_s4_d9_e:64$gc$(c5 e)"
+        gc=""; for p in oo_tail ee2_tail ee_exit; do gc="$gc g_$p:h/xh_s4_g_o_$p:64"; done
+        echo "S4|c_o|h/xh_o32|${S4_CARGS[o]}|eows:h/xh_s4_eows:64 d9:h/xh_s4_d9_o:64$gc$(c5 o)"
     fi
     if on S3; then
         for f in huge big small; do
@@ -2516,6 +2533,30 @@ if on S8; then
     sg=$(grep -m 1 '^SIGSEGV' "$f.txt" 2> /dev/null || true)
     check S8.s4_i0i1 "$nv0" "the e kernel with the loads of i0 and i1 swapped ($nch lines changed, forward), the e harness (writer exit $(wrc c_e)): exit $rc; $nv0 real-plan (V0) configurations pass, $nv0f fail; $nsf synthetic-plan configurations fail${sg:+; $sg}" \
         bash -c "[ '$(wrc c_e)' = 0 ] && [ '$nch' = 3 ] && [ '$rc' != 0 ] && [ '$nv0' -gt 0 ] && [ '$nv0f' = 0 ] && { [ '$nsf' -gt 0 ] || [[ \"\$1\" == *' during: N='*' V'[12]' '* ]]; }" _ "$sg"
+    # the parity grid: one plant per loop on a path that no real plan takes (o's OO and EE2 tails, odd i1; the no-tail
+    # exits of e's EE, OO and EE2 and of o's EE, even i0 or i1): every real-plan configuration passes, and the grid
+    # refuses the plant only at its parity, with failing forward configurations or a fault during the first one
+    st=0; n=0; d=""
+    for c in o:oo_tail:i1:1 o:ee2_tail:i1:1 o:ee_exit:i0:0 e:ee_exit:i0:0 e:oo_exit:i1:0 e:ee2_exit:i1:0; do
+        IFS=: read -r k p fld par <<< "$c"
+        f=$S4C/c_$k.g_$p.txt; rc=$(crc "c_$k.g_$p")
+        nr=$(grep -E '^N=' "$f" 2> /dev/null | grep -vcE '^N=[0-9]+ +(fwd|inv) G ' || true)
+        nrf=$(grep -E '^N=' "$f" 2> /dev/null | grep -vE '^N=[0-9]+ +(fwd|inv) G ' | grep -c ' FAIL$' || true)
+        ngf=$(grep -cE '^N=[0-9]+ +(fwd|inv) G .* FAIL$' "$f" 2> /dev/null || true)
+        # failing grid lines that are not forward or not at the plant's parity of i0 or i1
+        nbad=$(grep -E '^N=[0-9]+ +(fwd|inv) G .* FAIL$' "$f" 2> /dev/null | sed -nE "s/^N=[0-9]+ +(fwd|inv) G .* $fld=([0-9]+) .*/\1 \2/p" |
+               awk -v p="$par" '$1 != "fwd" || $2 % 2 != p { b++ } END { print b + 0 }' || true)
+        sg=$(grep -m 1 '^SIGSEGV' "$f" 2> /dev/null || true)
+        sv=$(sed -nE "s/^SIGSEGV at .* during: N=[0-9]+ fwd G .* $fld=([0-9]+)( .*)?$/\1/p" <<< "$sg")
+        ok=1
+        if [ "$(wrc "c_$k")" = 0 ] && [ "$nr" -gt 0 ] && [ "$nrf" = 0 ] && [ "$nbad" = 0 ]; then
+            if [ "$rc" = 1 ] && [ "${ngf:-0}" -gt 0 ] && [ -z "$sg" ]; then ok=0
+            elif [ "$rc" = 139 ] && [ -n "$sv" ] && [ $((sv % 2)) = "$par" ]; then ok=0; fi
+        fi
+        if [ "$ok" = 0 ]; then n=$((n + 1)); else st=1; fi
+        d="$d; ${k}_$p: exit $rc, real plans $nr configurations, $nrf failing; grid $ngf failing, $nbad of them inverse or not at $([ "$par" = 1 ] && echo odd || echo even) $fld${sg:+, fault in ${sg#* region=}}"
+    done
+    verdict S8.s4_grid "$n" "$st" "one plant per loop of e_f and o_f on a path that no real plan takes (o: the two-leaf tails of OO and EE2, an fadd made fsub; the no-tail exits of e's EE, OO and EE2 and of o's EE, the tbz made a nop), each harness on its small dump with the parity grid: every real-plan configuration passes, the grid refuses each plant only at its parity of i0 or i1, forward$d"
     # x4 rounding its data pointer down to 16 bytes: invisible at base offsets 64 and 16, every forward x4
     # configuration fails at 4
     st=0; d=""
