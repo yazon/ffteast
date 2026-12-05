@@ -7,8 +7,8 @@
 #   bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]
 #
 # Writes <out-dir>/neon64_static_e.S, neon64_static_o.S and neon64_static_x.S in the
-# neon64_asm.h form (gen_dsplit.py --func e|o, gen_x48.py), then runs both symbolic
-# checkers on the written files (gen_dsplit.py --check-asm, check_x48.py). The generators'
+# neon64_asm.h form (gen_dsplit.py --func e|o, gen_x48.py), then runs the symbolic
+# checkers on the written files (check_eo.py for e and o, check_x48.py for x). The generators'
 # other outputs (mapping rows, counts, statistics) and logs go to <out-dir>/aux/.
 #
 #   --include-dir DIR  directory of neon64_asm.h and ffts_asm_offsets.h (default: src/ of
@@ -93,8 +93,8 @@ check() {    # check <file> <command...>: prints the checker's first line
     fi
 }
 for f in e o; do
-    check "$OUT/neon64_static_$f.S" "${PY[@]}" "$HERE/gen_dsplit.py" --src "$SRC" --func "$f" \
-        --check-asm "$OUT/neon64_static_$f.S" --include-dir "$INC" --cpp "$CPP"
+    check "$OUT/neon64_static_$f.S" "${PY[@]}" "$HERE/check_eo.py" --src "$SRC" --func "$f" \
+        --asm "$OUT/neon64_static_$f.S" --include-dir "$INC" --cpp "$CPP"
 done
 check "$OUT/neon64_static_x.S" "${PY[@]}" "$HERE/check_x48.py" --src "$SRC" \
     --asm "$OUT/neon64_static_x.S" --include-dir "$INC" --cpp "$CPP"

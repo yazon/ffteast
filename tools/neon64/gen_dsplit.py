@@ -38,10 +38,12 @@ and neon_static_e (src/neon_static.s:36-420@b22d839).
 
   --func o|e        the o-function, or the e-function (EE loop, EO seam e:165-261, OO loop, EE2 loop; a single
                     i1 == 0 guard (e:257/261) skips OO and EE2).
-  --check-asm FILE  independent symbolic checker for an A64 .S (generated or hand-edited): walks the A64 control
-                    flow (labels/branches), and compares with the A32 source: store streams, vector-load footprints
-                    (address expression + byte count), GPR effects, branch-condition expressions, plan fields, and
-                    the A64-only ABI facts (d8-d15 restored, SP restored, x18-x30 never written, .2s/.8b only).
+  --check-asm FILE  independent symbolic checker of the two-leaf D-split form only (the form of the loops before
+                    the four-leaf stage, below): walks the A64 control flow (labels/branches), and compares with the
+                    A32 source: store streams, vector-load footprints (address expression + byte count), GPR
+                    effects, branch-condition expressions, plan fields, and the A64-only ABI facts (d8-d15 restored,
+                    SP restored, x18-x30 never written, .2s/.8b only). It refuses the four-leaf kernels this
+                    generator writes (.4s, other loop shapes and stores); tools/neon64/check_eo.py proves those.
                     FILE must be in the neon64_asm.h form (below): it is run through the C preprocessor
                     (<cpp> -E -P -I <include-dir>) and each function is walked from `ffts_a64_func <name>` to
                     `ffts_a64_endfunc <name>`. The raw form (own .global/.type/.size, own .note.GNU-stack,
@@ -55,17 +57,28 @@ instructions). vtrn.32 becomes trn1/trn2 .2s pairs; outputs that are never read 
 Register choice is a small constraint search: every value prefers its "home" vN (N = A32 D index),
 ld2/st2 operands must be consecutive (Rt, Rt+1 mod 32), values live at a loop head stay at home.
 
+Four leaves per iteration: the loops EE, OO and EE2 run two A32 iterations per A64 iteration (section "four-leaf
+emission" below). The D-split body is widened lane by lane to .4s (iteration k in lanes 0-1, k+1 in lanes 2-3), each
+vst2 becomes trn (as before) + zip1/zip2 + one stp q per destination block, ee_ws is duplicated as a 64-bit pair
+(dup .2d, after the loop-skip cbz); a count c runs c/2 four-leaf iterations (x16) and, if c is odd, one two-leaf
+iteration, the tail (the D-split body without subs/b.ne), last. The stage asserts its liveness conditions (only ee_ws
+live at a loop head, no loop value live after the loop, the stored values dead at their st2, a scatter temporary that
+holds no live value and is not callee-saved, x3/x13/x11 written before they are read after the loop). The seams, the
+prologue, the reloads, the guards and the epilogue are the D-split code unchanged.
+
 Outputs (all to --out DIR):
   <f>_dsplit.S      A64 functions <prefix>_<f>_f / <prefix>_<f>_i in the neon64_asm.h form: licence header (SPDX,
                     copyright, the notice of src/neon_static.s), a generated-by line, #include "neon64_asm.h",
                     .arch armv8-a, `.equ PLAN_X, FFTS_PLAN_X` for the plan fields (the generator's own LP64 offsets
                     must equal the __aarch64__ values of <include-dir>/ffts_asm_offsets.h, else it fails), and
                     ffts_a64_func / ffts_a64_endfunc around each function (the macros add .hidden, the BTI
-                    landing pad and the property notes)
-  mapping_rows.md   per-source-line table rows (both .if \\forward branches)   [e: e_mapping_rows.md]
-  stats.txt         per-block counts, register pressure, renames, callee-saved registers   [e: e_stats.txt]
-  extra.txt         executed-instruction formula per block (A32 and A64), live ranges     [e: e_extra.txt]
-Self-check: a symbolic simulation of the A32 micro-ops and of the emitted A64 instructions must
+                    landing pad and the property notes). Every instruction line carries the comment
+                    "// <A32 line>: <A32 text>", the lines the four-leaf form adds also a tag in brackets.
+  mapping_rows.md   per-source-line table rows of the D-split form (both .if \\forward branches)   [e: e_mapping_rows.md]
+  stats.txt         per-block counts, register pressure, renames, callee-saved registers, four-leaf loops [e: e_stats.txt]
+  extra.txt         executed-instruction formula per block (A32 and A64), live ranges; executed A64 instructions of
+                    the four-leaf code at the real plans   [e: e_extra.txt]
+Self-check: a symbolic simulation of the A32 micro-ops and of the emitted two-leaf A64 instructions must
 produce identical store streams (address expression -> lane values) and identical GPR effects.
 
 usage: gen_dsplit.py --src src/neon_static.s --out DIR [--func o|e] [--prefix P] [--include-dir DIR] [--cpp CMD]
@@ -712,6 +725,240 @@ def selfcheck(ops):
             assert g32[g] == g64[x], (g, g32[g], g64[x])
     return True
 
+# ---------------------------------------------------------------- four-leaf emission
+# The loops EE, OO and EE2 run two A32 iterations per A64 iteration. The four-leaf body is the two-leaf (D-split) body
+# above, widened lane by lane: every .2s operation becomes the same operation on .4s, iteration k in lanes 0-1 and k+1
+# in lanes 2-3. ld2 {.4s} #32 puts structure element e into lane e [A64 ld2_advsimd_mult.txt:106] (the post-index is
+# the transfer size, #32 for Q = 1, :88-95), and the k-th 16 bytes of a stream are lanes 0-1 of today's ld2 {.2s} #16;
+# fadd/fsub/fmul work element by element [A64 fadd_advsimd.txt:87, fsub_advsimd.txt:87, fmul_advsimd_vec.txt:87] and
+# trn1/trn2 within 64-bit lane pairs [A64 trn1_advsimd.txt:72, trn2_advsimd.txt:72], so lanes 2-3 compute iteration
+# k+1 exactly as lanes 0-1 compute k. Each A32 vst2 (two st2 .2s to consecutive 16-byte chunks of one block) becomes
+# the store scatter: zip1 gives A[0], B[0], A[1], B[1] (what st2 {A.2s, B.2s} writes, iteration k) and zip2
+# A[2], B[2], A[3], B[3] (iteration k+1) [A64 zip1_advsimd.txt:72, zip2_advsimd.txt:72; st2_advsimd_mult.txt:104],
+# then one stp q per destination block [A64 stp_fpsimd.txt:137]. Iteration t consumes offsets[2t] (x3) and
+# offsets[2t+1] (x13); iterations k and k+1 load them with two ldp [A64 ldp_gen.txt:113] into x3, x13 and x14, x15.
+# The loop-invariant ee_ws (d16, d17) is duplicated as a 64-bit pair [A64 dup_advsimd_elt.txt:146], so iteration k+1
+# multiplies by the words iteration k uses, whatever the table holds; the tail reads the low halves only.
+# Control, for the count c >= 1 in x11: lsr x16, x11, #1 [A64 lsr_ubfm.txt:74]; cbz x16 [A64 cbz.txt:49] past the
+# four-leaf loop (then also past the dup); the four-leaf loop counts x16 down (subs at today's subs position, b.ne);
+# tbz x11, #0 [A64 tbz.txt:54] past the tail when c is even; the tail is the two-leaf body without subs and b.ne.
+# The seams, the prologue, the reloads, the guards and the epilogue stay the D-split code, byte for byte.
+LOOP_KINDS = {'ld2', 'dop', 'trn', 'ldroff', 'add', 'subs', 'st2'}
+BODY_VEC = ('fadd', 'fsub', 'fmul', 'trn1', 'trn2')
+NEXT_BLOCK = {'x3': 'x14', 'x13': 'x15'}        # the block pointer of iteration k -> that of iteration k+1
+
+def body_du(ins):
+    """(V registers written, V registers read) of one two-leaf loop-body instruction; any other form is an error"""
+    mn, _, rest = ins.partition(' ')
+    if mn in BODY_VEC:
+        m = re.fullmatch(r'v(\d+)\.2s, v(\d+)\.2s, v(\d+)\.2s', rest)
+        assert m, ('four-leaf: unexpected loop-body form', ins)
+        return {int(m.group(1))}, {int(m.group(2)), int(m.group(3))}
+    m = re.fullmatch(r'(ld2|st2) \{v(\d+)\.2s, v(\d+)\.2s\}, \[x\d+\], #16', ins)
+    if m:
+        r = {int(m.group(2)), int(m.group(3))}
+        return (r, set()) if m.group(1) == 'ld2' else (set(), r)
+    assert re.fullmatch(r'ldr x\d+, \[x12\], #8|add x\d+, x2, x\d+, lsl #2|subs x11, x11, #1', ins), \
+        ('four-leaf: unexpected loop-body form', ins)
+    return set(), set()
+
+def widen(ins):
+    """the .4s form of a two-leaf loop-body load or vector operation"""
+    mn = ins.split()[0]
+    if mn == 'ld2':
+        assert ins.endswith('], #16'), ins
+        return ins.replace('.2s', '.4s')[:-len('#16')] + '#32'
+    assert mn in BODY_VEC and ins.count('.2s') == 3, ins
+    return ins.replace('.2s', '.4s')
+
+def gpr_rw(o):
+    """(A32 GPRs read, A32 GPRs written) of one op outside a loop body"""
+    k = o.kind
+    if k == 'ldrplan': return {o.rn}, {o.rd}
+    if k == 'ldroff': return {o.rn}, {o.rd, o.rn}
+    if k == 'add': return {o.rn, o.rm}, {o.rd}
+    if k == 'subs': return {o.rn}, {o.rd}
+    if k == 'cmp': return {o.rn}, set()
+    if k in ('ld2', 'ld1', 'st2', 'stp'):
+        return {o.base}, ({o.base} if getattr(o, 'post', 16) else set())
+    return set(), set()
+
+def scatter(flat, k, live_in, live_out, cmt):
+    """the four-leaf form of one A32 vst2 = the two st2 flat[k], flat[k+1]: four zip and two stp q, with one
+    temporary F that holds no live value; returns (lines, F)"""
+    (o1, t1), (o2, t2) = flat[k], flat[k + 1]
+    assert o1.kind == o2.kind == 'st2' and o1.line == o2.line and (o1.part, o2.part) == (0, 1), (o1, o2)
+    pat = r'st2 \{v(\d+)\.2s, v(\d+)\.2s\}, \[(x3|x13)\], #16'
+    m1, m2 = re.fullmatch(pat, t1), re.fullmatch(pat, t2)
+    assert m1 and m2 and m1.group(3) == m2.group(3), (t1, t2)
+    A1, B1, A2, B2, P = int(m1.group(1)), int(m1.group(2)), int(m2.group(1)), int(m2.group(2)), m1.group(3)
+    # zip2 B1 overwrites B1 before zip1 A1 reads A2, B2, and zip1 A1 overwrites A1: the two pairs must be distinct, and
+    # the stored values must die at their st2 (around the back edge and into the tail included)
+    assert not ({A1, B1} & {A2, B2}), (t1, t2)
+    assert not ({A1, B1} & live_out[k]) and not ({A2, B2} & live_out[k + 1]), (t1, t2, live_out[k], live_out[k + 1])
+    busy = live_in[k] | {A1, B1, A2, B2}
+    F = min(r for r in range(32) if r not in busy and not 8 <= r <= 15)    # no callee-saved temporary
+    Pn = NEXT_BLOCK[P]
+    return [(f'zip1 v{F}.4s, v{A1}.4s, v{B1}.4s', cmt(o1, 'k')),
+            (f'zip2 v{B1}.4s, v{A1}.4s, v{B1}.4s', cmt(o1, 'k+1')),
+            (f'zip1 v{A1}.4s, v{A2}.4s, v{B2}.4s', cmt(o1, 'k')),
+            (f'zip2 v{B2}.4s, v{A2}.4s, v{B2}.4s', cmt(o1, 'k+1')),
+            (f'stp q{F}, q{A1}, [{P}], #32', cmt(o1, 'k')),
+            (f'stp q{B1}, q{B2}, [{Pn}], #32', cmt(o1, 'k+1'))], F
+
+def cmt(o, tag=''):
+    """the comment of an emitted line: '<A32 line>: <A32 text>', and a tag for the lines the four-leaf form adds"""
+    return f'{o.line}: {o.a32}' + (f' [{tag}]' if tag else '')
+
+def four_leaf_loop(ops, lin, i, j):
+    """the lines (text, comment or None for a label) of the loop ops[i] (its label) .. ops[j] (its back edge) in the
+    four-leaf form, and a report"""
+    lab, br = ops[i], ops[j]
+    name, body = lab.name, ops[i + 1:j]
+    kinds = {o.kind for o in body}
+    assert kinds <= LOOP_KINDS, ('four-leaf: loop', name, 'has ops', kinds - LOOP_KINDS)
+    # D-name liveness: only the loop invariants ee_ws (d16, d17, pinned at home) are live at the head, no value
+    # defined in the loop is live after it, and what is live after it passes through the head
+    head = set(lin[i])
+    after = set(lin[j + 1]) if j + 1 < len(ops) else set()
+    defs = set().union(*(set(o.defs) for o in body))
+    assert head <= {16, 17}, ('four-leaf: values live at the head of loop', name, head)
+    assert not (after & defs), ('four-leaf: a value of loop', name, 'is live after it', after & defs)
+    assert after <= head, ('four-leaf: a value live after loop', name, 'does not pass its head', after - head)
+    # GPRs: the four-leaf code also uses x14 (iteration k+1's first block), x15 (its second) and x16 (the four-leaf
+    # count); x11 (the count) and the block pointers x3 and x13 end the loop with other values than the two-leaf
+    # loop, so each is written before it is read again (or the function returns)
+    for t in (x for o in ops for x in o.a64):
+        assert not re.search(r'\bx1[4-7]\b', t), ('four-leaf: the D-split code names x14-x17', t)
+    for r in ('r11', 'r3', 'lr'):                   # every path from the loop exit
+        todo, seen = [j + 1], set()
+        while todo:
+            n = todo.pop()
+            if n >= len(ops) or n in seen:
+                continue
+            seen.add(n)
+            rd, wr = gpr_rw(ops[n])
+            assert r not in rd, ('four-leaf:', r, 'is read after loop', name, ops[n])
+            if r not in wr and ops[n].kind != 'epilogue':
+                todo += succs(ops, n, None)
+    flat = [(o, t) for o in body for t in o.a64]
+    texts = [t for _, t in flat]
+    du = [body_du(t) for t in texts]
+    exposed, written = set(), set()
+    for d, u in du:
+        exposed |= u - written; written |= d
+    assert exposed == head, ('four-leaf: loop', name, 'reads', exposed, 'before writing them; live at its head', head)
+    # register liveness over the two-leaf body; at its end the back edge, the tail (both start with the body) and the
+    # code after the loop (what is live there is live at the head) read exactly the head's values
+    live, live_in = set(head), [None] * len(flat)
+    for k in range(len(flat) - 1, -1, -1):
+        d, u = du[k]
+        live = (live - d) | u
+        live_in[k] = set(live)
+    live_out = live_in[1:] + [set(head)]
+    L1, L2 = name + '1', name + '2'
+    out = [('lsr x16, x11, #1', cmt(br, 'four-leaf iterations: count / 2')),
+           (f'cbz x16, {L1}f', cmt(br, 'no four-leaf iteration'))]
+    for r in sorted(head):                          # after the cbz: a call without a four-leaf iteration skips them
+        src = ops[max(k for k in range(i) if r in ops[k].defs)]
+        out.append((f'dup v{r}.2d, v{r}.d[0]', cmt(src, f'd{r} also in lanes 2-3')))
+    out.append((f'{name}:', None))
+    nldr, k, temps = 0, 0, []
+    while k < len(flat):
+        o, t = flat[k]
+        if o.kind in ('ld2', 'dop', 'trn'):
+            out.append((widen(t), cmt(o)))
+        elif o.kind == 'ldroff':
+            nldr += 1
+            if nldr == 1:
+                assert t == 'ldr x3, [x12], #8', t
+                out.append(('ldp x3, x13, [x12], #16', cmt(o, 'k: offsets[2t], offsets[2t+1]')))
+                m = k + 1                           # the ldp writes x13 earlier than the two-leaf body's second ldr
+                while flat[m][0].kind != 'ldroff':
+                    assert not re.search(r'\bx13\b', flat[m][1]), ('four-leaf: x13 read before its ldr', flat[m][1])
+                    m += 1
+            else:
+                assert nldr == 2 and t == 'ldr x13, [x12], #8', t
+                out.append(('ldp x14, x15, [x12], #16', cmt(o, 'k+1: offsets[2t+2], offsets[2t+3]')))
+        elif o.kind == 'add':
+            m = re.fullmatch(r'add (x3|x13), x2, \1, lsl #2', t)
+            assert m and nldr == 2, t
+            x = NEXT_BLOCK[m.group(1)]
+            out += [(t, cmt(o)), (f'add {x}, x2, {x}, lsl #2', cmt(o, 'k+1'))]
+        elif o.kind == 'subs':
+            assert t == 'subs x11, x11, #1', t
+            out.append(('subs x16, x16, #1', cmt(o, 'four-leaf count')))
+        else:
+            lines, F = scatter(flat, k, live_in, live_out, cmt)
+            out += lines; temps.append(F)
+            k += 2
+            continue
+        k += 1
+    assert nldr == 2, ('four-leaf: loop', name, 'loads', nldr, 'offsets[] entries')
+    nbody = len(out) - out.index((f'{name}:', None)) - 1
+    out.append((f'b.ne {name}b', cmt(br)))
+    out.append((f'{L1}:', None))
+    out.append((f'tbz x11, #0, {L2}f', cmt(br, 'odd count: one two-leaf iteration')))
+    tail = [(t, cmt(o)) for o in body if o.kind != 'subs' for t in o.a64]
+    out += tail
+    out.append((f'{L2}:', None))
+    rep = dict(name=name, block=block_of(lab.line), body=nbody + 1, tail=len(tail), dsplit=len(texts) + 1, temps=temps,
+               dup=len(head))
+    return out, rep
+
+def four_leaf(ops, lin):
+    """the lines (text, comment or None) of one function: every loop in the four-leaf form, every other op as the
+    D-split code; and the loop reports"""
+    out, reps, i = [], [], 0
+    while i < len(ops):
+        o = ops[i]
+        back = [j for j in range(i + 1, len(ops)) if o.kind == 'label' and ops[j].kind == 'branch'
+                and ops[j].target == o.name + 'b'] if o.kind == 'label' else []
+        if back:
+            lines, rep = four_leaf_loop(ops, lin, i, back[0])
+            out += lines; reps.append(rep)
+            i = back[0] + 1
+            continue
+        if o.kind == 'label':
+            out.append((f'{o.name}:', None))
+        else:
+            out += [(x, cmt(o)) for x in o.a64]
+        i += 1
+    assert len(reps) == 3, ('four-leaf: expected the loops EE, OO and EE2, found', [r['name'] for r in reps])
+    return out, reps
+
+def exec_count4(lines, i0, i1):
+    """concrete walk of the emitted lines with the plan's loop counts: executed A64 instructions of one call"""
+    def target(lbl, n):
+        nm = lbl[:-1]
+        ks = [m for m, (t, c) in enumerate(lines) if c is None and t == nm + ':']
+        return max(m for m in ks if m < n) if lbl.endswith('b') else min(m for m in ks if m > n)
+    X, flags, cnt, n = {}, None, 0, 0
+    while n < len(lines):
+        t, c = lines[n]
+        if c is None:
+            n += 1; continue
+        cnt += 1
+        mn, _, rest = t.partition(' ')
+        p = [x.strip() for x in rest.split(',')]
+        if mn == 'ldr' and p[0] == 'x11' and p[-1] in ('#PLAN_I0]', '#PLAN_I1]'):
+            X['x11'] = i0 if p[-1] == '#PLAN_I0]' else i1
+        elif mn == 'lsr' and p[0] == 'x16':
+            X['x16'] = X['x11'] >> 1
+        elif mn == 'subs' and p[0] in ('x11', 'x16'):
+            X[p[0]] -= 1; flags = X[p[0]]
+        elif mn == 'cmp' and p[0] == 'x11':
+            flags = X['x11'] - int(p[1].lstrip('#'))
+        elif mn in ('b.ne', 'b.eq', 'cbz', 'tbz'):
+            take = {'b.ne': lambda: flags != 0, 'b.eq': lambda: flags == 0, 'cbz': lambda: X[p[0]] == 0,
+                    'tbz': lambda: (X[p[0]] >> int(p[1].lstrip('#'))) & 1 == 0}[mn]()
+            if take:
+                n = target(p[-1], n); continue
+        elif mn == 'ret':
+            break
+        n += 1
+    return cnt
+
 # ---------------------------------------------------------------- driver
 def block_of(ln):
     for b, a, z in BLOCKS:
@@ -1036,7 +1283,8 @@ def write_extra(a, src, R, nswap):
                f'fadd<->fsub differences fwd vs inv: {nswap}')
     # per-block static counts and per-iteration counts (label .. back edge)
     n32 = a32_len(ops)
-    out.append('static instructions per block (A32 / A64):')
+    out.append('the two-leaf D-split code (the loops before their four-leaf form; the seams, prologue and epilogue as '
+               'emitted), static instructions per block (A32 / A64):')
     for b, a0, a1 in BLOCKS:
         s32 = sum(n32[i] for i, o in enumerate(ops) if a0 <= o.line <= a1)
         s64 = sum(len([x for x in o.a64 if not x.endswith(':')]) for o in ops if a0 <= o.line <= a1)
@@ -1071,6 +1319,10 @@ def write_extra(a, src, R, nswap):
     for N, i0, i1 in reals:
         c32, c64 = exec_count(ops, i0, i1)
         out.append(f'  {N:7d} {i0:5d} {i1:5d} {c32:8d} {c64:8d}  {c64 / c32:.3f}')
+    out.append('executed A64 per call of the emitted four-leaf code at the real plans:  N  i0  i1  two-leaf  four-leaf  ratio')
+    for N, i0, i1 in reals:
+        c2, c4 = exec_count(ops, i0, i1)[1], exec_count4(F['lines'], i0, i1)
+        out.append(f'  {N:7d} {i0:5d} {i1:5d} {c2:8d} {c4:8d}  {c4 / c2:.3f}')
     out.append('exec-count probe points (i0 i1 A32 A64):')
     for p in [(1, 1), (5, 5), (21, 21), (3, 0), (15, 0), (1, 7)]:
         out.append(f'  EXEC {p[0]} {p[1]} {exec_count(ops, *p)[0]} {exec_count(ops, *p)[1]}')
@@ -1125,8 +1377,10 @@ def main():
         steps = al.run()
         al_strict = al.strict
         emit(ops, fwd)
-        selfcheck(ops)
-        R[fwd] = dict(ops=ops, vals=vals, lin=lin, lout=lout, branch=branch, steps=steps, strict=al_strict)
+        selfcheck(ops)                      # the two-leaf code: the tails, the seams, prologue and epilogue
+        lines, reps = four_leaf(ops, lin)
+        R[fwd] = dict(ops=ops, vals=vals, lin=lin, lout=lout, branch=branch, steps=steps, strict=al_strict,
+                      lines=lines, reps=reps)
     # forward/inverse must have identical register assignment; only fadd<->fsub may differ
     f_ops, i_ops = R[True]['ops'], R[False]['ops']
     assert len(f_ops) == len(i_ops)
@@ -1137,12 +1391,14 @@ def main():
             if x != y:
                 assert {x.split()[0], y.split()[0]} == {'fadd', 'fsub'} and x.split(None, 1)[1] == y.split(None, 1)[1], (x, y)
                 nswap += 1
+    # the same for the four-leaf lines (the scatter temporaries follow the register liveness, which f and i share)
+    f_l, i_l = R[True]['lines'], R[False]['lines']
+    assert len(f_l) == len(i_l)
+    for (x, _), (y, _) in zip(f_l, i_l):
+        assert x == y or ({x.split()[0], y.split()[0]} == {'fadd', 'fsub'} and x.split(None, 1)[1] == y.split(None, 1)[1]), (x, y)
     write_outputs(a, src, R, nswap)
     write_extra(a, src, R, nswap)
-    # the emitted .S must also pass the independent asm-level checker
-    name = f'{FUNC}_dsplit.S'
-    rc = check_asm_main(src, os.path.join(a.out, name), a.prefix, a.include_dir, a.cpp, quiet=True)
-    if rc: raise SystemExit('check-asm of the emitted .S failed')
+    # the emitted .S is four-leaf: --check-asm (two-leaf D-split form only) cannot check it; regen.sh runs check_eo.py
 
 def check_offsets_header(path):
     """the generator's LP64 plan offsets (PLAN) must equal the __aarch64__ block of ffts_asm_offsets.h, which the
@@ -1297,7 +1553,8 @@ def write_outputs(a, src, R, nswap):
     S = ['// SPDX-License-Identifier: BSD-3-Clause', f'// {NEW_COPYRIGHT}', lic.group(0),
          '// generated by tools/neon64/gen_dsplit.py from src/neon_static.s; do not edit',
          f'// {a.prefix}_{FUNC}_{{f,i}}: src/neon_static.s:{FIRST}-{LAST}@b22d839, D-split mapping (each A32 D register '
-         'in its own V register, used as .2s)',
+         'in its own V register, used as .2s); the loops EE, OO and EE2 run two A32 iterations per iteration on .4s '
+         '(iteration k in lanes 0-1, k+1 in lanes 2-3) and, for an odd count, one two-leaf iteration (the tail)',
          '#include "neon64_asm.h"',
          '\t.arch armv8-a', '\t.text']
     for k, (sym, off) in sorted(PLAN.items()):
@@ -1305,11 +1562,8 @@ def write_outputs(a, src, R, nswap):
     for fwd, r in ((True, F), (False, I)):
         name = f'{a.prefix}_{FUNC}_{"f" if fwd else "i"}'
         S += ['', f'\tffts_a64_func {name}']
-        for o in r['ops']:
-            if o.kind == 'label':
-                S.append(f'{o.name}:'); continue
-            for x in o.a64:
-                S.append(f'\t{x:<44}// {o.line}: {o.a32}')
+        for x, c in r['lines']:
+            S.append(x if c is None else f'\t{x:<44}// {c}')
         S.append(f'\tffts_a64_endfunc {name}')
     open(os.path.join(a.out, f'{FUNC}_dsplit.S'), 'w', encoding='utf-8').write('\n'.join(S) + '\n')
 
@@ -1350,6 +1604,11 @@ def write_outputs(a, src, R, nswap):
     out.append(f'callee-saved V (low 64 bits) used: {[r for r in used if 8 <= r <= 15]}')
     trn_dead = [(o.line, o.x, o.y, o.live) for o in ops if o.kind == 'trn' and o.ninstr == 1]
     out.append(f'trn pairs with one dead output (1 instruction): {len(trn_dead)}: {trn_dead}')
+    out.append('four-leaf loops (forward; inverse identical): A64 instructions of the four-leaf body (with b.ne), of the '
+               'two-leaf body it widens (with subs and b.ne) and of the tail; dup; the scatter temporaries per vst2')
+    for r in F['reps']:
+        out.append(f'  {r["block"]:24s} four-leaf body {r["body"]:3d}, two-leaf body {r["dsplit"]:3d}, tail {r["tail"]:3d}, '
+                   f'dup {r["dup"]}, temporaries {" ".join("v%d" % t for t in r["temps"])}')
     open(os.path.join(a.out, pre + 'stats.txt'), 'w').write('\n'.join(out) + '\n')
     print('\n'.join(out))
 
