@@ -114,8 +114,9 @@ final-state property as `check_x48.py --mode final-state`, for the e and o kerne
   proof covers loops of up to 5 (EE) or 4 (OO, EE2) iterations and every parity, not every count.
 * **What is compared**, per function and plan: the store maps (lost words, extra words, words with another
   expression) and, at `ret`, SP at its entry value, `x19`–`x30` and the low halves of `v8`–`v15` unchanged, `x18`
-  never named and `x0` never written. A refused kernel prints the plans that refuse it, so a defect confined to a tail
-  shows up only at its parity.
+  never named and `x0` never written; no stack access below SP (AAPCS64 has no red zone), and no directive other than
+  an alignment inside a function (`.inst` or `.rept` could hide instructions). A refused kernel prints the plans that
+  refuse it, so a defect confined to a tail shows up only at its parity.
 * **Limits.** Expressions are compared, not values (as in `check_x48.py`). The FPSR exception flags of discarded lanes
   are not compared. Counts beyond the enumeration are not proven; the gate's per-pass oracle (S3) and union harnesses
   (S4) run the kernels on real plans of larger sizes.

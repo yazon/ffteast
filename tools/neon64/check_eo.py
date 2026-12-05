@@ -53,8 +53,10 @@ Model (both sides):
     for these 25 plans per function, not for every count.
   * Compared per function and plan: the store maps (lost words, extra words, words with another expression) and, for
     the A64 code at ret, the ABI state: SP back at its entry value, x19-x30 unchanged, the low halves of v8-v15
-    unchanged, x18 never named, x0 (the plan pointer) never written. The A32 walk must write every word of the N/8
-    blocks (a check of this front end).
+    unchanged, x18 never named, x0 (the plan pointer) never written, no stack access below SP (AAPCS64 has no red
+    zone) and SP 16-byte aligned wherever it is a base. The A32 walk must write every word of the N/8 blocks (a check
+    of this front end). A directive inside a function other than an alignment (.inst, .word, .rept, ...) is a
+    finding, because it could hide instructions.
 
 A64 vocabulary (anything else is a finding): fadd/fsub/fmul (vector, .2s or .4s); trn1/trn2, zip1/zip2, uzp1/uzp2
 (.2s, .4s, .2d); ext (.8b, .16b, word multiples); dup (element; .2s, .4s, .2d); ins and mov (element .s/.d; whole
@@ -572,8 +574,10 @@ def equ_map(text, hdr):
 
 
 def a64_function(text, name, path):
-    """one function of the preprocessed text, from `ffts_a64_func name` to `ffts_a64_endfunc`"""
-    out, inside = [], False
+    """one function of the preprocessed text, from `ffts_a64_func name` to `ffts_a64_endfunc`: (program, directives);
+    an alignment directive is skipped, any other directive inside the function (.inst, .word, .rept, ...) is returned,
+    because it could hide instructions"""
+    out, dirs, inside = [], [], False
     for k, raw in enumerate(text.split('\n'), 1):
         t = raw.split('//')[0].strip()
         if not inside:
@@ -587,12 +591,16 @@ def a64_function(text, name, path):
             if not m:
                 break
             out.append(('label', m.group(1))); t = m.group(2).strip()
-        if not t or t.startswith('.'):
+        if not t:
+            continue
+        if t.startswith('.'):
+            if not re.match(r'^\.(p2align|balign|align)\b', t):
+                dirs.append(t)
             continue
         out.append(('i', re.sub(r'\s+', ' ', t), k))
     if not out:
         raise ValueError('function %s (ffts_a64_func %s) not found in %s' % (name, name, path))
-    return out
+    return out, dirs
 
 
 # arrangements: (datasize in words, element size in words); byte arrangements only where the word layout is exact
@@ -733,6 +741,13 @@ class A64Sim:
                 return base, b, ('imm', self.imm(p, ins)[0])
             return base, b, ('reg', gpr(p))
         return base, lc(b, off), None
+
+    def below_sp(self, a, sp0, ins):
+        """a stack access must not lie below both the SP before and the SP after the instruction: memory below SP
+        can be overwritten asynchronously (AAPCS64 has no red zone)"""
+        if dict(a[0]) == {'sp': 1} and dict(sp0[0]) == dict(self.X['sp'][0]) == {'sp': 1} and \
+                a[1] < min(sp0[1], self.X['sp'][1]):
+            self.viol.append('stack access below SP (no red zone): ' + ins)
 
     def writeback(self, base, wb, a, nbytes, ins):
         """[A64 ld1_advsimd_mult.txt:175]: offs = (m != 31) ? X[m] : the transfer size; X[n] = address + offs"""
@@ -914,6 +929,7 @@ class A64Sim:
     def simd_struct(self, mn, ops, t):
         regs, arr, idx = vlist(ops[0])
         base, a, wb = self.addr(ops[1:], t, offset_forms=False)
+        self.below_sp(a, self.X['sp'], t)
         load = mn.startswith('ld')
         V = self.V
         if mn == 'ld1r':
@@ -979,6 +995,7 @@ class A64Sim:
             raise Bad('mixed register sizes')
         W = sz[regs[0][0]]
         rn = [int(r[1:]) for r in regs]
+        sp0 = self.X['sp']
         base, a, wb = self.addr(ops[len(regs):], t)
         # [A64 ldp_fpsimd.txt:139, stp_fpsimd.txt:137, ldr_imm_fpsimd.txt:158]: data1 at address, data2 at address +
         # dbytes; V[t, datasize] = data (zero-extended)
@@ -992,11 +1009,13 @@ class A64Sim:
             off += 4 * W
         if wb is not None:
             self.writeback(base, wb, self.getx(base), None, t)
+        self.below_sp(a, sp0, t)
         return None
 
     def gpr_mem(self, mn, ops, t):
         pair = mn in ('ldp', 'stp')
         regs = [gpr(x, allow_zr=not mn.startswith('ld')) for x in (ops[:2] if pair else ops[:1])]
+        sp0 = self.X['sp']
         base, a, wb = self.addr(ops[len(regs):], t)
         # [A64 ldr_imm_gen.txt:104, ldp_gen.txt:113]: data = Mem[address, 8]; X[t] = data; writeback
         vals = []
@@ -1007,6 +1026,7 @@ class A64Sim:
                 self.mem.gstore(lc(a, 8 * j), self.getx(r), 8)
         if wb is not None:
             self.writeback(base, wb, self.getx(base), None, t)
+        self.below_sp(a, sp0, t)
         for r, v in zip(regs, vals):
             self.setx(r, v, t)
         return None
@@ -1151,9 +1171,11 @@ def check(src_path, asm_path, func, prefix='neon_static', include_dir=None, cpp=
     equ = equ_map(text, hdr)
     for fw, name in zip((1, 0), names):
         try:
-            prog64 = a64_function(text, name, asm_path)
+            prog64, dirs = a64_function(text, name, asm_path)
         except ValueError as ex:
             glob.append(str(ex)); continue
+        glob += ['%s: directive inside the function (only alignment directives are allowed): %s' % (name, d)
+                 for d in dirs]
         prog32 = a32_program(src, func, fw)
         res, words, n32, n64 = [], 0, 0, 0
         for i0 in i0s:
@@ -1192,15 +1214,29 @@ def plan_tag(name, p):
     return '%s (i0 = %d, i1 = %d, N = %d)' % (name, p[0], p[1], p[2])
 
 
-def report(per, glob, details, path, prefix, func, show_all=False, nplans=None):
+def counts_text(i0s, i1s):
+    """the enumeration as text: (i0, i1) in {1..5} x {0..4}, N = 16*(i0 + 1 + 2*i1) = 32..224, 25 plans per function:
+    every parity of the loop counts and the i1 = 0 skip"""
+    def cs(v):
+        v = sorted(set(v))
+        return '{%d..%d}' % (v[0], v[-1]) if v == list(range(v[0], v[-1] + 1)) and len(v) > 2 else \
+            '{%s}' % ', '.join(map(str, v))
+    ns = [16 * (a + 1 + 2 * b) for a in i0s for b in i1s]
+    t = '(i0, i1) in %s x %s, N = 16*(i0 + 1 + 2*i1) = %d..%d, %d plans per function' % (
+        cs(i0s), cs(i1s), min(ns), max(ns), len(ns))
+    if {x % 2 for x in i0s} == {x % 2 for x in i1s if x} == {0, 1} and 0 in i1s:
+        t += ': every parity of the loop counts and the i1 = 0 skip'
+    return t
+
+
+def report(per, glob, details, path, prefix, func, show_all=False, i0s=I0S, i1s=I1S):
     nf = len(glob) + sum(len(f) for res in per.values() for _, f in res)
     head = 'check-asm %s %s_%s_{f,i}' % (os.path.basename(path), prefix, func)
     if not nf:
         print('%s: EQUIVALENT in the final state under the preconditions %s (every output word: the same expression with '
-              'the same operations and operand order, the same written words; (i0, i1) in {1..5} x {0..4}, '
-              'N = 16*(i0 + 1 + 2*i1) = 32..224, %d plans per function: every parity of the loop counts and the '
-              'i1 = 0 skip; SP, x19-x30 and the low halves of v8-v15 restored, x18 never named, x0 never written; '
-              'neon64_asm.h form)' % (head, EO_PRE, nplans))
+              'the same operations and operand order, the same written words; %s; SP, x19-x30 and the low halves of '
+              'v8-v15 restored, x18 never named, x0 never written; neon64_asm.h form)' % (
+                  head, EO_PRE, counts_text(i0s, i1s)))
         for d in details:
             print('   ' + d)
         return 0
@@ -1241,7 +1277,7 @@ def main():
         print('check-asm %s %s_%s_{f,i}: 1 finding(s) in the final state' % (os.path.basename(a.asm), a.prefix, a.func))
         print('   %s' % ex)
         sys.exit(1)
-    sys.exit(report(per, glob, details, a.asm, a.prefix, a.func, a.all, len(i0s) * len(i1s)))
+    sys.exit(report(per, glob, details, a.asm, a.prefix, a.func, a.all, i0s, i1s))
 
 
 if __name__ == '__main__':
