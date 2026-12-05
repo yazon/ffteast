@@ -11,7 +11,7 @@ o00    pass       pass         pass                          pass               
 e00    pass       pass         pass                          pass                               pass                   pass
 x00    pass       pass         pass                          pass                               pass                   pass
 o01    red        pass         pass                          pass                               fail:73:d              fail:fzdn=14,dn0=14,rm=29
-o02    red:simerr pass         crash:iso                     crash:iso                          crash:in_L0_end        crash:in_L0_end
+o02    red        pass         crash:iso                    crash:iso                          crash:in_L0_end        crash:in_L0_end
 o03    red        red:scan     crash:iso                     crash:iso                          crash:plan_poison_page crash:plan_poison_page
 o04    red        pass         fail:o=3,chain=3              fail:o=6,chain=6                   fail:101:d             fail:fzdn=19,dn0=19,rm=37
 e01    red        red:scan     crash:iso                     crash:iso                          fail:131:d             fail:fzdn=20,dn0=20,rm=53
