@@ -15,7 +15,7 @@ generator plus regeneration. The generated files are committed as `src/neon64_st
 |---|---|
 | `gen_dsplit.py` | Generator of the e and o kernels (`--func e\|o`, `src/neon_static.s:36-420` and `:422-815`). "D-split" mapping: every A32 D register value lives in its own A64 V register, used as `.2s`; a Q operation becomes two `.2s` operations; `vswp`/`vorr` become renames; `vtrn.32` becomes `trn1`/`trn2`. Writes `<f>_dsplit.S` plus mapping rows, statistics and executed-instruction counts. Its `--check-asm FILE` mode is the symbolic checker of the e/o kernels: store streams, vector-load footprints, GPR effects, branch conditions and plan fields against the A32 source, on both control paths and both directions; `d8`–`d15` and SP restored, `x18`–`x30` untouched, `.2s` only. |
 | `gen_x48.py` | Generator of the x4, x8 and x8_t kernels (`src/neon_static.s:817-1224`). Register image A32 `q0`–`q7` → `v0`–`v7`, `q8`–`q15` → `v16`–`v23`; every Q operation is one `.4s` operation with the same operand order; no callee-saved register, no frame. Writes `x48.S` plus mapping rows, counts and the list of A32 forms. Its `--check-asm FILE` mode calls `check_x48.py`. |
-| `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator): memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. |
+| `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator). Default trace mode: memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. `--mode final-state`: the final content of every output word and the final ABI state, under stated preconditions (below). |
 | `static_check_eo.py` | Static scan of an assembled e/o object (`objdump -d --no-show-raw-insn` text): no fused FP op, no system-register access, no `x18`; the plan pointer `x0` neither written nor copied; callee-saved `d8`–`d15` saved before the first write, and the last write of each is its reload; SP adjusted in multiples of 16, or only by −N and +N (`sp=N`); the exact set of plan fields loaded by `ldr`/`ldp [x0, #imm]`, and no other access through `x0` (`expect=`); `.2s` operands only, and FP instructions on `.2s` vectors only, so no scalar or by-element form (`dsplit`). With `obj=FILE` also the object: every global symbol `FUNC GLOBAL HIDDEN` with a size, `.note.GNU-stack` present, no relocations in `.text`, and a `bti c` landing pad as the first instruction of every function exactly when the object carries the BTI property note. |
 | `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only `v0`–`v7`, `v16`–`v23`, `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. |
 | `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs both checkers on the written files. The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
@@ -41,6 +41,42 @@ The checkers accept only this form. They reject a file without `#include "neon64
 `.global`/`.type`/`.size`/`.hidden` or `.note.GNU-stack`, with literal plan offsets, or without exactly one
 `ffts_a64_func`/`ffts_a64_endfunc` pair per function. They then run the file through `<cpp> -E -P -I <include-dir>`
 and walk each function from `ffts_a64_func <name>` to `ffts_a64_endfunc <name>`.
+
+## The final-state mode of check_x48.py
+
+The trace mode proves that the A64 code makes the same word accesses in the same order as the A32 source, which holds
+for any memory contents and any aliasing. A kernel that keeps a spilled value in a register, or orders independent
+accesses differently, changes that order. `check_x48.py --mode final-state` proves the weaker property that such a
+change needs: every output word ends with the same symbolic expression as in the A32 source (the same operations with
+the same operand order, which also fixes the NaN payload when FPCR.DN is 0), the same words are written, and the final
+ABI state is intact.
+
+* **Memory model.** Word-granular. An address is a normalised linear expression over `data`, `n` and `ws` (and the
+  iteration index `j`) plus a constant. A load returns the last value stored to its word, otherwise the initial content
+  `M[address]`. Every access must fall into a region of the preconditions; inside the regions two addresses name the
+  same word exactly when they are equal, so every alias question is decided. An access outside them is a finding.
+* **Preconditions**, printed in the EQUIVALENT line: x4, `ws[0,32)` disjoint from `data[0,128)`; x8 and x8_t, `n ≥ 32`
+  and `n ≡ 0 mod 32`, the eight rows `data + k·n + [0,n)` (k = 0…7) pairwise disjoint, and `ws[0,3n)` disjoint from
+  `data[0,8n)`. They are decided over the loop-head state, not taken from distinct register names: each side's
+  loop-head GPRs are derived from the entry walk and one body walk (a constant step per GPR) and proven by induction to
+  be `H(j) = H(0) + j·step`; every access of the body at symbolic `j` must then lie in iteration `j`'s 32-byte chunk
+  `data + k·n + 32·j + [0,32)` of a row or its 96-byte chunk `ws + 96·j + [0,96)`, which lie inside their regions
+  because `j < n/32` and are disjoint for different `j`; and both sides must exit when `n − 32·(j+1) = 0`, so both run
+  `n/32` iterations. A fact that cannot be shown is a finding, and the verdict is then not EQUIVALENT.
+* **What is compared.** Whole-function walks at `n` = 32, 64 and 96 (each branch decided by its flags) and one
+  iteration at symbolic `j` from fresh vector registers, so no value may be carried across iterations in a register:
+  the store maps (the final expression of every written word, and the set of written words). At `ret`: `x19`–`x30`
+  unchanged, the low halves of `v8`–`v15` unchanged, `x18` never named; SP cannot change, because no instruction of the
+  vocabulary names it. `v0`–`v7` and `v16`–`v31` are free. The rules of the A64 front end of the trace mode
+  (vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP) apply as well, and the entry and exit segments of
+  a loop kernel must not access memory.
+* **Limits.** The proof assumes that no region wraps around the address space. It compares expressions, not values:
+  a rewrite that is equal in floating point but not as an expression (for example `a + b` for `b + a`) is refused. The
+  regions are the kernels' contract as `src/ffts_static.c` calls them; a kernel with another loop shape (more than one
+  loop, accesses outside the iteration's chunks, memory accesses before or after the loop) is refused, not proven.
+
+The gate runs the mode on the committed x source (S1) and on fixtures and plants that `tests/gate/xfs/variants.py`
+derives from it (S8).
 
 ## ISA citations
 

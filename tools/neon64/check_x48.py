@@ -28,8 +28,36 @@ ffts_a64_func <name> ... ffts_a64_endfunc <name> pair per function, no own .glob
 own .note.GNU-stack (the macros emit them). The file is then run through <cpp> -E -P -I <include-dir>, and each
 function is walked from `ffts_a64_func <name>` to `ffts_a64_endfunc <name>`. A file in the raw form is a finding.
 
-usage: check_x48.py --src src/neon_static.s --asm FILE.S [--prefix P] [--image dp5|identity] [--include-dir DIR]
-                    [--cpp CMD]      (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default the dir of --src)
+Final-state mode (--mode final-state; the trace mode above is the default). It proves that every output word ends with
+the same symbolic expression (the same operations with the same operand order) as in the A32 source, and that the
+final ABI state is intact, for any memory contents, under explicit preconditions. The A64 code may then store, reload
+and order its accesses differently from the A32 source (for example keep a spilled value in a register).
+  * Memory is word-granular. An address is a normalised linear expression over data, n, ws (and the iteration index j
+    of the induction step) plus a constant. Every access must fall into a region of the preconditions:
+      x4(data, ws):      data + [0,128) and ws + [0,32);
+      x8/x8_t(data, n, ws): data + [0,8n) and ws + [0,3n) at n = 32, 64, 96; in the induction step, iteration j
+                         (0 <= j < n/32) may touch only data + k*n + 32*j + c (row k = 0..7, 0 <= c < 32) and
+                         ws + 96*j + c (0 <= c < 96).
+    Inside the regions two addresses name the same word iff they are equal, so every alias question is decided; an
+    address outside them is a finding (a load: "aliasing cannot be decided"; a store outside data: "write outside the
+    output rows"). A load returns the last value stored to its word, else the initial content M[address].
+  * The preconditions (printed in the EQUIVALENT line): x4: ws[0,32) disjoint from data[0,128); x8, x8_t: n >= 32 and
+    n = 0 mod 32, the eight rows data + k*n + [0,n) (k = 0..7) pairwise disjoint, ws[0,3n) disjoint from data[0,8n).
+    They are decided over the loop-head state, not assumed from distinct register names: each side's loop-head GPRs
+    are derived (entry walk, then one body walk gives a constant step per GPR) and proven by induction to be
+    H(j) = H(0) + j*step; every access of the body at symbolic j must then classify into iteration j's chunks, which
+    lie inside their rows (32*j + c < n because j < n/32) and are disjoint for different j; the exit condition of both
+    sides must be n - 32*(j+1), so both run exactly n/32 iterations. A fact that cannot be shown is a finding.
+  * Compared per function: the store map (the final content of every written word, and the set of written words) of
+    whole-function walks at n = 32, 64, 96 (branches decided by the flags) and of one iteration at symbolic j from
+    fresh vector registers (no value may be carried across iterations in registers); the final ABI state at ret:
+    x19-x30 and SP unchanged, the low halves of v8-v15 unchanged, x18 never named; v0-v7 and v16-v31 are free. The
+    rules of the A64 front end above (vocabulary, no write to v8-v15, x18-x30, SP) apply as well. The entry and exit
+    segments of a loop kernel must not access memory.
+
+usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--prefix P]
+                    [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
+                    (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default the dir of --src; --image: trace mode)
 """
 import argparse, os, re, shlex, subprocess, sys
 
@@ -524,6 +552,440 @@ def report(f, path, prefix):
             print('   ' + x)
 
 
+# ------------------------------------------------------------------ final-state mode
+# The regions of the preconditions. x4(data, ws): data + [0,128), ws + [0,32) bytes. x8/x8_t(data, n, ws): iteration j
+# (0 <= j < n/32) touches the 32-byte chunk data + k*n + 32*j + [0,32) of each row k = 0..7 and the 96-byte chunk
+# ws + 96*j + [0,96); over all iterations data + [0,8n) and ws + [0,3n).
+FS_ARGS = {'x4': ('data', 'ws'), 'x8': ('data', 'n', 'ws'), 'x8_t': ('data', 'n', 'ws')}
+FS_ROWS, FS_CHUNK, FS_WS_CHUNK, FS_X4_DATA, FS_X4_WS = 8, 32, 96, 128, 32
+FS_PRE = ('x4: ws[0,32) disjoint from data[0,128); x8, x8_t: n >= 32 and n = 0 mod 32, the eight rows data + k*n + [0,n) '
+          '(k = 0..7) pairwise disjoint, ws[0,3n) disjoint from data[0,8n)')
+FS_ORDER = {'data': 0, 'ws': 1, 'n': 2, 'j': 3}
+FS_ENTRY = ('q32', 'v64', 'QH', 'VH')      # leaves for the contents of vector registers at entry or at the loop head
+
+
+def ashow(a):
+    """a linear expression as text: data + 3*n + 32*j + 4"""
+    parts = []
+    for s, k in sorted(a[0], key=lambda sk: (FS_ORDER.get(sk[0], 9), repr(sk[0]))):
+        nm = s if isinstance(s, str) else '%s(%s)' % (s[0], s[1])
+        parts.append(('-' if k < 0 else '+', nm if abs(k) == 1 else '%d*%s' % (abs(k), nm)))
+    if a[1] or not parts:
+        parts.append(('-' if a[1] < 0 else '+', str(abs(a[1]))))
+    return ('-' if parts[0][0] == '-' else '') + parts[0][1] + ''.join(' %s %s' % p for p in parts[1:])
+
+
+def fshow(i, depth=3):
+    n = _NODES[i]
+    if n[0] in ('fadd', 'fsub', 'fmul'):
+        return '%s(%s, %s)' % (n[0], fshow(n[1], depth - 1), fshow(n[2], depth - 1)) if depth > 0 else n[0] + '(...)'
+    if n[0] in ('m', 'undecided'):
+        return 'M[%s]' % ashow(n[1])
+    if n[0] in FS_ENTRY:
+        return '%s%d.%d(%s)' % ('q' if n[0] in ('q32', 'QH') else 'v', n[1], n[2],
+                                'entry' if n[0] in ('q32', 'v64') else 'loop head')
+    return repr(n)
+
+
+def fs_first_diff(a, b):
+    """the outermost pair of differing subexpressions: descends while the operation is the same and exactly one
+    operand differs"""
+    while True:
+        na, nb = _NODES[a], _NODES[b]
+        if na[0] != nb[0] or na[0] not in ('fadd', 'fsub', 'fmul') or (na[1] != nb[1]) == (na[2] != nb[2]):
+            return a, b
+        a, b = (na[1], nb[1]) if na[1] != nb[1] else (na[2], nb[2])
+
+
+def fs_carried(i):
+    """the first leaf (depth first, left to right) of expression i that is the entry or loop-head content of a vector
+    register, or None"""
+    seen, stack = set(), [i]
+    while stack:
+        k = stack.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        n = _NODES[k]
+        if n[0] in FS_ENTRY:
+            return n
+        if n[0] in ('fadd', 'fsub', 'fmul'):
+            stack += [n[2], n[1]]
+    return None
+
+
+def fs_cls_x4(a):
+    s, c = dict(a[0]), a[1]
+    if c % 4 == 0 and s == {'data': 1} and 0 <= c <= FS_X4_DATA - 4:
+        return 'data'
+    if c % 4 == 0 and s == {'ws': 1} and 0 <= c <= FS_X4_WS - 4:
+        return 'ws'
+    return None
+
+
+def fs_cls_x8(n):
+    def cls(a):
+        s, c = dict(a[0]), a[1]
+        if c % 4 == 0 and s == {'data': 1} and 0 <= c <= FS_ROWS * n - 4:
+            return 'data'
+        if c % 4 == 0 and s == {'ws': 1} and 0 <= c <= FS_WS_CHUNK // FS_CHUNK * n - 4:
+            return 'ws'
+        return None
+    return cls
+
+
+def fs_cls_iter(a):
+    """iteration j of x8/x8_t (n, j symbolic): data + k*n + 32*j + c, 0 <= k < 8, 0 <= c < 32, is the word 32*j + c of
+    row k, inside [0, n) because j <= n/32 - 1; ws + 96*j + c, 0 <= c < 96, lies inside ws[0,3n). Equal words <=>
+    equal (k, c), and the chunks of different iterations are disjoint."""
+    s, c = dict(a[0]), a[1]
+    if c % 4:
+        return None
+    if (set(s) <= {'data', 'n', 'j'} and s.get('data') == 1 and s.get('j') == FS_CHUNK
+            and 0 <= s.get('n', 0) < FS_ROWS and 0 <= c <= FS_CHUNK - 4):
+        return 'data'
+    if set(s) <= {'ws', 'j'} and s.get('ws') == 1 and s.get('j') == FS_WS_CHUNK and 0 <= c <= FS_WS_CHUNK - 4:
+        return 'ws'
+    return None
+
+
+class FSMem:
+    """word-granular memory of one walk. cls(address) -> 'data', 'ws' or None (outside the regions); cls None: no
+    access allowed (the entry and exit segments of a loop kernel); cls 'any': accepted unchecked (the walk that only
+    derives the GPR step). smap: address -> final symbolic content of each written word, in the order of first write."""
+    def __init__(self, side, cls, where):
+        self.side, self.cls, self.where = side, cls, where
+        self.smap, self.notes = {}, {}
+
+    def note(self, msg, a):
+        """one finding per kind of bad access: the count and the first address"""
+        if msg in self.notes:
+            self.notes[msg][0] += 1
+        else:
+            self.notes[msg] = [1, a]
+
+    @property
+    def findings(self):
+        return ['%s: %d %s; first %s' % (self.side, c, m, ashow(a)) for m, (c, a) in self.notes.items()]
+
+    def load(self, a):
+        if self.cls == 'any':
+            return mk('m', a)
+        if self.cls is None:
+            self.note('load(s) %s' % self.where, a)
+            return mk('undecided', a)
+        if self.cls(a) is None:
+            self.note('load(s) outside %s: aliasing cannot be decided' % self.where, a)
+            return mk('undecided', a)
+        return self.smap[a] if a in self.smap else mk('m', a)
+
+    def store(self, a, v):
+        if self.cls == 'any':
+            return
+        if self.cls is None:
+            self.note('store(s) %s' % self.where, a)
+            return
+        r = self.cls(a)
+        if r == 'ws' or (r is None and self.cls is not fs_cls_iter):
+            self.note('write(s) outside the output rows (%s, %s)' % ('into ws' if r else 'outside the regions',
+                                                                     self.where), a)
+            return
+        if r is None:
+            self.note('store(s) outside %s: aliasing cannot be decided' % self.where, a)
+            return
+        self.smap[a] = v
+
+
+class FS32(A32Sim):
+    def __init__(self, entry_q, entry_r, mem):
+        A32Sim.__init__(self, entry_q, entry_r)
+        self.mem = mem
+
+    def load(self, addr):
+        return self.mem.load(addr)
+
+    def store(self, addr, v):
+        self.mem.store(addr, v)
+
+
+class FS64(A64Sim):
+    def __init__(self, entry_v, entry_x, mem):
+        A64Sim.__init__(self, entry_v, entry_x)
+        self.mem = mem
+
+    def load(self, addr):
+        return self.mem.load(addr)
+
+    def store(self, addr, v):
+        self.mem.store(addr, v)
+
+    def getx(self, r, ins):
+        if r == 'x18':
+            self.viol.append('reads x18 (reserved for the platform): ' + ins)
+        return A64Sim.getx(self, r, ins)
+
+
+def fs_walk(sim, prog, arch, start, until, out):
+    """walks prog from index start: until 'head' stops at the first label, 'branch' at the first conditional branch
+    (not taken; the flags stay in sim.flags), 'ret' runs to the return and decides each b.ne / bne by the flags, which
+    must then be a constant (ne: taken iff the result of the flag setter is not 0 [A64 subs_addsub_imm.txt:72]).
+    Returns (event, index), event 'head', 'branch', 'ret' or 'stuck' (with a finding in out)."""
+    i, steps = start, 0
+    while i < len(prog):
+        steps += 1
+        if steps > 100000:
+            out.append('A%d walk does not terminate' % arch)
+            return 'stuck', i
+        p = prog[i]
+        if p[0] == 'label':
+            if until == 'head':
+                return 'head', i
+            i += 1; continue
+        t, lab = p[1], None
+        if arch == 32:
+            if t == 'bx lr' or re.match(r'^pop \{.*pc\}$', t):
+                return 'ret', i
+            m = re.match(r'^bne (\d+)b$', t)
+            lab = m.group(1) if m else None
+        else:
+            if t == 'ret':
+                return 'ret', i
+            m = re.match(r'^b\.(\w+) (\d+)([bf])$', t)
+            if m:
+                if m.group(1) != 'ne' or m.group(3) != 'b':
+                    out.append('A64 branch other than b.ne to a backward label: ' + t)
+                    return 'stuck', i
+                lab = m.group(2)
+            elif re.match(r'^(b|bl|blr|br|cbz|cbnz|tbz|tbnz|ret)\b', t):
+                out.append('A64 control flow outside the checker vocabulary: ' + t)
+                return 'stuck', i
+        if lab is not None:
+            if until == 'branch':
+                return 'branch', i
+            f = sim.flags
+            if f is None or f[0]:
+                out.append('A%d %s: the branch condition (%s) is not decidable' % (
+                    arch, t, 'no flag setter' if f is None else ashow(f)))
+                return 'stuck', i
+            if f[1] != 0:
+                tg = [k for k in range(i) if prog[k] == ('label', lab)]
+                if not tg:
+                    out.append('A%d %s: no backward label %s' % (arch, t, lab))
+                    return 'stuck', i
+                i = tg[-1]; continue
+            i += 1; continue
+        sim.step(t); i += 1
+    out.append('A%d walk fell off the end (no return)' % arch)
+    return 'end', i
+
+
+def fs_entry(kernel, argv):
+    """entry states: A32 Q / R and A64 V / X; arguments in r0-r2 / x0-x2, every other register its own leaf"""
+    q0 = [[mk('q32', q, e) for e in range(4)] for q in range(16)]
+    v0 = [[mk('v64', r, e) for e in range(4)] for r in range(32)]
+    r0 = {r: L(('entry', r)) for r in ['r%d' % i for i in range(13)] + ['lr', 'sp']}
+    x0 = {x: L(('entry', x)) for x in ['x%d' % i for i in range(31)]}
+    for i, s in enumerate(FS_ARGS[kernel]):
+        r0['r%d' % i] = argv[s]; x0['x%d' % i] = argv[s]
+    return q0, r0, v0, x0
+
+
+def fs_side_findings(tag, sims, walk_out):
+    fs = []
+    for s in sims:
+        fs += s.mem.findings
+        fs += getattr(s, 'viol', [])
+    return ['%s: %s' % (tag, v) for v in dict.fromkeys(fs + walk_out)]
+
+
+def fs_compare(tag, m32, m64, out):
+    """the store maps of the two sides: the same written words, each with the same final expression"""
+    s32, s64 = m32.smap, m64.smap
+    lost = [a for a in s32 if a not in s64]
+    extra = [a for a in s64 if a not in s32]
+    diff = [a for a in s32 if a in s64 and s32[a] != s64[a]]
+    if lost:
+        out.append('%s: %d output word(s) written by the A32 source are not written by the A64 code, first %s' % (
+            tag, len(lost), ashow(lost[0])))
+    if extra:
+        out.append('%s: %d word(s) written by the A64 code only, first %s' % (tag, len(extra), ashow(extra[0])))
+    if diff:
+        a = diff[0]
+        c = fs_carried(s64[a])
+        d32, d64 = fs_first_diff(s32[a], s64[a])
+        out.append('%s: %d output word(s) end with a different value; first %s: A32 %s vs A64 %s; they differ in '
+                   'A32 %s vs A64 %s%s' % (
+                       tag, len(diff), ashow(a), fshow(s32[a], 2), fshow(s64[a], 2), fshow(d32, 2), fshow(d64, 2),
+                       '' if c is None else ' (the A64 value depends on %s)' % fshow(mk(*c))))
+
+
+def fs_abi(tag, B, x0, v0, out):
+    """the final ABI state of the A64 side at ret: x19-x30 (x29 FP, x30 LR) unchanged, the low halves of v8-v15
+    unchanged; SP cannot change (no instruction of the vocabulary names it) and x18 is refused by the front end"""
+    for r in range(19, 31):
+        if B.X.get('x%d' % r) != x0['x%d' % r]:
+            out.append('%s: x%d is not preserved' % (tag, r))
+    for r in range(8, 16):
+        if B.V[r][:2] != v0[r][:2]:
+            out.append('%s: the low half of v%d is not preserved' % (tag, r))
+
+
+def fs_induction(kernel, name, prog32, prog64, out):
+    """the loop of x8/x8_t for every n: loop-head GPR state H(j) = H(0) + j*step proven by induction on each side,
+    one iteration at symbolic j compared word by word, the exit conditions compared and decided; returns a detail
+    line (the A64 loop-head state) or None"""
+    heads = [[i for i, p in enumerate(prog) if p[0] == 'label'] for prog in (prog32, prog64)]
+    if len(heads[0]) != 1 or len(heads[1]) != 1:
+        out.append('%s: expected exactly one loop label (A32 %d, A64 %d)' % (name, len(heads[0]), len(heads[1])))
+        return None
+    argv = {s: L(s) for s in ('data', 'n', 'ws')}
+    want_f = ladd(L('n'), ((('j', -FS_CHUNK),), -FS_CHUNK))      # n - 32*(j+1)
+    res, tag = {}, '%s (induction)' % name
+    for arch, prog, h in ((32, prog32, heads[0][0]), (64, prog64, heads[1][0])):
+        side = 'A%d' % arch
+        q0, r0, v0, x0 = fs_entry(kernel, argv)
+        # fresh vector registers at the loop head (v8-v15 keep their entry contents: the front end refuses writes)
+        fresh = [[mk('QH' if arch == 32 else 'VH', r, e) for e in range(4)] for r in range(16 if arch == 32 else 32)]
+        if arch == 64:
+            fresh[8:16] = v0[8:16]
+        sims, mems, wo, msgs = [], [], [], []
+
+        def sim(regs, vec, mem):
+            s = FS32(vec, regs, mem) if arch == 32 else FS64(vec, regs, mem)
+            sims.append(s); mems.append(mem)
+            return s
+
+        def gprs(s):
+            return s.R if arch == 32 else s.X
+
+        def flush():
+            fs = [m for mem in mems for m in mem.findings] + ['%s: %s' % (side, v) for s in sims
+                                                              for v in getattr(s, 'viol', [])]
+            out.extend('%s: %s' % (tag, m) for m in dict.fromkeys(fs + wo + ['%s: %s' % (side, m) for m in msgs]))
+
+        try:
+            # the entry segment: H(0)
+            S0 = sim(r0 if arch == 32 else x0, q0 if arch == 32 else v0,
+                     FSMem(side, None, 'before the loop (the induction step covers loop bodies only)'))
+            ev, _ = fs_walk(S0, prog, arch, 0, 'head', wo)
+            if ev != 'head':
+                msgs.append('the entry walk ends with %s, not at the loop head' % ev); flush(); return None
+            H0 = dict(gprs(S0))
+            # the GPR step: one body walk from H(0), memory unchecked
+            S1 = sim(dict(H0), fresh, FSMem(side, 'any', ''))
+            ev, b = fs_walk(S1, prog, arch, h + 1, 'branch', wo)
+            if ev != 'branch':
+                msgs.append('the loop body ends with %s, not at the branch' % ev); flush(); return None
+            step, bad = {}, []
+            for r in H0:
+                d = ladd(gprs(S1)[r], lmul(H0[r], -1))
+                if d[0]:
+                    bad.append('%s (%s per iteration)' % (r, ashow(d)))
+                step[r] = d[1]
+            if bad:
+                msgs.append('loop-head GPRs not affine in the iteration count: ' + ', '.join(bad)); flush(); return None
+            # iteration j from H(j) = H(0) + j*step; after it the invariant must give H(j+1)
+            Hj = {r: ladd(H0[r], ((('j', step[r]),), 0)) if step[r] else H0[r] for r in H0}
+            body = FSMem(side, fs_cls_iter, 'the chunks of iteration j')
+            S = sim(dict(Hj), fresh, body)
+            ev, b = fs_walk(S, prog, arch, h + 1, 'branch', wo)
+            if ev != 'branch':
+                msgs.append('the loop body ends with %s, not at the branch' % ev); flush(); return None
+            msgs += ['the loop-head invariant fails for %s: %s after one iteration, %s expected' % (
+                r, ashow(gprs(S)[r]), ashow(lc(Hj[r], step[r]))) for r in H0 if gprs(S)[r] != lc(Hj[r], step[r])]
+            f = S.flags
+            # the exit segment, from the state after iteration j
+            S.mem = FSMem(side, None, 'after the loop (the induction step covers loop bodies only)')
+            mems.append(S.mem)
+            ev, _ = fs_walk(S, prog, arch, b + 1, 'ret', wo)
+        except ValueError as ex:
+            wo.append('A32 front end: %s' % ex); flush(); return None
+        if ev != 'ret':
+            msgs.append('the exit walk ends with %s, not at the return' % ev)
+        flush()
+        if arch == 64 and ev == 'ret':
+            fs_abi(tag, S, x0, v0, out)
+        res[arch] = (Hj, step, f, body)
+    f32, f64 = res[32][2], res[64][2]
+    if f32 != want_f:
+        out.append('%s: the A32 exit condition is %s, not n - 32*(j+1): the trip count cannot be decided' % (
+            name, 'unset' if f32 is None else ashow(f32)))
+    if f64 != f32:
+        out.append('%s: the exit conditions differ: A32 %s vs A64 %s' % (
+            name, 'unset' if f32 is None else ashow(f32), 'unset' if f64 is None else ashow(f64)))
+    fs_compare('%s (iteration j)' % name, res[32][3], res[64][3], out)
+    Hj, step, body = res[64][0], res[64][1], res[64][3]
+    if not res[32][3].smap:
+        out.append('%s: the A32 loop body writes no word: nothing to compare' % name)
+    moving = sorted((r for r in Hj if step[r]), key=lambda r: int(r[1:]))
+    return '%s: A64 loop head j: %s; exit when n - 32*(j+1) = 0; iteration j writes %d words in rows %s' % (
+        name, ', '.join('%s = %s' % (r, ashow(Hj[r])) for r in moving), len(body.smap),
+        ','.join(str(k) for k in sorted({dict(a[0]).get('n', 0) for a in body.smap})))
+
+
+def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', 'x8_t'), include_dir=None, cpp='gcc'):
+    """the final-state mode: (findings, detail lines)"""
+    src = open(src_path).read().split('\n')
+    findings, details = form_findings(asm_path, ['%s_%s_%s' % (prefix, k, d) for k in kernels for d in 'fi']), []
+    try:
+        text = preprocess(asm_path, include_dir or os.path.dirname(os.path.abspath(src_path)), cpp)
+    except ValueError as ex:
+        return findings + [str(ex)], details
+    for k in kernels:
+        for fw in (1, 0):
+            name = '%s_%s_%s' % (prefix, k, 'f' if fw else 'i')
+            try:
+                prog64 = a64_function(text, name, asm_path)
+            except ValueError as ex:
+                findings.append(str(ex)); continue
+            prog32 = a32_program(src, k, fw)
+            loops = any(p[0] == 'label' for p in prog32)
+            words = []
+            for J in ((1, 2, 3) if loops else (0,)):
+                n = FS_CHUNK * J
+                argv = {'data': L('data'), 'ws': L('ws'), 'n': L(None, n)}
+                cls = fs_cls_x8(n) if loops else fs_cls_x4
+                where = ('data[0,%d) and ws[0,%d) at n = %d' % (FS_ROWS * n, FS_WS_CHUNK // FS_CHUNK * n, n) if loops
+                         else 'data[0,%d) and ws[0,%d)' % (FS_X4_DATA, FS_X4_WS))
+                tag = '%s (n = %d)' % (name, n) if loops else name
+                q0, r0, v0, x0 = fs_entry(k, argv)
+                A = FS32(q0, r0, FSMem('A32', cls, where))
+                B = FS64(v0, x0, FSMem('A64', cls, where))
+                wo = []
+                try:
+                    e32, _ = fs_walk(A, prog32, 32, 0, 'ret', wo)
+                except ValueError as ex:
+                    findings.append('%s: A32 front end: %s' % (tag, ex)); continue
+                e64, _ = fs_walk(B, prog64, 64, 0, 'ret', wo)
+                findings += fs_side_findings(tag, (A, B), wo)
+                if e64 == 'ret':
+                    fs_abi(tag, B, x0, v0, findings)
+                fs_compare(tag, A.mem, B.mem, findings)
+                words.append(len(A.mem.smap))
+            if loops:
+                d = fs_induction(k, name, prog32, prog64, findings)
+                if d:
+                    details.append(d + '; n = 32, 64, 96: %s output words' % ', '.join(map(str, words)))
+            else:
+                details.append('%s: %s output words' % (name, ', '.join(map(str, words))))
+    return findings, details
+
+
+def report_final(f, details, path, prefix):
+    if not f:
+        print('check-asm %s %s_{x4,x8,x8_t}_{f,i}: EQUIVALENT in the final state under the preconditions %s (every output '
+              'word: the same expression with the same operations and operand order, the same written words; whole '
+              'functions at n = 32, 64, 96 and one iteration j from the induction-proven loop-head state; x19-x30, SP '
+              'and the low halves of v8-v15 preserved, no x18; closed vocabulary, .4s only; neon64_asm.h form)' % (
+                  os.path.basename(path), prefix, FS_PRE))
+        for d in details:
+            print('   ' + d)
+    else:
+        print('check-asm %s %s: %d finding(s) in the final state' % (os.path.basename(path), prefix, len(f)))
+        for x in f[:14]:
+            print('   ' + x)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--src', required=True)
@@ -532,9 +994,16 @@ def main():
     ap.add_argument('--image', default='dp5', choices=('dp5', 'identity'))
     ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: that of --src)')
     ap.add_argument('--cpp', default='gcc', help='C preprocessor driver (default gcc)')
+    ap.add_argument('--mode', default='trace', choices=('trace', 'final-state'),
+                    help='trace (default): the same word events in the same order; final-state: the same final content '
+                         'of every output word and the final ABI state, under the printed preconditions')
     a = ap.parse_args()
-    f = check(a.src, a.asm, a.prefix, a.image, include_dir=a.include_dir, cpp=a.cpp)
-    report(f, a.asm, a.prefix)
+    if a.mode == 'final-state':
+        f, details = check_final(a.src, a.asm, a.prefix, include_dir=a.include_dir, cpp=a.cpp)
+        report_final(f, details, a.asm, a.prefix)
+    else:
+        f = check(a.src, a.asm, a.prefix, a.image, include_dir=a.include_dir, cpp=a.cpp)
+        report(f, a.asm, a.prefix)
     sys.exit(1 if f else 0)
 
 
