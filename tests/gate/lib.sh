@@ -332,6 +332,35 @@ runs_done() {
     return $bad
 }
 
+# ab_done <file>: a process of the A/B harness (ab/ab_hash.c, stage AB) completed: exit 0 ($WORK/res/x/<name>.rc next to
+# its output) and its last line is the END line with as many lines as it printed. Prints the problem; returns 0 or 1.
+ab_done() {
+    local f=$1 st e n
+    st=$(cat "${f%.txt}.rc" 2>/dev/null || echo missing)
+    e=$(tail -n 1 "$f" 2>/dev/null || true)
+    n=$(grep -c ' chk=' "$f" 2>/dev/null || true)
+    if [ "$st" = 0 ] && [[ $e =~ ^END\ ab_hash\ lines=([0-9]+)\ flagged=[0-9]+$ ]] && [ "${BASH_REMATCH[1]}" = "$n" ]; then
+        return 0
+    fi
+    echo "  ${f##*/}: exit $st, last line '$(cut -c1-60 <<< "$e")', stderr '$(head -n 1 "${f%.txt}.err" 2>/dev/null | cut -c1-80)'"
+    return 1
+}
+
+# ab_cmp <reference> <file>: the configuration lines of an A/B harness output against the lines with the same key
+# (kind, shape, sign, mode, offset, pattern) in the reference output; prints "<n> lines: <i> identical, <d> differing,
+# <m> without a reference line" and, if some differ, "; differing by pattern: <pattern>=<count> ..."
+ab_cmp() {
+    awk 'NR == FNR { if ($1 != "END") ref[$1 " " $2 " " $3 " " $4 " " $5 " " $6] = $0; next }
+         $1 == "END" { next }
+         { n++; k = $1 " " $2 " " $3 " " $4 " " $5 " " $6
+           if (!(k in ref)) miss++; else if (ref[k] != $0) { d++; dp[$6]++ } else same++ }
+         END { printf "%d lines: %d identical, %d differing, %d without a reference line", n, same, d, miss
+               np = split("p0 p1 p2 p3 p4 p5 p6 s0 s1 s2 s3 s4 s5 s6 n0 n1 pairs *", P, " "); s = ""
+               for (i = 1; i <= np; i++) if (P[i] in dp) s = s " " P[i] "=" dp[P[i]]
+               if (s != "") printf "; differing by pattern:%s", s
+               print "" }' "$1" "$2"
+}
+
 # hash_file <name> <kind...>: concatenate the per-kind outputs of <name>, in the given order, to $WORK/res/<name>.txt
 hash_file() {
     local name=$1 k

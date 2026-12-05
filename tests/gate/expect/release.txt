@@ -161,6 +161,14 @@ S7.bti_pad      20    kernel entries that start with bti c (10 in each BTI build
 S7.bti_run      700   runs of complex 1-D, Bluestein and 2-D under BTI enforcement (qemu-aarch64 -cpu max) equal to a32
 S7.bti_ind      10    kernels called through BLR under BTI enforcement with the output of a direct call (and the same on cortex-a53)
 S7.bti_neg      1     negative control: an indirect call to a function without a landing pad stops with SIGILL (exit 77)
+AB.base         2     base libraries built from git archive v0.10.0 with the options of the library under test (glibc) and of the default NDK API 37 build: NEON, the default kernel list
+AB.fpcr0        8184  A/B harness lines under FPCR = 0 (every kind, shape, sign, buffer offset and pattern, and the NaN-pair sweeps): cand byte-identical to base
+AB.fzdn         7948  A/B harness lines under FPCR = FZ|DN (no sweeps; three patterns for shapes of 2^16 points or more): cand byte-identical to base
+AB.rm           7948  A/B harness lines under RMode = RM (as FZ|DN): cand byte-identical to base
+AB.ndk_fpcr0    8184  A/B harness lines under FPCR = 0 of the NDK API 37 builds (the harness static against bionic): cand byte-identical to base
+AB.plant_null   788   lines of the self-test subset (complex 1-D N <= 4096 and the complex NaN-pair sweep, FPCR = 0) on cand with its x kernel object assembled again: equal to base
+AB.plant_ulp    128   lines of the self-test subset that differ from base with lane 0 of one x4_f sum one ulp larger
+AB.plant_swap   9     lines of the self-test subset that differ from base with mutant lib02 (x4_f: the operands of one fadd swapped)
 R.allowed       25    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)

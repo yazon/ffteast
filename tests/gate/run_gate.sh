@@ -4,14 +4,14 @@
 #
 # run_gate.sh - the gate of ffteast. Its exit status is the verdict.
 #
-#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,R,S8,RT] <work-dir>
+#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,AB,R,S8,RT] <work-dir>
 #        --tier     quick (default; CI: every push to main), full (CI: every pull request into main, and nightly) or
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
 #        --stages   run only these stages (comma-separated); S2, S3, S4, S5, S6, S7 and R add S0 (the references and the
-#                   tool checks), S2, S3 and S4 add S1 (the checked kernel objects), S5 adds S4 and S6, S2, S8 and
-#                   RT (release tier only) add S6 and S7, S8 adds R, S3 and S4; S5 is in the full and release tiers only.
-#                   Only the expect entries of the stages that ran are checked.
+#                   tool checks), S2, S3 and S4 add S1 (the checked kernel objects), S5 adds S4 and S6, S2, S8, AB and
+#                   RT (release tier only) add S6 and S7, S8 adds R, S3 and S4; S5 and AB are in the full and release
+#                   tiers only. Only the expect entries of the stages that ran are checked.
 #        <work-dir> build, run and log directory; it must not lie inside a git work tree. Its subdirectories of
 #                   earlier runs are replaced. Nothing is written into the repository.
 #   Internal entry points of the stage S8 controls (they run the same code as the main flow):
@@ -112,6 +112,20 @@
 #       enforced) the harness gives a32's complex 1-D, Bluestein and 2-D, and elf/bti_ind.c calls every kernel through
 #       BLR with the output of a direct call; negative control: elf/bti_probe.c with elf/bti_nolp.S stops with SIGILL
 #       (exit 77)
+#   AB  A/B identity (full tier): base, the library of the release tag AB_TAG built from "git archive" into the work
+#       directory, and cand, the library under test of S6 (the work tree), both the default AArch64 configure with the
+#       same toolchain file and options; ab/ab_hash.c linked against each runs one corpus under qemu-aarch64 -cpu
+#       cortex-a53 (complex 1-D N = 2...2^20 and a Bluestein sample, real 1-D, complex 2-D and 3-D, real 2-D, both
+#       directions; in place for N <= 16, Bluestein, real 1-D and complex 2-D; buffers 16 and 4 bytes after a 64-byte
+#       boundary; the gate's input patterns and NaN-payload patterns, and NaN-pair sweeps; split into processes by
+#       AB_GROUPS) under FPCR = 0, FZ|DN and RMode = RM, and the outputs of each mode must be identical byte for byte,
+#       raw bit patterns hashed (NaN payloads and zero signs included). Self-test: the x kernels with one planted
+#       defect, assembled and put into a copy of cand's libffts.a in place of its x kernel object, run on a subset of
+#       the corpus (AB_PLANT) against base: the unchanged x kernel (the null control) gives base's lines, one lane of
+#       one sum made one ulp larger (AB_ULP) and the operands of one fadd swapped (mutant lib02 of mutants/mutants.txt,
+#       a NaN-payload-only defect) differ from them. The same comparison, under FPCR = 0 only, of base and cand built with
+#       the NDK r30 (API 37, the default configure; cand is the build of S7), the harness linked statically against
+#       bionic: clang compiles the C paths and may order the operands of commutative operations otherwise
 #   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
 #       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
 #       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
@@ -198,7 +212,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib.sh"
 
 usage() {
-    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,R,S8,RT] <work-dir>" >&2
+    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,AB,R,S8,RT] <work-dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-refs <dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-expect <expect> <record> <stages>" >&2
     exit 2
@@ -229,8 +243,8 @@ done
 [ $# = 1 ] || usage
 case $TIER in
     quick) FULL=0; ALL_STAGES="H S0 S1 S2 S3 S4 S6 S7 R S8" ;;
-    full) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 R S8" ;;
-    release) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 R S8 RT" ;;
+    full) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 AB R S8" ;;
+    release) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 AB R S8 RT" ;;
     *) usage ;;
 esac
 if [ -z "$STAGE_ARG" ]; then
@@ -241,6 +255,7 @@ else
     case $sel in *" S2 "* | *" S8 "* | *" RT "*) sel="$sel S6 S7 " ;; esac
     case $sel in *" S8 "*) sel="$sel R S3 S4 " ;; esac
     case $sel in *" S5 "*) sel="$sel S4 S6 " ;; esac
+    case $sel in *" AB "*) sel="$sel S6 S7 " ;; esac
     case $sel in *" S2 "* | *" S3 "* | *" S4 "*) sel="$sel S1 " ;; esac
     case $sel in *" S2 "* | *" S3 "* | *" S4 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
     STAGES=
@@ -261,8 +276,8 @@ if [ "$(git -C "$anc" rev-parse --is-inside-work-tree 2>/dev/null || true)" = tr
 fi
 mkdir -p "$WORK" || die "cannot create $WORK"
 cd "$WORK"
-for d in src b h res ref log stage s1 s2 s3 s4 s6 s7 s8 rt h-selftest g k m; do rm -rf "${WORK:?}/$d"; done
-mkdir -p src b h res/s3 res/s4 res/m res/x ref log s1 s2 s3 s4 s6 s7 s8 rt k m
+for d in src b h res ref log stage s1 s2 s3 s4 s6 s7 s8 rt ab h-selftest g k m; do rm -rf "${WORK:?}/$d"; done
+mkdir -p src b h res/s3 res/s4 res/m res/x ref log s1 s2 s3 s4 s6 s7 s8 rt ab k m
 RECORD=$WORK/criteria.txt
 : > "$RECORD"
 ulimit -c 0
@@ -306,6 +321,12 @@ if on RT; then
         die "the release tier needs GCC 14 for AArch64: '$GCC14' not found (Ubuntu 24.04: apt install gcc-14-aarch64-linux-gnu; or set GATE_GCC14)"
     [ -n "$CMAKE4" ] || die "the release tier needs CMake 4: set GATE_CMAKE4 to its cmake executable"
     command -v "$CMAKE4" > /dev/null || die "the release tier needs CMake 4: GATE_CMAKE4 '$CMAKE4' not found"
+fi
+# Stage AB builds its base from a release tag of the repository.
+AB_TAG=v0.10.0
+if on AB; then
+    git -C "$REPO" rev-parse -q --verify "refs/tags/$AB_TAG^{commit}" > /dev/null ||
+        die "stage AB builds its base from the tag $AB_TAG: it is not in the repository (fetch the tags)"
 fi
 # Stage R of the full tier runs an x86-64 -march=haswell build natively.
 if on R && [ "$FULL" = 1 ]; then
@@ -529,6 +550,14 @@ KERN10="e_f e_i o_f o_i x4_f x4_i x8_f x8_i x8_t_f x8_t_i"
 # the plan-table dump of the reference a32 (lut/lutdump.c: every table of ffts_init_1d, N = 2^5...2^20, both signs;
 # S6, full tier): size in bytes and sha256
 LUT_PIN="62917056 8db9be460fdf407af8b60ed7440fbf3f3ebcbd91abfa8cd42782e1121a718d2a"
+# the A/B identity stage (AB): the FPCR modes of ab/ab_hash.c for the glibc builds (the NDK builds run FPCR = 0 only),
+# its kinds split into processes (one per mode, group and library; the groups of a mode are concatenated in this
+# order), and the self-test: the corpus subset of the planted libraries (AB_PLANT) and the one-ulp plant (AB_ULP: a
+# mutants.txt edit line, applied by mutants/mutants.py)
+AB_MODES="0 fzdn rm"
+AB_GROUPS="c1d r1d r1d_ip bluestein,c2d,c3d,r2d,c1d_small_ip,bluestein_ip,c2d_ip,c1d_pairs,r1d_pairs"
+AB_PLANT="-f 0 -m 4096 c1d c1d_pairs"
+AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4s, v0.4s, v20.4s;mov w9, #1;fmov s24, w9;add v23.4s, v23.4s, v24.4s"
 
 # ==============================================================================================================
 if on H; then
@@ -616,6 +645,10 @@ if on S1 || on S6 || on S7 || on R; then
         while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
         tar --null --no-recursion -T - -cf -) | tar -x -C "$WORK/src/b" || die "cannot copy the work tree"
 fi
+if on AB; then
+    # the base of stage AB: the release tag, never the work tree
+    git -C "$REPO" archive "$AB_TAG" | tar -x -C "$WORK/src" --one-top-level=ab0 || die "git archive $AB_TAG"
+fi
 if on S1; then
     # the kernel regeneration of S1 (the copy's regen.sh, so its default include directory is the copy's src/), in the
     # background while the builds run; no build uses its output, S1 compares the committed sources with it
@@ -699,6 +732,13 @@ if on S0; then build a32 "$WORK/src/p" "${A32[@]}" & build a32n "$WORK/src/a32n"
 if on S6; then
     BUILD_JOBS=1 build lut "$WORK/src/b" "${LUT[@]}" & BUILD_JOBS=1 build gen "$WORK/src/b" "${GEN[@]}" & BUILDS+=(lut gen)
 fi
+# AB: the base, with the toolchain file and the options of the library under test (LUT without its staging prefix), and
+# with those of the default NDK build at API 37 of S7
+if on AB; then
+    build ab0 "$WORK/src/ab0" "${LUT[@]:0:2}" &
+    build ab0n "$WORK/src/ab0" "${NDKA[@]}" -DANDROID_PLATFORM=android-37 -DENABLE_SHARED=ON &
+    BUILDS+=(ab0 ab0n)
+fi
 if on S7; then
     for api in $NDK_APIS; do
         BUILD_JOBS=1 build "ndk$api" "$WORK/src/b" "${NDKA[@]}" -DANDROID_PLATFORM=android-$api -DENABLE_SHARED=ON &
@@ -776,8 +816,8 @@ if on S8 && [ "$FULL" = 1 ]; then
 fi
 wait
 info "builds: ${BUILDS[*]} ($(since "$t"))"
-for r in a32 a32n e3 x86p a32v4p x86hp; do
-    case $r in x86p) on R || continue ;; a32v4p | x86hp) on R && [ "$FULL" = 1 ] || continue ;; *) on S0 || continue ;; esac
+for r in a32 a32n e3 x86p a32v4p x86hp ab0 ab0n; do
+    case $r in x86p) on R || continue ;; a32v4p | x86hp) on R && [ "$FULL" = 1 ] || continue ;; ab0*) on AB || continue ;; *) on S0 || continue ;; esac
     if ! built $r; then tail -n 5 "$WORK/log/$r.build" 2> /dev/null | indent || true; die "reference build $r failed (log/$r.cfg, log/$r.build)"; fi
 done
 if on S3; then
@@ -1035,10 +1075,50 @@ if on S8 && [ "$FULL" = 1 ] && built lutb; then
     { hl lutb_dump aarch64-linux-gnu-gcc $F "$LUTD/lutdump.c" "$WORK/b/lutb/libffts.a" -lm -static || true
       hl lutb_spec aarch64-linux-gnu-gcc $F "$LUTD/lutspec.c" "$WORK/b/lutb/libffts.a" -lm -static || true; }
 fi
+# the A/B harness (AB) against base and cand; its self-test libraries: copies of cand's libffts.a whose x kernel object
+# is replaced by the committed x source assembled again (null), with the one-ulp plant (ulp), and with mutant lib02
+# (swap); ab/<plant>/prep records "ok" or what failed
+if on AB; then
+    hl ab_base "${CC64[@]}" -I"$WORK/src/ab0/include" "$HERE/ab/ab_hash.c" "$WORK/b/ab0/libffts.a" -lm -static ||
+        die "cannot link ab/ab_hash.c against the base $AB_TAG (log/link.ab_base)"
+    if built lut; then hl ab_cand "${CC64[@]}" -I"$WORK/src/b/include" "$HERE/ab/ab_hash.c" "$WORK/b/lut/libffts.a" -lm -static || true; fi
+    # the NDK builds: the harness linked statically against bionic with the NDK's clang, as the bionic harnesses of S7
+    hl ab_nbase "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static -I"$WORK/src/ab0/include" \
+        "$HERE/ab/ab_hash.c" "$WORK/b/ab0n/libffts.a" -lm || die "cannot link ab/ab_hash.c against the NDK base $AB_TAG (log/link.ab_nbase)"
+    if built ndk37; then
+        hl ab_ncand "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static -I"$WORK/src/b/include" \
+            "$HERE/ab/ab_hash.c" "$WORK/b/ndk37/libffts.a" -lm || true
+    fi
+    printf '%s\n' "ulp01 | x | full | mutant | x4_f: lane 0 of one sum one ulp larger" "$AB_ULP" > "$WORK/ab/plants.txt"
+    for p in null ulp swap; do
+        d=$WORK/ab/$p; mkdir -p "$d"; pst=ok
+        case $p in
+            null) cp "$KSRC/neon64_static_x.S" "$d/neon64_static_x.S" ;;
+            ulp) "${MUTPY[@]}" apply "$WORK/ab/plants.txt" ulp01 "$KSRC/neon64_static_x.S" "$d/neon64_static_x.S" ;;
+            *) "${MUTPY[@]}" apply "$MTAB" lib02 "$KSRC/neon64_static_x.S" "$d/neon64_static_x.S" ;;
+        esac > "$d/apply.txt" 2>&1 || pst=refused
+        if [ "$pst" = ok ] && ! aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$d/neon64_static_x.S" -o "$d/neon64_static_x.S.o" > "$d/as.txt" 2>&1; then pst=noasm; fi
+        if [ "$pst" = ok ]; then
+            cp "$WORK/b/lut/libffts.a" "$d/libffts.a" 2> /dev/null && (cd "$d" && aarch64-linux-gnu-ar r libffts.a neon64_static_x.S.o) &&
+                [ "$(aarch64-linux-gnu-ar t "$d/libffts.a")" = "$(aarch64-linux-gnu-ar t "$WORK/b/lut/libffts.a")" ] || pst=noarchive
+        fi
+        if [ "$pst" = ok ] && ! hl "ab_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$HERE/ab/ab_hash.c" "$d/libffts.a" -lm -static; then pst=nolink; fi
+        echo "$pst" > "$d/prep"
+    done
+fi
 
 # harness runs, the longest kinds first; the oracle processes (lines "O|...", lib.sh run_oracle) and the union harnesses
 # (lines "S4|...", lib.sh run_s4: one writer, then its checkers in parallel) with them
 {
+    if on AB; then
+        # the A/B harness (lines "X|...", lib.sh run_cmd): base and cand per group and mode, the longest group first;
+        # then the self-test subset on the three self-test libraries
+        for g in $AB_GROUPS; do
+            for m in $AB_MODES; do for l in base cand; do echo "X|ab_${l}_${m}_${g%%,*}|q64|h/ab_$l|-f $m ${g//,/ }"; done; done
+            for l in nbase ncand; do echo "X|ab_${l}_0_${g%%,*}|q64|h/ab_$l|-f 0 ${g//,/ }"; done
+        done
+        for p in null ulp swap; do echo "X|ab_plant_$p|q64|h/ab_$p|$AB_PLANT"; done
+    fi
     if on S6 && [ "$FULL" = 1 ]; then
         # the helper programs of the NEON builds (lines "X|...", lib.sh run_cmd): g1_gen with the sizes and footprint
         # checks of oracle/gen_golden.sh, into s6/<variant>; g1_e2e on the golden files; the plan-table dumps and the
@@ -1862,6 +1942,56 @@ if on S7; then
 fi
 
 # ==============================================================================================================
+if on AB; then
+    echo "== AB A/B identity: base (the tag $AB_TAG) against cand (the library under test), output bytes of one corpus"
+    t=$(date +%s)
+    st=0; d=""
+    for b in ab0 ab0n; do
+        s=0; r=$(neon_default "$b") || { s=1; st=1; }
+        d="$d; $b (exit $(cat "$WORK/log/$b.rc" 2> /dev/null)): $r"
+    done
+    verdict AB.base 2 "$st" "base: the tag $AB_TAG (commit $(git -C "$REPO" rev-parse --short=12 "$AB_TAG^{commit}")) from git archive, configured with the toolchain file and options of the library under test (ab0) and of the default NDK build at API 37 of S7 (ab0n)${d}"
+    # each comparison (base, cand, FPCR mode, criterion): every process of base and cand completed, and their outputs,
+    # the groups concatenated in the order of AB_GROUPS, are identical
+    for c in base:cand:0:fpcr0 base:cand:fzdn:fzdn base:cand:rm:rm nbase:ncand:0:ndk_fpcr0; do
+        IFS=: read -r la lb m id <<< "$c"
+        st=0
+        probs=$(for l in "$la" "$lb"; do for g in $AB_GROUPS; do ab_done "$WORK/res/x/ab_${l}_${m}_${g%%,*}.txt" || true; done; done)
+        if [ -n "$probs" ]; then st=1; printf '%s\n' "$probs"; fi
+        for l in "$la" "$lb"; do
+            for g in $AB_GROUPS; do cat "$WORK/res/x/ab_${l}_${m}_${g%%,*}.txt" 2> /dev/null || true; done > "$WORK/res/ab_${l}_$m.txt"
+        done
+        A=$WORK/res/ab_${la}_$m.txt; B=$WORK/res/ab_${lb}_$m.txt
+        n=$(grep -c ' chk=' "$B" || true)
+        [ "$n" -gt 0 ] && cmp -s "$A" "$B" || st=1
+        r=$(ab_cmp "$A" "$B")
+        fl="$(grep -c ' chk=[^-]' "$A" || true) and $(grep -c ' chk=[^-]' "$B" || true)"
+        case $la in nbase) bd="the NDK builds (API 37, the harness static against bionic), " ;; *) bd="" ;; esac
+        verdict "AB.$id" "$n" "$st" "${bd}FPCR mode $m (the harness sets it around ffts_init_* and ffts_execute): cand's output equals base's byte for byte ($(grep -c ' chk=' "$A" || true) and $n lines; cand against base: $r; lines with a check flag: $fl)"
+        [ "$st" = 0 ] || diff "$A" "$B" 2> /dev/null | grep '^[<>]' | head -n 6 | cut -c1-150 | indent || true
+    done
+    # the self-test: each library of the self-test on the subset AB_PLANT, against base's lines of FPCR = 0
+    for p in null ulp swap; do
+        f=$WORK/res/x/ab_plant_$p.txt
+        pst=$(cat "$WORK/ab/$p/prep" 2> /dev/null || echo missing)
+        st=0; ab_done "$f" > /dev/null || st=1
+        [ "$pst" = ok ] || st=1
+        r=$(ab_cmp "$WORK/res/ab_base_0.txt" "$f")
+        read -r nl ni nd nm <<< "$(sed -nE 's/^([0-9]+) lines: ([0-9]+) identical, ([0-9]+) differing, ([0-9]+) without.*/\1 \2 \3 \4/p' <<< "$r")"
+        { [ -n "$nl" ] && [ "$nl" -gt 0 ] && [ "$nm" = 0 ]; } || st=1
+        case $p in
+            null) [ "${nd:-1}" = 0 ] || st=1
+                  verdict AB.plant_null "${nl:--}" "$st" "self-test control: cand's libffts.a with its x kernel object replaced by the committed x source assembled again (preparation: $pst), on '$AB_PLANT': equal to base, line by line: $r" ;;
+            ulp) { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
+                  verdict AB.plant_ulp "${nd:--}" "$st" "planted: x4_f with lane 0 of one sum one ulp larger (${AB_ULP%% |*}: mutants.py edit of A32 line 858; preparation: $pst), the same path: differs from base: $r" ;;
+            *)    { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
+                  verdict AB.plant_swap "${nd:--}" "$st" "planted: mutant lib02 of mutants/mutants.txt (x4_f: the operands of one fadd swapped; only a NaN payload under FPCR.DN = 0 can differ), the same path (preparation: $pst): differs from base: $r" ;;
+        esac
+    done
+    info "AB evaluation: $(since "$t")"
+fi
+
+# ==============================================================================================================
 if on R; then
     echo "== R regression: ARM32 and x86-64 builds of the work tree against b22d839"
     t=$(date +%s)
@@ -1956,7 +2086,7 @@ if on S8; then
     check S8.refdrift 1 "one byte of the a32 hash file changed: --check-refs exits $s1 ($(grep -c 'FAILED' <<< "$r1" || true) file reported), the unchanged copy exits $s2" \
         bash -c "[ $s1 = 3 ] && [ $s2 = 0 ] && grep -q 'a32.txt: FAILED' <<< \"\$1\"" _ "$r1"
     # the expect check: a wrong count and a criterion that did not run must fail; the unchanged list passes
-    done_st=""; for s in H S0 S1 S2 S3 S4 S5 S6 S7 R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
+    done_st=""; for s in H S0 S1 S2 S3 S4 S5 S6 S7 AB R; do if on "$s"; then done_st="$done_st $s"; fi; done; done_st=${done_st# }
     cp "$RECORD" "$WORK/s8/record.txt"
     awk '$1 == "S6.a32" && $2 ~ /^[0-9]+$/ { $2 = $2 + 1 } { print }' "$EXPECT" > "$WORK/s8/expect_count.txt"
     { cat "$EXPECT"; echo "S6.never_ran 1"; } > "$WORK/s8/expect_missing.txt"
