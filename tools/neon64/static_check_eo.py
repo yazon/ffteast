@@ -3,12 +3,14 @@
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
 """static_check_eo.py -- independent static ABI/hygiene scan of an assembled AArch64 object (`objdump -d
 --no-show-raw-insn` text, and with obj= the object itself), written for the e/o kernels.
-usage: static_check_eo.py <objdump.txt> <offsets.txt> [expect=FIELD,FIELD,...] [dsplit] [sp=N] [obj=FILE] [readelf=CMD]
+usage: static_check_eo.py <objdump.txt> <offsets.txt> [expect=FIELD,FIELD,...] [fourleaf] [sp=N] [obj=FILE] [readelf=CMD]
   offsets.txt: lines "field offset" (the plan field offsets the kernels read, e.g. the FFTS_PLAN_* values of
                src/ffts_asm_offsets.h, or offsetof of the real struct _ffts_plan_t).
   expect=...  the set of plan fields each function must load (exactly; e.g. e must never load oe_ws);
-  dsplit      every vector operand must be 64-bit (.2s/.8b or a d register): no .4s/.2d/.16b/q operand; and every
-              FP instruction operates on .2s vectors only: no scalar and no by-element form;
+  fourleaf    the vocabulary of the four-leaf D-split kernels: every FP instruction operates on .2s or .4s vectors
+              only (no scalar or by-element operand, no .2d or other arrangement); the only permutes are trn1, trn2,
+              zip1 and zip2 on .2s or .4s vectors and dup vN.2d, vM.d[i] (no 32-bit broadcast, no uzp, ext, ins, mov,
+              tbl or rev); every other vector arrangement operand is .2s or .4s (d and q registers in ldr/str/ldp/stp);
   sp=N        the only SP adjustments are -N and +N, and they balance (one frame of N bytes);
   obj=FILE    ELF checks of the object itself (readelf=CMD, default aarch64-linux-gnu-readelf): every global symbol
               is a FUNC GLOBAL HIDDEN with a non-zero size, and every function is one; .note.GNU-stack present; no
@@ -26,12 +28,12 @@ import re, subprocess, sys
 dis, offs = sys.argv[1], sys.argv[2]
 opts = sys.argv[3:]
 expect = next((set(a[7:].split(',')) for a in opts if a.startswith('expect=')), None)
-dsplit = 'dsplit' in opts
+fourleaf = 'fourleaf' in opts
 sp_frame = next((int(a[3:]) for a in opts if a.startswith('sp=')), None)
 obj = next((a[4:] for a in opts if a.startswith('obj=')), None)
 readelf = next((a[8:] for a in opts if a.startswith('readelf=')), 'aarch64-linux-gnu-readelf')
 for a in opts:
-    if not (a.startswith(('expect=', 'sp=', 'obj=', 'readelf=')) or a == 'dsplit'):
+    if not (a.startswith(('expect=', 'sp=', 'obj=', 'readelf=')) or a == 'fourleaf'):
         sys.exit('static_check_eo.py: unknown option %r' % a)
 field_at = {}
 for l in open(offs):
@@ -94,7 +96,8 @@ for fn, ins in funcs.items():
             and re.search(r'\[sp\b', ops) is not None
         # destination registers
         dests = []
-        if mn.startswith('st') or mn in ('cmp', 'cmn', 'tst', 'b', 'ret', 'nop') or mn.startswith('b.') or mn in ('cbz', 'cbnz'):
+        if mn.startswith('st') or mn in ('cmp', 'cmn', 'tst', 'b', 'ret', 'nop') or mn.startswith('b.') or \
+                mn in ('cbz', 'cbnz', 'tbz', 'tbnz'):
             dests = []
         elif mn in ('ld2', 'ld1', 'ld3', 'ld4'):
             lst = re.search(r'\{([^}]*)\}', ops).group(1)
@@ -150,12 +153,37 @@ for fn, ins in funcs.items():
     if any(f == '??' for _, f in pl): viol.append(f'plan load at unknown offset: {pl}')
     if expect is not None and set(f for _, f in pl) != expect:
         viol.append(f'plan fields loaded {sorted(set(f for _, f in pl))} != expected {sorted(expect)}')
-    wide = [f'{m} {o}' for m, o in ins if re.search(r'\.(4s|2d|16b|8h|4h)\b|\bq\d+\b', o)]
-    fpnot2s = [f'{m} {o}' for m, o in ins if m.startswith('f')
-               and (not o or any(not re.match(r'^v\d+\.2s$', t.strip()) for t in o.split(',')))]
-    if dsplit and wide: viol.append(f'128-bit or non-.2s vector operands: {wide[:3]} ({len(wide)})')
-    if dsplit and fpnot2s:
-        viol.append(f'FP instructions with an operand other than a .2s vector (scalar or by-element): {fpnot2s[:3]} ({len(fpnot2s)})')
+    # the four-leaf vocabulary: FP on .2s/.4s vectors, the permutes trn1/trn2/zip1/zip2 and dup .2d, no other arrangement
+    def ops_of(o):
+        return [t.strip() for t in re.split(r',(?![^\[]*\])(?![^{]*\})', o)] if o else []
+    def arrs(o):
+        return re.findall(r'\bv\d+\.(\w+)', o)
+    fp_elem, fp_arr, perm, other_arr = [], [], [], []
+    for m, o in ins:
+        t = f'{m} {o}'
+        if m.startswith('f'):
+            vec = [re.fullmatch(r'v\d+\.(2s|4s)', x) for x in ops_of(o)]
+            if not o or any(re.search(r'\]$|^[bhsdq]\d+$', x) for x in ops_of(o)):
+                fp_elem.append(t)           # scalar (s/d/h register) or by-element (v2.s[1]) operand
+            elif not all(vec) or len({v.group(1) for v in vec}) != 1:
+                fp_arr.append(t)            # .2d, .4h, ..., or mixed arrangements
+        elif m in ('trn1', 'trn2', 'zip1', 'zip2'):
+            if len(set(arrs(o))) != 1 or arrs(o)[0] not in ('2s', '4s') or len(arrs(o)) != 3:
+                perm.append(t)
+        elif m in ('dup', 'uzp1', 'uzp2', 'ext', 'ins', 'mov', 'umov', 'smov', 'tbl', 'tbx', 'rev16', 'rev32', 'rev64') \
+                and re.search(r'\bv\d+\.', o):
+            if not (m == 'dup' and re.fullmatch(r'v(\d+)\.2d, v\d+\.d\[[01]\]', o)):
+                perm.append(t)
+        elif any(a not in ('2s', '4s') for a in arrs(o)):
+            other_arr.append(t)             # ld1/ld2/st2 and any other vector operand: .2s or .4s only
+    if fourleaf and fp_elem:
+        viol.append(f'FP instructions with a scalar or by-element operand: {fp_elem[:3]} ({len(fp_elem)})')
+    if fourleaf and fp_arr:
+        viol.append(f'FP instructions on an arrangement other than .2s or .4s: {fp_arr[:3]} ({len(fp_arr)})')
+    if fourleaf and perm:
+        viol.append(f'permutes other than trn1, trn2, zip1, zip2 (.2s, .4s) and dup .2d: {perm[:3]} ({len(perm)})')
+    if fourleaf and other_arr:
+        viol.append(f'vector operands other than .2s or .4s: {other_arr[:3]} ({len(other_arr)})')
     print(f'{fn}: {len(ins)} instructions (incl. padding nops: {sum(1 for m, _ in ins if m == "nop")})'
           + ('; bti c landing pad' if pad else ''))
     print(f'  GPRs written: {sorted(written_x)}; V regs written: {sorted(written_v)} ({len(written_v)})')
@@ -163,7 +191,9 @@ for fn, ins in funcs.items():
           f' restored last {sorted(n for n in cs_v if last_is_reload.get(n)) or "-"}')
     print(f'  SP writes: {sp_ops or "none"}')
     print(f'  plan loads [x0,#imm]: ' + ', '.join(f'#{o}={f}' for o, f in pl))
-    if dsplit: print(f'  128-bit/non-.2s vector operands: {len(wide)}; FP instructions not on .2s vectors: {len(fpnot2s)}')
+    if fourleaf:
+        print(f'  four-leaf vocabulary: FP scalar/by-element {len(fp_elem)}, FP other arrangement {len(fp_arr)}, other '
+              f'permutes {len(perm)}, other vector operands {len(other_arr)}')
     print(f'  violations: {viol or "none"}')
     bad |= bool(viol)
 if obj is not None:

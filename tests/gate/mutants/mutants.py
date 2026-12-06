@@ -23,7 +23,7 @@ usage:
       lines instead (for re-pinning after a deliberate change; the diff of verdicts.txt is then reviewed).
 
 Stages and their verdicts (no blanks inside a verdict):
-  C    the symbolic checker of S1 (tools/neon64/gen_dsplit.py --check-asm for e and o, check_x48.py for x):
+  C    the symbolic checker of S1 (tools/neon64/check_eo.py for e and o, check_x48.py for x):
        pass | red (findings) | red:simerr (among the findings, an instruction the checker's simulation could not
        evaluate: it refuses the source, but by an internal error rather than a semantic difference)
   S2   the static checks of S2 on the mutant object and source: the kernel scan (static_check_eo.py or
@@ -158,7 +158,7 @@ def v_check(res, name):
     first = txt.split('\n', 1)[0]
     if rc == 0 and ': EQUIVALENT ' in first:
         return 'pass'
-    if rc == 1 and first.startswith('check-asm ') and first.endswith(' finding(s)'):
+    if rc == 1 and first.startswith('check-asm ') and first.endswith((' finding(s)', ' finding(s) in the final state')):
         return 'red:simerr' if re.search(r'^ +\S.*: simulation error ', txt, re.M) else 'red'
     return 'err'
 

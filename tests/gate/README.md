@@ -90,9 +90,9 @@ the asserts with the library's flags and checks that the generic C build's flags
 ARM32 config A build, and S8 changes each plan offset in `src/ffts_asm_offsets.h` to check that the asserts catch it.
 
 The AArch64 kernels `src/neon64_static_{e,o,x}.S` are generated files, committed as `tools/neon64/regen.sh` writes
-them. S1 regenerates them into the work directory, where each must be EQUIVALENT by its symbolic checker and equal its
-pinned sha256; each committed source must then equal its regenerated one byte for byte and be EQUIVALENT by its checker
-itself. Every later stage tests the committed sources (S2, S3, S4 and S5 their objects, S6 and S7 the NEON builds),
+them. S1 regenerates them into the work directory, where each must be EQUIVALENT by its symbolic checker
+(`check_eo.py` for e and o, `check_x48.py` for x) and equal its pinned sha256; each committed source must then equal its
+regenerated one byte for byte and be EQUIVALENT by its checker itself. Every later stage tests the committed sources (S2, S3, S4 and S5 their objects, S6 and S7 the NEON builds),
 and S8 plants its kernel defects in copies of them. S8 also changes one byte of a copy, in a comment that no checker
 sees, and S1's comparison must find it.
 
@@ -112,15 +112,16 @@ induction step.
 S1 also runs `tools/neon64/check_eo.py`, the final-state checker of the e and o kernels, on the committed e and o
 sources (`tools/neon64/README.md`). It must report each EQUIVALENT under exactly the preconditions `EOFS_PRE`, for every
 plan `(i0, i1) ∈ {1…5} × {0…4}` with `N = 16·(i0 + 1 + 2·i1)`, so every parity of the loop counts is covered.
-`eofs/variants.py` derives its S8 controls from the committed sources in the same way. The fixtures (e and o each)
-unroll every loop twice with a two-leaf tail, reorder the stores, do both, and add lane moves to the unrolled OO loop
-(`ld2 .4s` with a register post-index, `zip`/`uzp`/`ext`/`dup`/`ins`, `st1 .4s` and `st4` by lane). Each must be
-EQUIVALENT and refused by `gen_dsplit.py --check-asm`. The plants are a `zip1` made `zip2`, the block addresses of
-iterations k and k+1 swapped, a tail that reads lanes 2–3, a stream advanced by 16 bytes instead of 32, swapped
-operands of an `fsub` in a tail and of an `fadd`, a lost store, a store past its block, `d8` not restored, an
-even-count exit that runs the tail, `eo_ws` loaded for `oe_ws`, and a load through an unplaced register. Each must be
-refused at exactly its pinned plans and with its pinned finding (`EOFS_CASES`). A plant confined to a tail or to the
-no-tail exit is refused only at its parity of `i0` or `i1`.
+`eofs/variants.py` derives its S8 controls from the committed four-leaf sources in the same way. The fixtures (e and o
+each) reorder the stores, write each `stp q` of the store scatter as two `str q` and each `dup .2d` as an element
+insert, and run every two-leaf tail before its four-leaf loop. Each must be EQUIVALENT and refused by
+`gen_dsplit.py --check-asm`, which checks the two-leaf D-split form only. The plants are, in the four-leaf bodies, a
+`zip1` made `zip2`, the block addresses of iterations k and k+1 swapped, an unwidened `ld2 .2s`, swapped `fadd`
+operands, a lost store and a store past its block; the `dup` of `ee_ws` missing or a 32-bit broadcast; a tail that
+reads lanes 2–3, swapped `fsub` operands in a tail, the no-tail exit made a `nop`; `d8` not restored, `eo_ws` loaded
+for `oe_ws`, and a load through an unplaced register. Each must be refused at exactly its pinned plans and with its
+pinned finding (`EOFS_CASES`). A plant in a four-leaf body is refused only where its loop runs a four-leaf iteration,
+one confined to a tail or to the no-tail exit only at its parity of `i0` or `i1`.
 
 ### The NEON builds
 
@@ -208,13 +209,19 @@ and runs the S1 kernels under `qemu-aarch64 -cpu cortex-a53`, through the oracle
 offset of the data buffers: 64 (aligned), 16 and 4 bytes after a 64-byte boundary. It compares every output word with
 the ARM32 dump and with `oracle/ref.c`. The test data: eight input patterns (exact zeros, sparse ±0, cancellations,
 narrow and wide exponents, special values under FZ|DN), three or four twiddle sets, synthetic e plans with i1 = 0 and
-with i0 ≠ i1 (the o plans have both already), a plan copy whose unused fields are poisoned (`ws`, `is`, `ws_is` and
+with i0 ≠ i1 (the o plans have both already), the parity grid of e and o (every `(i0, i1) ∈ {1…5} × {0…4}`, both
+directions, on a synthetic plan of `N = 16·(i0 + 1 + 2·i1)` whose `offsets[]` are a pseudo-random permutation of the
+output blocks, so every output word is still written exactly once; the ARM32 writer runs the same plans; real plans
+have odd `i0` and `i1` (e) or even `i1` (o), so some tails and no-tail exits of the four-leaf loops run only here), a
+plan copy whose unused fields are poisoned (`ws`, `is`, `ws_is` and
 `lastlut` point to an inaccessible page, every other byte, `i2` included, is `0xA5`), and `eo_ws` and `oe_ws` with
 different contents. Every configuration runs in two memory layouts: each buffer flush with an inaccessible page after
 it, then before it. A configuration passes with 0 differing bits, a clean canary, no fault, no byte changed outside the
 buffers (red zones, offset gaps), no output word left unwritten, and its inputs, twiddles and plan copy unchanged. The
 expect files pin the configuration counts per base offset. S8 plants, on small dumps of their own, an o kernel that
-loads `eo_ws` instead of `oe_ws`, an e kernel with `i0` and `i1` swapped, an x4 kernel that rounds its data pointer
+loads `eo_ws` instead of `oe_ws`, an e kernel with `i0` and `i1` swapped, one plant per loop on a path that no real plan
+takes (o's OO and EE2 tails, the no-tail exits of e's three loops and of o's EE), which every real plan passes and the
+parity grid refuses only at its parity, an x4 kernel that rounds its data pointer
 down to 16 bytes (it passes at base offsets 64 and 16 and fails at 4), kernels that write `d9`, and an x4 kernel that
 writes past its data.
 
@@ -247,7 +254,7 @@ line or more than one is refused, and a refused mutant fails the gate, so a gene
 a silent pass; a driver control plants both cases. `mutants/mutants.py` applies the edits. The gate assembles each
 mutant and judges it, with S1's comparisons with the pinned and the regenerated sources left out, by
 
-* C, the symbolic checker of S1 (`gen_dsplit.py --check-asm` for e and o, `check_x48.py` for x);
+* C, the symbolic checker of S1 (`check_eo.py` for e and o, `check_x48.py` for x);
 * S2, the kernel scan, the instruction scan and the Armv8.0-A vocabulary check;
 * S3, the oracle on `golden_n32-1024` and `golden_big`, with the mutated source's kinds as provider `port` and every
   other kind `ref`;

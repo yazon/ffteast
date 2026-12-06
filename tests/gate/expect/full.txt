@@ -5,8 +5,8 @@
 # One line per criterion: <ID> <count> <what it counts>; '-' would accept any count. The driver fails a criterion
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
-# full: quick + NDK API 21 (S2, S7) + the guards (S2) + golden_huge (S3) + S4 at every size (N, n = 2^5...2^18; o 336,
-# e 544 and x 5 824 configurations at each base offset) + S5 (the union harnesses' special-value mode at base offset
+# full: quick + NDK API 21 (S2, S7) + the guards (S2) + golden_huge (S3) + S4 at every size (N, n = 2^5...2^18; o 1536,
+# e 1744 and x 5 824 configurations at each base offset, the parity grid included) + S5 (the union harnesses' special-value mode at base offset
 # 64 B; end to end, the generic C build against e3 and the library under test, NEON, against e3z) + the offset replays
 # (both builds) and the install smoke test (the library under test) (S6) + the scaffold NEON build, the plan-table
 # dumps, the layout-A spec check and g1_gen/g1_e2e on both NEON builds (S6) + the bionic end to end, -DENABLE_NEON=OFF
@@ -27,10 +27,10 @@ S0.refs         3     reference hash files (a32, a32n, e3) equal to e2e/ref.sha2
 S0.oracle_ref   2     the oracle's C model of the kernels (oracle/ref.c, ref.h, with their licence header) equal to its pinned sha256
 S1.regen        3     kernel sources (e, o, x) written by tools/neon64/regen.sh with the include directory src/, each EQUIVALENT by its checker and equal to its pinned sha256
 S1.committed    3     committed kernel sources src/neon64_static_{e,o,x}.S equal to the regenerated ones byte for byte (cmp)
-S1.committed_check 3  committed kernel sources EQUIVALENT by their symbolic checker (gen_dsplit.py --check-asm for e and o, check_x48.py for x)
+S1.committed_check 3  committed kernel sources EQUIVALENT by their symbolic checker (check_eo.py for e and o, check_x48.py for x)
 S1.final_state  1     committed x source EQUIVALENT by check_x48.py --mode final-state under exactly the pinned preconditions
 S1.final_state_eo 2   committed e and o sources EQUIVALENT by check_eo.py (final state, 25 plans per function) under exactly the pinned preconditions
-S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (3100, 3156, 2004 bytes)
+S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (5720, 5760, 2004 bytes)
 S1.neon_static  1     src/neon_static.s, the generators' source, equal to its pinned sha256
 S2.fused        27    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the generic C builds (-DENABLE_NEON=OFF), glibc and NDK API 21 and 37
 S2.fpcr         27    the same objects without an FPCR/FPSR access
@@ -82,24 +82,24 @@ S3.huge.iso_x8  21840 x8 records of golden_huge bit-exact in iso mode with x8 al
 S3.huge.iso_x8_t 4    x8_t records of golden_huge bit-exact in iso mode with x8_t alone port
 S3.huge.ref     43694 records of golden_huge bit-exact with every kind ref (oracle/ref.c), iso and chain
 S3.e2e          40    transforms of golden_n32-1024, golden_big and golden_huge where e3 end to end equals the last golden pass
-S4.o.a32        336   o configurations written by the ARM32 reference run (N = 2^5...2^17, odd log2 N), every check clean
-S4.o.off64      336   o configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
-S4.o.off16      336   the same at base offset 16 B
-S4.o.off4       336   the same at base offset 4 B
-S4.e.a32        544   e configurations written by the ARM32 reference run (N = 2^6...2^18: 336 real plans, 112 with i1 = 0, 96 with i0 != i1)
-S4.e.off64      544   e configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
-S4.e.off16      544   the same at base offset 16 B
-S4.e.off4       544   the same at base offset 4 B
+S4.o.a32        1536  o configurations written by the ARM32 reference run (336 real plans, N = 2^5...2^17, odd log2 N; 1200 of the parity grid), every check clean
+S4.o.off64      1536  o configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.o.off16      1536  the same at base offset 16 B
+S4.o.off4       1536  the same at base offset 4 B
+S4.e.a32        1744  e configurations written by the ARM32 reference run (N = 2^6...2^18: 336 real plans, 112 with i1 = 0, 96 with i0 != i1; 1200 of the parity grid)
+S4.e.off64      1744  e configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.e.off16      1744  the same at base offset 16 B
+S4.e.off4       1744  the same at base offset 4 B
 S4.x.a32        5824  x configurations written by the ARM32 reference run (x4 4096, x8 n = 2^5...2^17 832, x8_t n = 2^5...2^18 896)
 S4.x.off64      5824  x configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
 S4.x.off16      5824  the same at base offset 16 B
 S4.x.off4       5824  the same at base offset 4 B
-S5.o.fzdn       84    o special-value configurations (P2, P6) under FPCR = FZ|DN bit-identical to ARM32 and ref.c, base offset 64 B, two layouts, canary and memory clean, FPCR kept
-S5.o.dn0        84    the same o configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
-S5.o.rm         126   o configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c
-S5.e.fzdn       136   e special-value configurations (84 real plans, 28 with i1 = 0, 24 with i0 != i1) under FZ|DN bit-identical to ARM32 and ref.c
-S5.e.dn0        136   the same e configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
-S5.e.rm         204   e configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (126 real plans, 42 with i1 = 0, 36 with i0 != i1)
+S5.o.fzdn       384   o special-value configurations (P2, P6; 84 real plans, 300 of the parity grid) under FPCR = FZ|DN bit-identical to ARM32 and ref.c, base offset 64 B, two layouts, canary and memory clean, FPCR kept
+S5.o.dn0        384   the same o configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
+S5.o.rm         576   o configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (126 real plans, 450 of the parity grid)
+S5.e.fzdn       436   e special-value configurations (84 real plans, 28 with i1 = 0, 24 with i0 != i1, 300 of the parity grid) under FZ|DN bit-identical to ARM32 and ref.c
+S5.e.dn0        436   the same e configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
+S5.e.rm         654   e configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (126 real plans, 42 with i1 = 0, 36 with i0 != i1, 450 of the parity grid)
 S5.x.fzdn       1456  x special-value configurations (x4 1024, x8 208, x8_t 224) under FZ|DN bit-identical to ARM32 and ref.c
 S5.x.dn0        1456  the same x configurations under FPCR = 0 identical to ref.c after NaN canonicalisation, the two layouts bit-identical
 S5.x.rm         2184  x configurations of P4, P5 and P7 under RMode = RM bit-identical to ref.c (x4 1536, x8 312, x8_t 336)
@@ -204,7 +204,7 @@ S8.offsets      14    compiles stopped by the matching plan-offset assert, each 
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)
 S8.golden       1     golden file with one changed byte: exit 3
-S8.kern_eo      13    planted defects of the e kernel, each reported by static_check_eo.py with its own violation
+S8.kern_eo      15    planted defects of the e kernel, each reported by static_check_eo.py with its own violation
 S8.kern_x       10    planted defects of the x kernel, each reported by static_check_x48.py with its own violation
 S8.kern_armv80  2     Armv8.1 instruction and Armv8.1 directive refused by the vocabulary check
 S8.text         1     changed kernel instruction seen by the .text pin
@@ -219,24 +219,25 @@ S8.neon_static  1     copy of src/neon_static.s with one byte added: the S1 sha2
 S8.committed    1     copy of the committed kernel sources with one byte of the o source changed (a comment): the S1 comparison finds it
 S8.xfs_fixture  3     fixtures derived from the committed x source (no spill, reordered stores, both): EQUIVALENT in the final state, refused by the trace mode
 S8.xfs_plant    9     plants derived from the committed x source, each refused by the final-state mode with its pinned findings (walk at n = 32 and induction step)
-S8.eofs_fixture 8     fixtures derived from the committed e and o sources (unrolled with tails, reordered stores, both, lane moves): EQUIVALENT by check_eo.py, refused by gen_dsplit.py --check-asm
-S8.eofs_plant   12    plants derived from the committed e and o sources, each refused by check_eo.py at exactly its pinned plans with its pinned finding
+S8.eofs_fixture 6     fixtures derived from the committed e and o sources (reordered stores, str q and element-insert forms, tails first): EQUIVALENT by check_eo.py, refused by gen_dsplit.py --check-asm
+S8.eofs_plant   14    plants derived from the committed e and o sources, each refused by check_eo.py at exactly its pinned plans with its pinned finding
 S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
-S8.s4_eows      41    forward o configurations (of 48) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
+S8.s4_eows      566   forward o configurations (of 648: 48 real plans, 600 of the parity grid) that fail when o_f loads eo_ws instead of oe_ws: data, through the distinct contents
 S8.s4_i0i1      24    real-plan e configurations that pass with i0 and i1 swapped in e_f, before a synthetic plan stops it
+S8.s4_grid      6     plants on the paths no real plan takes (o's OO and EE2 tails; the no-tail exits of e's three loops and of o's EE): every real plan passes, the parity grid refuses each at its parity
 S8.s4_align     3     base offsets of an x4_f that rounds its data pointer down to 16 B: passes at 64 and 16, every forward x4 fails at 4
 S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9 (e_f, o_f, x4_f) in every forward configuration
 S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16
-S8.mut_o       4     mutants of the o kernel (every mutant of mutants/mutants.txt), each with exactly its pinned verdicts in C, S2, S3 (small, big), S4 and S5
-S8.mut_e       25    mutants of the e kernel, each with exactly its pinned verdicts
+S8.mut_o       8     mutants of the o kernel (every mutant of mutants/mutants.txt), each with exactly its pinned verdicts in C, S2, S3 (small, big), S4 and S5
+S8.mut_e       32    mutants of the e kernel, each with exactly its pinned verdicts
 S8.mut_x       18    mutants of the x4, x8 and x8_t kernels, each with exactly its pinned verdicts
 S8.mut_lib     4     four more mutants of the x kernels, each with exactly its pinned verdicts
 S8.mut_equiv   1     the equivalent rewrite of an x4_f load: passes C, S3, S4 and S5; refused by the static scan, as pinned
 S8.mut_null    3     the unmutated e, o and x kernels through the mutant driver: every stage passes
 S8.mut_anchor  3     mutant driver controls: an anchor matching no line and one matching two lines are refused; a refused mutant fails its pins
 S8.raw_obj      2     checks red on the x kernels in the raw form assembled with branch protection (no property note; not FUNC GLOBAL HIDDEN)
-S8.s5_fpcr0     163   special-value configurations of the small S4 control dumps (o, e, x) whose FZ|DN check fails when it runs under FPCR = 0
-S8.s5_raw       76    configurations of the small S4 control dumps whose FPCR = 0 check fails without NaN canonicalisation (exactly those it canonicalises)
+S8.s5_fpcr0     756   special-value configurations of the small S4 control dumps (o, e, x; the parity grid included) whose FZ|DN check fails when it runs under FPCR = 0
+S8.s5_raw       515   configurations of the small S4 control dumps whose FPCR = 0 check fails without NaN canonicalisation (exactly those it canonicalises)
 S8.contract     2     comparisons that go red when the library under test (NEON) is built without CMake's -ffp-contract=off (Bluestein vs a32, real 1-D vs a32n)
 S8.alloc37_bluestein 182 NULL plans of the 280 Bluestein runs without the aligned_alloc size rounding, default NDK build (NEON), API 37
 S8.alloc37_r1d  252   NULL plans of the 252 real 1-D runs without the aligned_alloc size rounding, default NDK build, API 37

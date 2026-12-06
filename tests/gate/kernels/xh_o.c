@@ -24,6 +24,12 @@
  *   plans:    real ffts_init_1d plans of the ARM32 side (offsets, i0, i1, N), N = 2^5 .. 2^maxlg (odd log2), f and i.
  *             They already hold the loop counts a synthetic plan would add for o: i0 = i1 + 1 != i1 at every N, and
  *             i1 = 0 (the skip of both i1 loops) at N = 32.
+ *             The parity grid G, after the real plans and independent of maxlg: every (i0, i1) in {1..5} x {0..4},
+ *             f and i, on a synthetic plan of N = 16*(i0 + 1 + 2*i1) = 32..224 (not a power of two: the kernels use
+ *             N only as the stream stride) whose offsets[] are a pseudo-random permutation of the N/8 64-byte blocks
+ *             of out (grid_offsets), so every out word is still written exactly once; T0 are the real twiddles of the
+ *             2^5 plan of the direction. Real plans have odd i0 and even i1, so the kernel paths of the other
+ *             parities (an odd i1, the four-leaf kernels' two-leaf tails of OO and EE2) run only here.
  *             The kernel gets a COPY of the plan: every byte is 0xA5 (n_luts, i2 and every other unused field) except
  *             N, offsets, ee_ws, oe_ws, i0, i1 and the pointers o must not read: ws, is, ws_is and lastlut point to a
  *             PROT_NONE page, and eo_ws to its own guarded twiddles whose contents differ from oe_ws (in a real plan
@@ -72,6 +78,7 @@
 
 static const int LG[] = { 5, 7, 9, 11, 13, 15, 17 };
 #define NLG ((int)(sizeof LG / sizeof LG[0]))
+#define NGRID 25                          /* the parity grid: (i0, i1) = (1 + g / 5, g % 5), g < NGRID */
 #define NPAT 8
 #define NTW 3
 #define SENT 0x7fc0deadu
@@ -152,6 +159,15 @@ static void fill_tw(uint32_t *ee, uint32_t *oe, const uint32_t *real_ee, const u
         ee[i] = tw == 0 ? real_ee[i] : tw == 1 ? w_fpsafe() : w_narrow();
         oe[i] = tw == 0 ? real_oe[i] : tw == 1 ? w_fpsafe() : w_narrow();
     }
+}
+
+/* the offsets[] of the parity grid's plan g: a permutation of the no = N/8 64-byte blocks of out (in floats: 0, 16,
+ * ..., 2N - 16), shuffled by the generator above (Fisher-Yates), the same on both sides */
+static void grid_offsets(ptrdiff_t *o, size_t no, int g, int inv)
+{
+    rs = 0x6b43a9b5u ^ (uint32_t) (g * 0x9e3779b1u) ^ (uint32_t) (inv * 977);
+    for (size_t k = 0; k < no; k++) o[k] = (ptrdiff_t) (16 * k);
+    for (size_t k = no - 1; k > 0; k--) { size_t j = rnd() % (k + 1); ptrdiff_t t = o[k]; o[k] = o[j]; o[j] = t; }
 }
 
 /* the eo_ws twiddles of the kernel's plan: 1.5, -0.75, 1.25, -1.75, unlike any oe_ws the harness gives */
@@ -304,7 +320,7 @@ int main(int argc, char **argv)
     if (fread(hdr, 4, 2, f) != 2 || hdr[0] != XH_MAGIC) { printf("%s: not a dump of xh_o\n", argv[1]); return 4; }
     int maxlg = (int) hdr[1];
     size_t fails = 0, configs = 0, words = 0, bits = 0, dwords = 0, runs = 0;
-    size_t sum_minus0 = 0, sum_nan = 0;
+    size_t sum_minus0 = 0, sum_nan = 0, grid_cfg = 0;
 #else
     size_t mis = 0;                                    /* ARM32: in and out 64-byte aligned */
     int maxlg = argc > 2 ? atoi(argv[2]) : 17;
@@ -313,8 +329,12 @@ int main(int argc, char **argv)
     { uint32_t hdr[2] = { XH_MAGIC, (uint32_t) maxlg }; fwrite(hdr, 4, 2, f); }
     size_t a32_bad = 0, a32_cfg = 0;
 #endif
-    for (int a = 0; a < NLG && LG[a] <= maxlg; a++) for (int inv = 0; inv <= 1; inv++) {
-        int lg = LG[a]; size_t N = (size_t) 1 << lg, nw = 2 * N, no = N / 8;
+    /* the plans: the real plans (a < NLG, up to maxlg), then the parity grid (a = NLG + g), each forward and inverse */
+    for (int a = 0; a < NLG + NGRID; a++) for (int inv = 0; inv <= 1; inv++) {
+        int grid = a >= NLG, g = a - NLG, lg = grid ? 0 : LG[a];
+        if (!grid && lg > maxlg) continue;
+        size_t gi0 = grid ? 1 + (size_t) g / 5 : 0, gi1 = grid ? (size_t) g % 5 : 0;
+        size_t N = grid ? 16 * (gi0 + 1 + 2 * gi1) : (size_t) 1 << lg, nw = 2 * N, no = N / 8;
         uint32_t real_ee[4], real_oe[4];
         ptrdiff_t *offs0 = malloc(no * sizeof(ptrdiff_t));    /* the plan's offsets[] */
         plan_hdr h;
@@ -322,23 +342,32 @@ int main(int argc, char **argv)
         int32_t *o32 = malloc(4 * no);
         if (fread(&h, sizeof h, 1, f) != 1 || fread(o32, 4, no, f) != no || fread(real_ee, 4, 4, f) != 4 ||
             fread(real_oe, 4, 4, f) != 4) { printf("%s short\n", argv[1]); return 4; }
-        if (h.magic != XH_MAGIC || h.lg != (uint32_t) lg || h.inv != (uint32_t) inv || h.no != no) {
+        if (h.magic != XH_MAGIC || h.lg != (uint32_t) lg || h.inv != (uint32_t) inv || h.no != no ||
+            (grid && (h.i0 != gi0 || h.i1 != gi1))) {
             printf("%s: unexpected plan record\n", argv[1]); return 4;
         }
         for (size_t i = 0; i < no; i++) offs0[i] = o32[i];
         free(o32);
+        if (grid) {                                    /* the writer's permutation is the checker's */
+            ptrdiff_t *gp = malloc(no * sizeof(ptrdiff_t));
+            grid_offsets(gp, no, g, inv);
+            if (memcmp(gp, offs0, no * sizeof(ptrdiff_t))) { printf("%s: unexpected grid offsets[]\n", argv[1]); return 4; }
+            free(gp);
+        }
 #else
-        ffts_plan_t *p = ffts_init_1d(N, inv ? 1 : -1);
+        ffts_plan_t *p = ffts_init_1d(grid ? (size_t) 1 << LG[0] : N, inv ? 1 : -1);
         if (!p) return 3;
         memcpy(real_ee, p->ee_ws, 16); memcpy(real_oe, p->oe_ws, 16);
-        memcpy(offs0, p->offsets, no * sizeof(ptrdiff_t));
-        h.magic = XH_MAGIC; h.lg = (uint32_t) lg; h.inv = (uint32_t) inv; h.i0 = (uint32_t) p->i0; h.i1 = (uint32_t) p->i1;
-        h.no = (uint32_t) no;
+        if (grid) grid_offsets(offs0, no, g, inv); else memcpy(offs0, p->offsets, no * sizeof(ptrdiff_t));
+        h.magic = XH_MAGIC; h.lg = (uint32_t) lg; h.inv = (uint32_t) inv; h.i0 = (uint32_t) (grid ? gi0 : p->i0);
+        h.i1 = (uint32_t) (grid ? gi1 : p->i1); h.no = (uint32_t) no;
         fwrite(&h, sizeof h, 1, f);
         for (size_t i = 0; i < no; i++) { int32_t v = (int32_t) offs0[i]; fwrite(&v, 4, 1, f); }
         fwrite(real_ee, 4, 4, f); fwrite(real_oe, 4, 4, f);
         ffts_free(p);
 #endif
+        if (h.i0 < 1 || 16 * ((size_t) h.i0 + 1 + 2 * (size_t) h.i1) != N) { printf("unexpected plan counts\n"); return 3; }
+        const char *vt = grid ? "G " : "";             /* the grid's lines carry G after the direction */
         uint32_t *in[2], *out[2], *ee[2], *oe[2], *eo[2]; ptrdiff_t *offs[2];
         for (int L = 0; L < 2; L++) {
             in[L] = galloc(4 * nw, 0, L, mis, L ? "in_L1_start" : "in_L0_end");
@@ -364,7 +393,8 @@ int main(int argc, char **argv)
         for (int k = 0; k < 2; k++) o[k] = malloc(4 * nw);
 #endif
         for (int pat = 0; pat < NPAT; pat++) for (int tw = 0; tw < NTW; tw++) {
-            rs = 0x2545f491u ^ (uint32_t) (lg * 0x9e3779b1u) ^ (uint32_t) (inv * 977) ^ (uint32_t) (pat * 7717) ^ (uint32_t) (tw * 104729);
+            rs = 0x2545f491u ^ (uint32_t) (lg * 0x9e3779b1u) ^ (uint32_t) (inv * 977) ^ (uint32_t) (pat * 7717) ^ (uint32_t) (tw * 104729) ^
+                 (grid ? (uint32_t) (g + 1) * 0x2c1b3c6du : 0u);
             fill(in[0], N, pat);
             fill_tw(ee[0], oe[0], real_ee, real_oe, tw);
             memcpy(in[1], in[0], 4 * nw); memcpy(in_copy, in[0], 4 * nw);
@@ -372,7 +402,7 @@ int main(int argc, char **argv)
             uint32_t ee_c[4], oe_c[4];
             memcpy(ee_c, ee[0], 16); memcpy(oe_c, oe[0], 16);
             int special = pat == 2 || pat == 6;
-            snprintf(CUR, sizeof CUR, "N=%zu %s P%d T%d i0=%u i1=%u", N, inv ? "inv" : "fwd", pat, tw, h.i0, h.i1);
+            snprintf(CUR, sizeof CUR, "N=%zu %s %sP%d T%d i0=%u i1=%u", N, inv ? "inv" : "fwd", vt, pat, tw, h.i0, h.i1);
 #ifdef __aarch64__
             if (fread(a32, 4, nw, f) != nw) { printf("%s short\n", argv[1]); return 4; }
             kfn K = inv ? neon_static_o_i : neon_static_o_f;
@@ -382,7 +412,7 @@ int main(int argc, char **argv)
             else if (pat == 4 || pat == 5 || pat == 7) ck[nck++] = CK_RM;
             for (int c = 0; c < nck; c++) {
                 uint64_t fpcr = CK_FPCR[ck[c]];
-                if (s5) snprintf(CUR, sizeof CUR, "%s N=%zu %s P%d T%d i0=%u i1=%u", CK_NAME[ck[c]], N, inv ? "inv" : "fwd", pat, tw, h.i0, h.i1);
+                if (s5) snprintf(CUR, sizeof CUR, "%s N=%zu %s %sP%d T%d i0=%u i1=%u", CK_NAME[ck[c]], N, inv ? "inv" : "fwd", vt, pat, tw, h.i0, h.i1);
                 size_t d[2], db[2], unw[2], rzbad[2], pad[2], dref, nminus0 = 0, nnan = 0;
                 unsigned canary[2], memchg[2], fpbad = 0;
                 for (int k = 0; k < 2; k++) {          /* k = memory layout */
@@ -411,10 +441,10 @@ int main(int argc, char **argv)
                 if (!s5) {                             /* stage S4: against ARM32 and ref.c */
                     dref = ndiff(ref, a32, nw);
                     bad |= dref != 0 || d[0] || d[1];
-                    fails += bad; sum_minus0 += nminus0; sum_nan += nnan;
-                    printf("N=%-7zu %s P%d T%d FPCR=%08llx i0=%-5u i1=%-5u | L0 diff=%zu (%zu bits) L1 diff=%zu (%zu bits) ref diff=%zu | "
+                    fails += bad; sum_minus0 += nminus0; sum_nan += nnan; grid_cfg += grid;
+                    printf("N=%-7zu %s %sP%d T%d FPCR=%08llx i0=%-5u i1=%-5u | L0 diff=%zu (%zu bits) L1 diff=%zu (%zu bits) ref diff=%zu | "
                            "unwritten %zu/%zu redzone %zu/%zu pad %zu/%zu | canary %x/%x mem %x/%x | -0 %zu NaN %zu %s\n",
-                           N, inv ? "inv" : "fwd", pat, tw, (unsigned long long) fpcr, h.i0, h.i1, d[0], db[0], d[1], db[1], dref,
+                           N, inv ? "inv" : "fwd", vt, pat, tw, (unsigned long long) fpcr, h.i0, h.i1, d[0], db[0], d[1], db[1], dref,
                            unw[0], unw[1], rzbad[0], rzbad[1], pad[0], pad[1], canary[0], canary[1], memchg[0], memchg[1], nminus0,
                            nnan, bad ? "FAIL" : "ok");
                     continue;
@@ -438,10 +468,10 @@ int main(int argc, char **argv)
                 s->cfg++; s->runs += 2; s->words += 2 * nw; s->fails += bad; s->dw += d[0] + d[1]; s->db += db[0] + db[1];
                 s->anan += an; s->aoth += ao; s->acfg += d[0] != 0; s->dref += dr[0] + dr[1]; s->canw += cw; s->canc += cw != 0;
                 s->lay += lay; s->nan += nb;
-                printf("%-4s N=%-7zu %s P%d T%d FPCR=%08llx i0=%-5u i1=%-5u | vs ref.c L0 %zu L1 %zu (canonicalised %zu) layouts %zu | "
+                printf("%-4s N=%-7zu %s %sP%d T%d FPCR=%08llx i0=%-5u i1=%-5u | vs ref.c L0 %zu L1 %zu (canonicalised %zu) layouts %zu | "
                        "vs ARM32 L0 %zu (%zu bits; both NaN %zu, other %zu) L1 %zu | unwritten %zu/%zu redzone %zu/%zu pad %zu/%zu | "
                        "canary %x/%x FPCR %s mem %x/%x | NaN in both %zu %s\n",
-                       CK_NAME[ck[c]], N, inv ? "inv" : "fwd", pat, tw, (unsigned long long) fpcr, h.i0, h.i1, dr[0], dr[1], cw, lay,
+                       CK_NAME[ck[c]], N, inv ? "inv" : "fwd", vt, pat, tw, (unsigned long long) fpcr, h.i0, h.i1, dr[0], dr[1], cw, lay,
                        d[0], db[0], an, ao, d[1], unw[0], unw[1], rzbad[0], rzbad[1], pad[0], pad[1], canary[0], canary[1],
                        fpbad ? "LOST" : "ok", memchg[0], memchg[1], nb, bad ? "FAIL" : "ok");
             }
@@ -489,9 +519,9 @@ int main(int argc, char **argv)
         }
         return sf != 0;
     }
-    printf("SUMMARY xh_o: base offset %zu B, %zu configs, %zu kernel runs, %zu words compared with ARM32 (+ ref.c), "
-           "differing words %zu, differing bits %zu, -0 words %zu, NaN words %zu, failing configs %zu\n",
-           off, configs, runs, words, dwords, bits, sum_minus0, sum_nan, fails);
+    printf("SUMMARY xh_o: base offset %zu B, %zu configs (real %zu, G parity grid %zu), %zu kernel runs, %zu words compared with "
+           "ARM32 (+ ref.c), differing words %zu, differing bits %zu, -0 words %zu, NaN words %zu, failing configs %zu\n",
+           off, configs, configs - grid_cfg, grid_cfg, runs, words, dwords, bits, sum_minus0, sum_nan, fails);
     return fails != 0;
 #else
     printf("xh_o ARM32: reference written for %zu configs (2 layouts each); configs with unwritten words, red-zone or "
