@@ -7,7 +7,7 @@ project(ffts C ASM)
 
 # TODO: to support AutoConfigure building, this should came from "template" file
 set(FFTS_MAJOR 0)
-set(FFTS_MINOR 10)
+set(FFTS_MINOR 11)
 set(FFTS_MICRO 0)
 
 set(FFTS_VERSION "ffts-${FFTS_MAJOR}.${FFTS_MINOR}.${FFTS_MICRO}")
