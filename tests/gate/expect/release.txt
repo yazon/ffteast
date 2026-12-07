@@ -170,6 +170,14 @@ AB.ndk_fpcr0    8184  A/B harness lines under FPCR = 0 of the NDK API 37 builds 
 AB.plant_null   788   lines of the self-test subset (complex 1-D N <= 4096 and the complex NaN-pair sweep, FPCR = 0) on cand with its x kernel object assembled again: equal to base
 AB.plant_ulp    128   lines of the self-test subset that differ from base with lane 0 of one x4_f sum one ulp larger
 AB.plant_swap   9     lines of the self-test subset that differ from base with mutant lib02 (x4_f: the operands of one fadd swapped)
+AB.loops_fpcr0  8692  loop harness ab/ab_loops.c under FPCR = 0: the real loops (2232 lines: N = 4...4096 and ten other even N, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps) and the transposes (6460 lines): cand byte-identical to base, no line flagged
+AB.loops_fzdn   2232  loop harness lines of the real loops under FPCR = FZ|DN: cand byte-identical to base, no line flagged
+AB.loops_rm     2232  loop harness lines of the real loops under RMode = RM: cand byte-identical to base, no line flagged
+AB.loops_ndk_fpcr0 8692 loop harness lines under FPCR = 0 of the NDK API 37 builds (the harness static against bionic): cand byte-identical to base, no line flagged
+AB.loops_tr_self 25840 transposes of the loop harness equal to their definition, input and surrounding bytes unchanged (6460 lines in each of base, cand, NDK base, NDK cand)
+AB.cplant_null  2232  loop harness lines of the real loops (FPCR = 0) on cand with ffts_real.c.o compiled again from an unchanged copy (cand's .text): equal to base
+AB.cplant_swap  336   loop harness lines of the real loops that differ from base with the operands of the forward's second addition of re swapped
+AB.cplant_tail2 640   loop harness lines of the real loops that differ from base with the two-lane block (n = N/2, n mod 4 >= 2) without the reversal of c
 R.allowed       25    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
