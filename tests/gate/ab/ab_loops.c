@@ -54,16 +54,18 @@
  * and 26 the four-lane blocks and the scalar, 14 all three, 12, 20, 44 and 100 the four-lane and two-lane blocks, the
  * others the four-lane blocks alone. Both signs, the four placements, out of place and in place (one buffer of
  * N + 2 floats; a forward input leaves its last two words +0), with the input patterns
- *   uni     uniform [-1, 1)                      exact   {+-0, +-0.5, +-1, +-1.5, +-2} (exact cancellations, zero signs)
- *   sparse  95 % +-0 (random sign), 5 % uniform  sub     random subnormals and +-0
+ *   uni     uniform [-1, 1)
+ *   exact   {+-0, +-0.5, +-1, +-1.5, +-2} (exact cancellations, zero signs)
+ *   sparse  95 % +-0 (random sign), 5 % uniform
+ *   sub     random subnormals and +-0
  *   inf     +Inf, -Inf and +0 one word in 8 each, uniform otherwise
  *   nan     every word a NaN with its own payload, sign and quiet bit
  * and two NaN-pair sweeps, each line hashing many executions:
  *   groups    an output word i of either loop reads the four input words G_i = {2i, 2i + 1, N - 2i, N - 2i + 1}
  *             (the forward's x[N] and x[N + 1] are copies of x[0] and x[1]), and the G_i are disjoint for
- *             i = 0 ... floor(N/4). Each of 18 executions puts two NaNs with their own payloads into every G_i at once, at
- *             one of its six pairs of positions, quiet/quiet, signalling/quiet or quiet/signalling, on a uniform
- *             background. Under FPCR.DN = 0 an addition of two NaNs returns one of them by operand position, so
+ *             i = 0 ... floor(N/4). Each of 18 executions puts two NaNs with their own payloads into every G_i at
+ *             once, at one of its six pairs of positions, quiet/quiet, signalling/quiet or quiet/signalling, on a
+ *             uniform background. Under FPCR.DN = 0 an addition of two NaNs returns one of them by operand position, so
  *             every addition of every output word meets two different NaNs in some execution, and a swap of its
  *             operands changes the output.
  *   allpairs  (N <= 64, out of place) every pair of input words a pair of quiet NaNs, one execution each.
@@ -114,7 +116,8 @@ static void seed(const char *part, uint64_t a, uint64_t b, uint64_t c)
     sm_state = h;
 }
 static float fbits(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
-static float uni(void) { return (float) ((int64_t) (sm_next() >> 40) - (1 << 23)) / (float) (1 << 23); } /* [-1,1) exact */
+/* uniform in [-1, 1), exact */
+static float uni(void) { return (float) ((int64_t) (sm_next() >> 40) - (1 << 23)) / (float) (1 << 23); }
 /* a NaN with the payload tag t (never zero), quiet or signalling, sign s */
 static float nan_tag(uint32_t t, int quiet, int s)
 {
