@@ -1,0 +1,485 @@
+/*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+/* ab_loops.c -- the loop corpus of the gate's A/B identity stage (stage AB): the real 1-D pre- and post-processing
+ * loops and the transposes of FFTS, each isolated through the library's internal header; AArch64 only.
+ *
+ * The stage links this program statically against base and cand, as ab/ab_hash.c, runs both with the same arguments
+ * and compares the two outputs byte for byte. ab_hash.c reaches these loops only through whole transforms, whose other
+ * passes mask most operand orders of NaNs and whose shapes miss some paths of the loops (a real transform of N = 4; a
+ * transpose of an odd width with a height that is not a multiple of 8). Here each loop sees chosen inputs directly:
+ *   real  ffts_init_1d_real(N, sign) with the inner complex transform (plans[0]->transform) replaced by a copy, so
+ *         ffts_execute applies exactly the post-processing loop of the forward transform (sign -1) or the
+ *         pre-processing loop of the inverse (sign +1) to the input.
+ *   tr    ffts_transpose(in, out, w, h), a hidden function of the library called directly (link statically), each
+ *         output word also checked against its definition out[i*h + j] = in[j*w + i].
+ *
+ * Build: the plan structure depends on the library's definitions, so compile with the C defines, include directories
+ * (the library's include/ and src/) and C flags with which CMake compiles the library (in a CMake build:
+ * CMakeFiles/ffts_static.dir/flags.make):
+ *     cc -O2 -ffp-contract=off <C_DEFINES> <C_INCLUDES> <C_FLAGS> ab_loops.c <libffts.a> -lm -static -o ab_loops
+ *
+ * Usage: ab_loops [-f 0|fzdn|rm]... [real] [tr]     (default: every mode, both parts)
+ *   -f  the FPCR modes, in the order given, as in ab_hash.c: 0 = IEEE, fzdn = flush-to-zero and default NaN, rm =
+ *       RMode round towards minus infinity. The harness sets the mode before ffts_init_1d_real and before each
+ *       ffts_execute or ffts_transpose and puts FPCR = 0 back after them. The library never sets the FPCR.
+ *
+ * Memory. Every buffer that a loop reads or writes lies in a mapping of its own next to a PROT_NONE page, so that a
+ * read or write past that end faults (the process stops with exit status 139 and names the configuration on stderr),
+ * and every other byte of the mapping holds 0xA5 and must keep it. The real part maps the user buffers (in and out;
+ * in place, one buffer) and the plan's buf, A and B (A and B are copies of the plan's tables, buf is the harness's;
+ * the plan's own pointers come back before ffts_free). The placements (field o=):
+ *   real  "0", "4", "16": each user buffer starts that many bytes after its PROT_NONE page, buf, A and B right after
+ *         theirs; "e": each user buffer ends at its PROT_NONE page, and buf, A and B end as close to theirs as the
+ *         32-byte alignment that the library assumes for them allows (buf 24 bytes before it, 8 for N = 4; A and B
+ *         at it, 16 bytes before it for N = 4).
+ *   tr    "0/0", "4/4", "8/12": in and out start that many bytes after their PROT_NONE pages; "e": both end at them.
+ *
+ * Output, one line per configuration:
+ *     real <N> <sign> f=<mode> o=<placement> <pattern> <hash> nz=<-0 words> nan=<NaN words> chk=<flags>
+ *     real_ip ...  (in place: ffts_execute(p, buf, buf); the same fields)
+ *     tr <w>x<h> +0 f=<mode> o=<placement> words <hash> bad=<wrong output words> chk=<flags>
+ * hash: 128 bits of the raw bit patterns, as in ab_hash.c, over every execution of the line: real, the user output
+ * (in place, the whole buffer) and then the plan's buf (N + 2 floats); tr, the output words. nz and nan count the
+ * output words of the hash. chk flags: P plan NULL; G a byte outside the output buffer and outside buf changed; I the
+ * input buffer changed (out of place), or a byte of its mapping; T a table (A, B) or a byte of its mapping changed;
+ * F the FPCR differs after the call from the mode set; W (tr) an output word differs from its definition; "-" none.
+ *
+ * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 1024, 4096, both signs, the four placements, out of place and in
+ * place (one buffer of N + 2 floats; a forward input leaves its last two words +0), with the input patterns
+ *   uni     uniform [-1, 1)                      exact   {+-0, +-0.5, +-1, +-1.5, +-2} (exact cancellations, zero signs)
+ *   sparse  95 % +-0 (random sign), 5 % uniform  sub     random subnormals and +-0
+ *   inf     +Inf, -Inf and +0 one word in 8 each, uniform otherwise
+ *   nan     every word a NaN with its own payload, sign and quiet bit
+ * and two NaN-pair sweeps, each line hashing many executions:
+ *   groups    an output word i of either loop reads the four input words G_i = {2i, 2i + 1, N - 2i, N - 2i + 1}
+ *             (the forward's x[N] and x[N + 1] are copies of x[0] and x[1]), and the G_i are disjoint for
+ *             i = 0 ... N/4. Each of 18 executions puts two NaNs with their own payloads into every G_i at once, at
+ *             one of its six pairs of positions, quiet/quiet, signalling/quiet or quiet/signalling, on a uniform
+ *             background. Under FPCR.DN = 0 an addition of two NaNs returns one of them by operand position, so
+ *             every addition of every output word meets two different NaNs in some execution, and a swap of its
+ *             operands changes the output.
+ *   allpairs  (N <= 64, out of place) every pair of input words a pair of quiet NaNs, one execution each.
+ * The tr corpus: w, h = 1 ... 40 and 15 larger shapes, the four placements, the input words distinct tags.
+ *
+ * Exit status: 0 the corpus ran (whatever the flags), 2 usage or out of memory, 139 a fault. The last line is
+ *     END ab_loops lines=<lines printed> flagged=<lines with a chk flag>
+ */
+#if !defined(__aarch64__)
+#error "ab_loops.c sets the AArch64 FPCR: build it for AArch64"
+#endif
+#include <ffts.h>
+#include "ffts_internal.h"
+#include "ffts_transpose.h"
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+/* ---------------- FPCR ---------------- */
+#define FPCR_RM (1ull << 23)                /* RMode = 0b10, round towards minus infinity */
+#define FPCR_FZ (1ull << 24)
+#define FPCR_DN (1ull << 25)
+static const char *const mode_names[3] = { "0", "fzdn", "rm" };
+static const uint64_t mode_bits[3] = { 0, FPCR_FZ | FPCR_DN, FPCR_RM };
+static uint64_t fpcr_get(void) { uint64_t v; __asm__ __volatile__("mrs %0, fpcr" : "=r"(v) : : "memory"); return v; }
+static void fpcr_put(uint64_t v) { __asm__ __volatile__("msr fpcr, %0" : : "r"(v) : "memory"); }
+
+/* ---------------- inputs ---------------- */
+static uint64_t sm_state;
+static uint64_t sm_next(void)
+{
+    uint64_t z = (sm_state += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+static void seed(const char *part, uint64_t a, uint64_t b, uint64_t c)
+{
+    uint64_t h = 0x243F6A8885A308D3ull;
+    while (*part) h = (h ^ (unsigned char) *part++) * 0x100000001B3ull;
+    h = (h ^ a) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    h = (h ^ b) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    h = (h ^ c) * 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    sm_state = h;
+}
+static float fbits(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+static float uni(void) { return (float) ((int64_t) (sm_next() >> 40) - (1 << 23)) / (float) (1 << 23); } /* [-1,1) exact */
+/* a NaN with the payload tag t (never zero), quiet or signalling, sign s */
+static float nan_tag(uint32_t t, int quiet, int s)
+{
+    return fbits((s ? 0x80000000u : 0) | 0x7F800000u | (quiet ? 0x00400000u : 0) | 0x00100000u | (t & 0x000FFFFFu));
+}
+/* a NaN from 64 random bits: sign, quiet bit and a non-zero payload */
+static float nan_word(uint64_t r)
+{
+    uint32_t pl = (uint32_t) (r & 0x3FFFFFu) | (uint32_t) ((r >> 62) & 1) << 22;
+    if (!(pl & 0x3FFFFFu)) pl |= 1;
+    return fbits((uint32_t) (r >> 63) << 31 | 0x7F800000u | pl);
+}
+
+#define NPAT 6
+static const char *const pat_names[NPAT] = { "uni", "exact", "sparse", "sub", "inf", "nan" };
+static float gen(int pat)
+{
+    uint64_t r = sm_next();
+    switch (pat) {
+    case 0: return uni();
+    case 1: { static const float v[5] = { 0.0f, 0.5f, 1.0f, 1.5f, 2.0f }; float x = v[(r >> 8) % 5];
+              return (r & 1) ? -x : x; }
+    case 2: if ((r >> 32) % 100 < 95) return (r & 1) ? -0.0f : 0.0f; return uni();
+    case 3: return fbits((uint32_t) ((r >> 63) << 31) | (uint32_t) (r & 0x7FFFFF));
+    case 4: switch ((r >> 32) & 7) { case 0: return fbits(0x7F800000u); case 1: return fbits(0xFF800000u);
+                                     case 2: return 0.0f; default: return uni(); }
+    default: return nan_word(r);
+    }
+}
+
+/* ---------------- output hash (as ab_hash.c) ---------------- */
+struct hash { uint64_t a, b; size_t nz, nn; };
+static void hash_init(struct hash *h, size_t n)
+{
+    h->a = 0x6A09E667F3BCC909ull ^ n; h->b = 0xBB67AE8584CAA73Bull ^ (n << 1); h->nz = h->nn = 0;
+}
+static void hash_u32(struct hash *h, const void *p, size_t n)
+{
+    const unsigned char *c = p;
+    uint64_t a = h->a, b = h->b;
+    size_t i;
+    for (i = 0; i < n; i++) {
+        uint32_t u;
+        memcpy(&u, c + 4 * i, 4);
+        if (u == 0x80000000u) h->nz++;
+        if ((u & 0x7F800000u) == 0x7F800000u && (u & 0x7FFFFFu)) h->nn++;
+        a ^= u; a *= 0x9E3779B97F4A7C15ull; a ^= a >> 32;
+        b ^= u; b *= 0xD6E8FEB86659FD93ull; b ^= b >> 29;
+    }
+    h->a = a; h->b = b;
+}
+static uint64_t fmix64(uint64_t h)
+{
+    h ^= h >> 33; h *= 0xFF51AFD7ED558CCDull; h ^= h >> 33; h *= 0xC4CEB9FE1A85EC53ull; h ^= h >> 33;
+    return h;
+}
+
+/* ---------------- guarded mappings ---------------- */
+#define FILL 0xA5
+static size_t PG;
+static long nlines = 0, nflagged = 0;
+static char cur[160];                       /* the configuration running, for the fault handler */
+static size_t cur_len;
+
+static void oom(void) { fprintf(stderr, "ab_loops: out of memory\n"); exit(2); }
+
+static void on_fault(int sig)
+{
+    static const char m[] = "ab_loops: fault in ";
+    ssize_t w;
+    (void) sig;
+    w = write(2, m, sizeof m - 1); w = write(2, cur, cur_len); w = write(2, "\n", 1); (void) w;
+    _exit(139);
+}
+
+/* one buffer of `bytes` bytes in a mapping of its own: end = 0 puts it `gap` bytes after a PROT_NONE page, end = 1
+ * `gap` bytes before one; at least 256 bytes of the mapping lie on its other side */
+struct region { unsigned char *map, *lo, *hi, *p; size_t total, bytes; };
+static void region_map(struct region *r, size_t bytes, int end, size_t gap)
+{
+    r->total = (bytes + gap + 256 + PG - 1) / PG * PG + PG;
+    r->map = mmap(NULL, r->total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (r->map == MAP_FAILED) oom();
+    if (!end) {
+        if (mprotect(r->map, PG, PROT_NONE)) oom();
+        r->lo = r->map + PG; r->hi = r->map + r->total; r->p = r->lo + gap;
+    } else {
+        if (mprotect(r->map + r->total - PG, PG, PROT_NONE)) oom();
+        r->lo = r->map; r->hi = r->map + r->total - PG; r->p = r->hi - gap - bytes;
+    }
+    r->bytes = bytes;
+    memset(r->lo, FILL, (size_t) (r->hi - r->lo));
+}
+static void region_unmap(struct region *r) { if (r->map) munmap(r->map, r->total); memset(r, 0, sizeof *r); }
+static void region_fill(struct region *r) { memset(r->lo, FILL, (size_t) (r->hi - r->lo)); }
+/* every byte in [lo, hi) holds FILL */
+static unsigned char fill_page[4096];
+static int filled(const unsigned char *lo, const unsigned char *hi)
+{
+    while (lo < hi) {
+        size_t k = (size_t) (hi - lo) < sizeof fill_page ? (size_t) (hi - lo) : sizeof fill_page;
+        if (memcmp(lo, fill_page, k)) return 0;
+        lo += k;
+    }
+    return 1;
+}
+/* every byte of the mapping outside the buffer still holds FILL */
+static int region_outside_ok(const struct region *r) { return filled(r->lo, r->p) && filled(r->p + r->bytes, r->hi); }
+
+static void print_line(const char *head, const struct hash *h, const char *tail, unsigned flags)
+{
+    static const char fl[] = "PGITFW";
+    char chk[8];
+    int i, cl = 0;
+    for (i = 0; fl[i]; i++) if (flags & (1u << i)) chk[cl++] = fl[i];
+    if (cl) nflagged++; else chk[cl++] = '-';
+    chk[cl] = 0;
+    nlines++;
+    printf("%s %016llx%016llx %s chk=%s\n", head, (unsigned long long) fmix64(h->a), (unsigned long long) fmix64(h->b),
+           tail, chk);
+}
+enum { F_P = 1, F_G = 2, F_I = 4, F_T = 8, F_F = 16, F_W = 32 };
+
+/* ===================================================================================================== real */
+static size_t stub_floats;
+static void stub_copy(ffts_plan_t *p, const void *in, void *out) { (void) p; memmove(out, in, stub_floats * 4); }
+
+#define NPLACE 4
+static const char *const real_place[NPLACE] = { "0", "4", "16", "e" };
+
+struct real {
+    ffts_plan_t *p;
+    int N, sign, mx, ip, pl;
+    size_t nin, nout, nbuf;                 /* floats: user input, user output, the in-place buffer */
+    struct region rin, rout, rbuf, ra, rb;
+    float *x, *y, *in_copy, *A0, *B0;      /* x, y: the user input and output buffers */
+};
+
+static void real_map(struct real *r)
+{
+    int end = r->pl == 3;
+    size_t off = end ? 0 : (size_t) atoi(real_place[r->pl]), nb = (size_t) r->N + 2;
+    size_t tgap = end ? (32 - (size_t) r->N * 4 % 32) % 32 : 0, bgap = end ? (32 - nb * 4 % 32) % 32 : 0;
+    if (r->ip) {
+        region_map(&r->rout, r->nbuf * 4, end, off);
+        r->x = r->y = (float *) r->rout.p;
+    } else {
+        region_map(&r->rin, r->nin * 4, end, off);
+        region_map(&r->rout, r->nout * 4, end, off);
+        r->x = (float *) r->rin.p; r->y = (float *) r->rout.p;
+    }
+    region_map(&r->rbuf, nb * 4, end, bgap);
+    region_map(&r->ra, (size_t) r->N * 4, end, tgap);
+    region_map(&r->rb, (size_t) r->N * 4, end, tgap);
+    memcpy(r->ra.p, r->A0, (size_t) r->N * 4);
+    memcpy(r->rb.p, r->B0, (size_t) r->N * 4);
+    r->p->buf = r->rbuf.p; r->p->A = (float *) r->ra.p; r->p->B = (float *) r->rb.p;
+}
+
+static void real_unmap(struct real *r)
+{
+    r->p->buf = NULL; r->p->A = r->A0; r->p->B = r->B0;
+    region_unmap(&r->rin); region_unmap(&r->rout); region_unmap(&r->rbuf); region_unmap(&r->ra); region_unmap(&r->rb);
+}
+
+/* one execution on the input words `input` (nin floats) */
+static void real_exec(struct real *r, const float *input, struct hash *h, unsigned *flags)
+{
+    uint64_t got;
+    region_fill(&r->rout); region_fill(&r->rbuf);
+    if (r->ip) {
+        memset(r->x, 0, r->nbuf * 4);
+    } else {
+        region_fill(&r->rin);
+    }
+    memcpy(r->x, input, r->nin * 4);
+    fpcr_put(mode_bits[r->mx]);
+    ffts_execute(r->p, r->x, r->y);
+    got = fpcr_get();
+    fpcr_put(0);
+    if (!region_outside_ok(&r->rout) || !region_outside_ok(&r->rbuf)) *flags |= F_G;
+    if (!r->ip && (!region_outside_ok(&r->rin) || memcmp(r->x, input, r->nin * 4))) *flags |= F_I;
+    if (!region_outside_ok(&r->ra) || !region_outside_ok(&r->rb) || memcmp(r->ra.p, r->A0, (size_t) r->N * 4) ||
+        memcmp(r->rb.p, r->B0, (size_t) r->N * 4)) *flags |= F_T;
+    if (got != mode_bits[r->mx]) *flags |= F_F;
+    hash_u32(h, r->y, r->ip ? r->nbuf : r->nout);
+    hash_u32(h, r->rbuf.p, (size_t) r->N + 2);
+}
+
+static void real_line(struct real *r, const char *pat, int npat, float *input)
+{
+    char head[96], tail[64];
+    struct hash h;
+    unsigned flags = 0;
+    int k;
+    snprintf(head, sizeof head, "%s %d %+d f=%s o=%s %s", r->ip ? "real_ip" : "real", r->N, r->sign,
+             mode_names[r->mx], real_place[r->pl], pat);
+    snprintf(cur, sizeof cur, "%s", head); cur_len = strlen(cur);
+    real_map(r);
+    hash_init(&h, (r->ip ? r->nbuf : r->nout) + (size_t) r->N + 2);
+    for (k = 0; k < npat; k++) {
+        size_t i;
+        if (npat == 1) {                    /* an input pattern: the words depend on N, sign and pattern only */
+            int px;
+            for (px = 0; px < NPAT; px++) if (!strcmp(pat, pat_names[px])) break;
+            seed("real", (uint64_t) r->N, (uint64_t) (r->sign + 2), (uint64_t) px);
+            for (i = 0; i < r->nin; i++) input[i] = gen(px);
+        } else if (!strcmp(pat, "groups")) {
+            static const int pr[6][2] = { {0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3} };
+            int t = k % 6, q = k / 6, g;
+            seed("real-groups", (uint64_t) r->N, (uint64_t) (r->sign + 2), (uint64_t) k);
+            for (i = 0; i < r->nin; i++) input[i] = uni();
+            for (g = 0; g <= r->N / 4; g++) {
+                size_t G[4], a, b;
+                G[0] = (size_t) (2 * g); G[1] = G[0] + 1; G[2] = (size_t) (r->N - 2 * g); G[3] = G[2] + 1;
+                a = G[pr[t][0]]; b = G[pr[t][1]];
+                if (a >= r->nin || b >= r->nin || a == b) continue;
+                input[a] = nan_tag(0x10000u + (uint32_t) a, q != 1, (int) (a & 1));
+                input[b] = nan_tag(0x20000u + (uint32_t) b, q != 2, (int) (b & 1));
+            }
+        } else {                            /* allpairs: execution k is the k-th pair (a, b), a < b */
+            size_t a = 0, b, kk = (size_t) k;
+            for (a = 0; a < r->nin; a++) { size_t c = r->nin - a - 1; if (kk < c) break; kk -= c; }
+            b = a + 1 + kk;
+            seed("real-allpairs", (uint64_t) r->N, (uint64_t) (r->sign + 2), 0);
+            for (i = 0; i < r->nin; i++) input[i] = uni();
+            input[a] = nan_tag(0x30000u + (uint32_t) a, 1, 0);
+            input[b] = nan_tag(0x38000u + (uint32_t) b, 1, 1);
+        }
+        real_exec(r, input, &h, &flags);
+    }
+    real_unmap(r);
+    snprintf(tail, sizeof tail, "nz=%zu nan=%zu", h.nz, h.nn);
+    print_line(head, &h, tail, flags);
+}
+
+static void real_all(int mx)
+{
+    static const int Ns[] = { 4, 8, 16, 32, 64, 128, 256, 1024, 4096 };
+    size_t a;
+    int s;
+    for (a = 0; a < sizeof Ns / sizeof Ns[0]; a++) for (s = -1; s <= 1; s += 2) {
+        struct real r;
+        ffts_plan_t *inner;
+        transform_func_t inner_transform;
+        void *buf0;
+        float *input;
+        int px;
+        memset(&r, 0, sizeof r);
+        r.N = Ns[a]; r.sign = s; r.mx = mx;
+        r.nin = s < 0 ? (size_t) r.N : (size_t) r.N + 2;
+        r.nout = s < 0 ? (size_t) r.N + 2 : (size_t) r.N;
+        r.nbuf = (size_t) r.N + 2;
+        fpcr_put(mode_bits[mx]);
+        r.p = ffts_init_1d_real((size_t) r.N, s);
+        fpcr_put(0);
+        if (!r.p) {
+            char head[64];
+            struct hash h;
+            hash_init(&h, 0);
+            snprintf(head, sizeof head, "real %d %+d f=%s o=* *", r.N, s, mode_names[mx]);
+            print_line(head, &h, "nz=0 nan=0", F_P);
+            continue;
+        }
+        inner = r.p->plans[0]; inner_transform = inner->transform; buf0 = r.p->buf;
+        r.A0 = r.p->A; r.B0 = r.p->B;
+        inner->transform = stub_copy;
+        stub_floats = (size_t) r.N;
+        input = malloc(r.nbuf * 4);
+        if (!input) oom();
+        for (r.pl = 0; r.pl < NPLACE; r.pl++) for (r.ip = 0; r.ip <= 1; r.ip++) {
+            for (px = 0; px < NPAT; px++) real_line(&r, pat_names[px], 1, input);
+            real_line(&r, "groups", 18, input);
+            if (r.N <= 64 && !r.ip) real_line(&r, "allpairs", (int) (r.nin * (r.nin - 1) / 2), input);
+        }
+        fflush(stdout);
+        free(input);
+        inner->transform = inner_transform; r.p->buf = buf0;
+        ffts_free(r.p);
+    }
+}
+
+/* ===================================================================================================== tr */
+static const char *const tr_place[NPLACE] = { "0/0", "4/4", "8/12", "e" };
+static uint64_t tr_tag(size_t j, size_t i) { return 0x5A00000000000000ull | (uint64_t) j << 24 | (uint64_t) i; }
+static uint64_t ld64(const unsigned char *p, size_t k) { uint64_t v; memcpy(&v, p + 8 * k, 8); return v; }
+
+static void tr_line(int w, int h, int pl, int mx)
+{
+    static const size_t oin[3] = { 0, 4, 8 }, oout[3] = { 0, 4, 12 };
+    size_t n = (size_t) w * (size_t) h, i, j, bad = 0;
+    struct region rin, rout;
+    struct hash hh;
+    unsigned flags = 0;
+    uint64_t got;
+    char head[96], tail[32];
+    int end = pl == 3;
+    snprintf(head, sizeof head, "tr %dx%d +0 f=%s o=%s words", w, h, mode_names[mx], tr_place[pl]);
+    snprintf(cur, sizeof cur, "%s", head); cur_len = strlen(cur);
+    region_map(&rin, n * 8, end, end ? 0 : oin[pl]);
+    region_map(&rout, n * 8, end, end ? 0 : oout[pl]);
+    for (j = 0; j < (size_t) h; j++) for (i = 0; i < (size_t) w; i++) {
+        uint64_t v = tr_tag(j, i);
+        memcpy(rin.p + 8 * (j * (size_t) w + i), &v, 8);
+    }
+    fpcr_put(mode_bits[mx]);
+    ffts_transpose((uint64_t *) (void *) rin.p, (uint64_t *) (void *) rout.p, w, h);
+    got = fpcr_get();
+    fpcr_put(0);
+    for (i = 0; i < (size_t) w; i++) for (j = 0; j < (size_t) h; j++)
+        if (ld64(rout.p, i * (size_t) h + j) != tr_tag(j, i)) bad++;
+    if (bad) flags |= F_W;
+    if (!region_outside_ok(&rout)) flags |= F_G;
+    if (!region_outside_ok(&rin)) flags |= F_I;
+    for (j = 0; j < (size_t) h && !(flags & F_I); j++) for (i = 0; i < (size_t) w; i++)
+        if (ld64(rin.p, j * (size_t) w + i) != tr_tag(j, i)) { flags |= F_I; break; }
+    if (got != mode_bits[mx]) flags |= F_F;
+    hash_init(&hh, 2 * n);
+    hash_u32(&hh, rout.p, 2 * n);
+    region_unmap(&rin); region_unmap(&rout);
+    snprintf(tail, sizeof tail, "bad=%zu", bad);
+    print_line(head, &hh, tail, flags);
+}
+
+static void tr_all(int mx)
+{
+    static const int big[][2] = { {65, 128}, {128, 65}, {129, 64}, {33, 256}, {513, 9}, {9, 513}, {7, 300}, {300, 7},
+                                  {1024, 16}, {16, 1024}, {257, 33}, {128, 128}, {17, 17}, {1, 1000}, {1000, 1} };
+    int w, h, pl;
+    size_t a;
+    for (pl = 0; pl < NPLACE; pl++) {
+        for (w = 1; w <= 40; w++) for (h = 1; h <= 40; h++) tr_line(w, h, pl, mx);
+        for (a = 0; a < sizeof big / sizeof big[0]; a++) tr_line(big[a][0], big[a][1], pl, mx);
+        fflush(stdout);
+    }
+}
+
+static int usage(void)
+{
+    fprintf(stderr, "usage: ab_loops [-f 0|fzdn|rm]... [real] [tr]\n");
+    return 2;
+}
+
+int main(int argc, char **argv)
+{
+    int a, m, nmodes = 0, mode_list[8], want_real = 0, want_tr = 0;
+    struct sigaction sa;
+    for (a = 1; a < argc; a++) {
+        if (!strcmp(argv[a], "-f")) {
+            if (a + 1 >= argc) return usage();
+            for (m = 0; m < 3; m++) if (!strcmp(argv[a + 1], mode_names[m])) break;
+            if (m == 3 || nmodes == 8) return usage();
+            mode_list[nmodes++] = m;
+            a++;
+        } else if (!strcmp(argv[a], "real")) want_real = 1;
+        else if (!strcmp(argv[a], "tr")) want_tr = 1;
+        else return usage();
+    }
+    if (!nmodes) { nmodes = 3; mode_list[0] = 0; mode_list[1] = 1; mode_list[2] = 2; }
+    if (!want_real && !want_tr) want_real = want_tr = 1;
+    PG = (size_t) sysconf(_SC_PAGESIZE);
+    memset(fill_page, FILL, sizeof fill_page);
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_fault;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    fpcr_put(0);
+    for (m = 0; m < nmodes; m++) {
+        if (want_real) real_all(mode_list[m]);
+        if (want_tr) tr_all(mode_list[m]);
+    }
+    printf("END ab_loops lines=%ld flagged=%ld\n", nlines, nflagged);
+    return 0;
+}

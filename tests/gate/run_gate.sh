@@ -130,7 +130,16 @@
 #       one sum made one ulp larger (AB_ULP) and the operands of one fadd swapped (mutant lib02 of mutants/mutants.txt,
 #       a NaN-payload-only defect) differ from them. The same comparison, under FPCR = 0 only, of base and cand built with
 #       the NDK r30 (API 37, the default configure; cand is the build of S7), the harness linked statically against
-#       bionic: clang compiles the C paths and may order the operands of commutative operations otherwise
+#       bionic: clang compiles the C paths and may order the operands of commutative operations otherwise. The loop
+#       harness ab/ab_loops.c, built with each library's definitions and flags, isolates the real 1-D pre- and
+#       post-processing loops (the inner transform replaced by a copy; N = 4...4096, both directions, in place and
+#       out of place, ordinary patterns and NaN-pair sweeps over every pair of inputs of each output word) and the
+#       transposes (w, h = 1...40 and larger shapes, checked word by word against their definition), every buffer
+#       next to a PROT_NONE page, so an over-read faults: base and cand byte-identical, no line flagged, under
+#       FPCR = 0, FZ|DN and RM (glibc; the transposes FPCR = 0) and FPCR = 0 (NDK); every transpose equal to its
+#       definition in all four libraries. Its self-test: copies of src/ffts_real.c with one exact line replaced
+#       (ABL_PLANTS), compiled with cand's flags into a copy of cand's libffts.a: the unchanged copy (cand's object)
+#       gives base's lines; an operand swap of one addition and the N = 4 block without its lane reversal differ
 #   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
 #       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
 #       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
@@ -611,6 +620,15 @@ AB_MODES="0 fzdn rm"
 AB_GROUPS="c1d r1d r1d_ip bluestein,c2d,c3d,r2d,c1d_small_ip,bluestein_ip,c2d_ip,c1d_pairs,r1d_pairs"
 AB_PLANT="-f 0 -m 4096 c1d c1d_pairs"
 AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4s, v0.4s, v20.4s;mov w9, #1;fmov s24, w9;add v23.4s, v23.4s, v24.4s"
+# the loop harness of AB (ab/ab_loops.c): the real loops under every mode of AB_MODES (glibc) and FPCR = 0 (NDK), the
+# transposes, pure moves, under FPCR = 0 only; its self-test: copies of src/ffts_real.c with one exact line replaced
+# (the line must occur once), compiled with the flags of cand's ffts_static target into a copy of cand's libffts.a in
+# place of its ffts_real.c.o (ABL_PLANTS: <name>|<line>|<replacement>; null: no line replaced). swap: the operands of
+# the forward's second addition of re swapped (a NaN-payload-only defect); tail2: the two-lane block of N = 4 without
+# the reversal of c (only N = 4 runs it)
+ABL_PLANTS='null||
+swap|    "fadd  v24." T ", v24." T ", v28." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \|    "fadd  v24." T ", v28." T ", v24." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \
+tail2|#define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"|#define FFTS_REAL_REV2 "mov   v18.8b, v18.8b\n\t", "mov   v19.8b, v19.8b\n\t"'
 
 # ==============================================================================================================
 if on H; then
@@ -1169,6 +1187,39 @@ if on AB; then
         if [ "$pst" = ok ] && ! hl "ab_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$HERE/ab/ab_hash.c" "$d/libffts.a" -lm -static; then pst=nolink; fi
         echo "$pst" > "$d/prep"
     done
+    # the loop harness, built with the definitions, include directories and flags of each library (the plan structure
+    # depends on them), linked statically (ffts_transpose is hidden); its self-test libraries (ABL_PLANTS) in ab/c<name>,
+    # whose prep records "ok" or what failed
+    FB=$(static_flags "$WORK/b/ab0"); FC=$(static_flags "$WORK/b/lut")
+    # shellcheck disable=SC2086
+    hl abl_base "${CC64[@]}" $FB "$HERE/ab/ab_loops.c" "$WORK/b/ab0/libffts.a" -lm -static ||
+        die "cannot link ab/ab_loops.c against the base $AB_TAG (log/link.abl_base)"
+    # shellcheck disable=SC2086
+    if built lut; then hl abl_cand "${CC64[@]}" $FC "$HERE/ab/ab_loops.c" "$WORK/b/lut/libffts.a" -lm -static || true; fi
+    # shellcheck disable=SC2086
+    hl abl_nbase "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static $(static_flags "$WORK/b/ab0n") \
+        "$HERE/ab/ab_loops.c" "$WORK/b/ab0n/libffts.a" -lm || die "cannot link ab/ab_loops.c against the NDK base $AB_TAG (log/link.abl_nbase)"
+    if built ndk37; then
+        # shellcheck disable=SC2086
+        hl abl_ncand "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static $(static_flags "$WORK/b/ndk37") \
+            "$HERE/ab/ab_loops.c" "$WORK/b/ndk37/libffts.a" -lm || true
+    fi
+    while IFS='|' read -r p from to; do
+        d=$WORK/ab/c$p; mkdir -p "$d"; pst=ok
+        if [ -n "$from" ]; then n=$(layout_mutate "$KSRC/ffts_real.c" "$d/ffts_real.c" "$from" "$to"); w=1
+        else n=$(layout_mutate "$KSRC/ffts_real.c" "$d/ffts_real.c"); w=0; fi
+        echo "$n" > "$d/replaced"
+        [ "$n" = "$w" ] || pst=anchor
+        # shellcheck disable=SC2086
+        if [ "$pst" = ok ] && ! aarch64-linux-gnu-gcc $FC -c "$d/ffts_real.c" -o "$d/ffts_real.c.o" > "$d/cc.txt" 2>&1; then pst=nocompile; fi
+        if [ "$pst" = ok ]; then
+            cp "$WORK/b/lut/libffts.a" "$d/libffts.a" 2> /dev/null && (cd "$d" && aarch64-linux-gnu-ar r libffts.a ffts_real.c.o) &&
+                [ "$(aarch64-linux-gnu-ar t "$d/libffts.a")" = "$(aarch64-linux-gnu-ar t "$WORK/b/lut/libffts.a")" ] || pst=noarchive
+        fi
+        # shellcheck disable=SC2086
+        if [ "$pst" = ok ] && ! hl "abl_c$p" "${CC64[@]}" $FC "$HERE/ab/ab_loops.c" "$d/libffts.a" -lm -static; then pst=nolink; fi
+        echo "$pst" > "$d/prep"
+    done <<< "$ABL_PLANTS"
 fi
 
 # harness runs, the longest kinds first; the oracle processes (lines "O|...", lib.sh run_oracle) and the union harnesses
@@ -1182,6 +1233,11 @@ fi
             for l in nbase ncand; do echo "X|ab_${l}_0_${g%%,*}|q64|h/ab_$l|-f 0 ${g//,/ }"; done
         done
         for p in null ulp swap; do echo "X|ab_plant_$p|q64|h/ab_$p|$AB_PLANT"; done
+        # the loop harness: the real loops per library and mode, the transposes per library, the self-test
+        for m in $AB_MODES; do for l in base cand; do echo "X|abl_${l}_$m|q64|h/abl_$l|-f $m real"; done; done
+        for l in nbase ncand; do echo "X|abl_${l}_0|q64|h/abl_$l|-f 0 real"; done
+        for l in base cand nbase ncand; do echo "X|abl_${l}_tr|q64|h/abl_$l|-f 0 tr"; done
+        while IFS='|' read -r p _; do echo "X|abl_c$p|q64|h/abl_c$p|-f 0 real"; done <<< "$ABL_PLANTS"
     fi
     if on S6 && [ "$FULL" = 1 ]; then
         # the helper programs of the NEON builds (lines "X|...", lib.sh run_cmd): g1_gen with the sizes and footprint
@@ -2064,6 +2120,61 @@ if on AB; then
                   verdict AB.plant_swap "${nd:--}" "$st" "planted: mutant lib02 of mutants/mutants.txt (x4_f: the operands of one fadd swapped; only a NaN payload under FPCR.DN = 0 can differ), the same path (preparation: $pst): differs from base: $r" ;;
         esac
     done
+    # the loop harness: each comparison (base, cand, FPCR mode, criterion): every process completed, no line flagged,
+    # and the outputs (FPCR = 0: the real loops, then the transposes) identical
+    for c in base:cand:0:loops_fpcr0 base:cand:fzdn:loops_fzdn base:cand:rm:loops_rm nbase:ncand:0:loops_ndk_fpcr0; do
+        IFS=: read -r la lb m id <<< "$c"
+        st=0
+        parts="${m}"; [ "$m" != 0 ] || parts="0 tr"
+        probs=$(for l in "$la" "$lb"; do for q in $parts; do ab_done "$WORK/res/x/abl_${l}_$q.txt" ab_loops || true; done; done)
+        if [ -n "$probs" ]; then st=1; printf '%s\n' "$probs"; fi
+        for l in "$la" "$lb"; do
+            for q in $parts; do cat "$WORK/res/x/abl_${l}_$q.txt" 2> /dev/null || true; done | grep -v '^END ' > "$WORK/res/abl_${l}_$m.txt" || true
+        done
+        A=$WORK/res/abl_${la}_$m.txt; B=$WORK/res/abl_${lb}_$m.txt
+        n=$(grep -c ' chk=' "$B" || true); n=${n:-0}
+        fa=$(grep -c ' chk=[^-]' "$A" || true); fb=$(grep -c ' chk=[^-]' "$B" || true)
+        [ "$n" -gt 0 ] && cmp -s "$A" "$B" && [ "$fa" = 0 ] && [ "$fb" = 0 ] || st=1
+        r=$(ab_cmp "$A" "$B")
+        case $la in nbase) bd="the NDK builds (API 37, the harness static against bionic), " ;; *) bd="" ;; esac
+        case $m in 0) pd="the real loops and the transposes" ;; *) pd="the real loops" ;; esac
+        verdict "AB.$id" "$n" "$st" "${bd}loop harness ab/ab_loops.c, $pd, FPCR mode $m: cand's output equals base's byte for byte ($(grep -c ' chk=' "$A" || true) and $n lines; cand against base: $r; lines with a check flag: $fa and $fb)"
+        [ "$st" = 0 ] || diff "$A" "$B" 2> /dev/null | grep '^[<>]' | head -n 6 | cut -c1-150 | indent || true
+    done
+    # the transposes against their definition, in each of the four libraries: every output word, the input and the
+    # bytes around both buffers
+    st=0; n=0; d=""
+    for l in base cand nbase ncand; do
+        f=$WORK/res/x/abl_${l}_tr.txt
+        ab_done "$f" ab_loops || st=1
+        nl=$(grep -c ' chk=' "$f" 2> /dev/null || true); ng=$(grep -c ' bad=0 chk=-$' "$f" 2> /dev/null || true)
+        nl=${nl:-0}; ng=${ng:-0}
+        [ "$nl" -gt 0 ] && [ "$ng" = "$nl" ] || st=1
+        n=$((n + ng)); d="$d, $l $ng of $nl"
+    done
+    verdict AB.loops_tr_self "$n" "$st" "loop harness ab/ab_loops.c, the transposes (w, h = 1...40 and 15 larger shapes, four placements of in and out): lines with every output word equal to its definition, the input and the bytes around both buffers unchanged and the FPCR kept${d}"
+    # the self-test of the loop harness: each planted library on the real loops under FPCR = 0, against base's lines
+    while IFS='|' read -r p _; do
+        f=$WORK/res/x/abl_c$p.txt
+        pst=$(cat "$WORK/ab/c$p/prep" 2> /dev/null || echo missing); nr=$(cat "$WORK/ab/c$p/replaced" 2> /dev/null || echo -)
+        st=0; ab_done "$f" ab_loops > /dev/null || st=1
+        [ "$pst" = ok ] || st=1
+        r=$(ab_cmp "$WORK/res/x/abl_base_0.txt" "$f")
+        read -r nl ni nd nm <<< "$(sed -nE 's/^([0-9]+) lines: ([0-9]+) identical, ([0-9]+) differing, ([0-9]+) without.*/\1 \2 \3 \4/p' <<< "$r")"
+        { [ -n "$nl" ] && [ "$nl" -gt 0 ] && [ "$nm" = 0 ]; } || st=1
+        case $p in
+            null) # the unchanged source, compiled by the gate, must give cand's object
+                  o=$WORK/b/lut/CMakeFiles/ffts_static.dir/src/ffts_real.c.o; tx=differs
+                  if cmp -s <(aarch64-linux-gnu-objdump -dr -j .text "$o" 2>&1 | grep -v 'file format') \
+                            <(aarch64-linux-gnu-objdump -dr -j .text "$WORK/ab/cnull/ffts_real.c.o" 2>&1 | grep -v 'file format'); then tx=equal; fi
+                  { [ "${nd:-1}" = 0 ] && [ "$tx" = equal ]; } || st=1
+                  verdict AB.cplant_null "${nl:--}" "$st" "self-test control of the loop harness: cand's libffts.a with ffts_real.c.o compiled again from an unchanged copy of src/ffts_real.c with the flags of cand's ffts_static target (preparation: $pst; its .text $tx to cand's), the real loops under FPCR = 0: equal to base, line by line: $r" ;;
+            swap) { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
+                  verdict AB.cplant_swap "${nd:--}" "$st" "planted: the forward real loop with the operands of the second addition of re swapped ($nr line of src/ffts_real.c replaced; only a NaN payload under FPCR.DN = 0 can differ; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
+            *)    { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
+                  verdict AB.cplant_tail2 "${nd:--}" "$st" "planted: the two-lane block of the real loops (N = 4 only) without the reversal of c ($nr line of src/ffts_real.c replaced; no shape of ab/ab_hash.c reaches it; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
+        esac
+    done <<< "$ABL_PLANTS"
     info "AB evaluation: $(since "$t")"
 fi
 
