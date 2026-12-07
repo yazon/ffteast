@@ -75,6 +75,41 @@ normalised: a backward transform after a forward one gives N times the input. Co
 `pkg-config --cflags --libs ffts`.
 
 
+Performance
+-----------
+
+The AArch64 NEON build against the 32-bit ARM NEON code of FFTS (`b22d839`), both run natively on the same CPU. Each
+figure is how many times more transforms per second the AArch64 build computes (above 1: faster), against the faster
+of the two 32-bit builds: the static NEON code and the default build, which generates its code at run time. Ranges
+over the sizes shown, forward and backward transforms, out of place.
+
+| Transform | Cortex-A76 (Raspberry Pi 5) | Neoverse-N1 |
+|---|---|---|
+| real 1-D, N = 64 … 65536 | 1.30–1.58 | 1.31–1.58 |
+| complex 1-D, N = 1000 and 4093 (Bluestein) | 1.30–1.38 | 1.33–1.38 |
+| complex 2-D, 32 × 32 … 512 × 512 | 1.05–1.42 | 1.04–1.14 |
+| complex 1-D, N = 128 … 131072 | 1.01–1.17 | 1.02–1.11 |
+| complex 1-D, N = 32 and 64 | 0.97–1.01 | 0.97–1.03 |
+| complex 1-D, N = 262144 … 1048576 | 0.79–0.95 | 0.97–1.06 |
+
+From 2^18 complex points on, the data no longer fit in the caches of the Cortex-A76, and there the 32-bit code is
+faster.
+
+Many Android phones have cores that cannot run 32-bit code. On the Cortex-A520, Cortex-A725 and Cortex-X4, the NEON
+build is this many times faster than the portable C build of the same library (`-DENABLE_NEON=OFF`):
+
+| Transform | Cortex-A520 | Cortex-A725 | Cortex-X4 |
+|---|---|---|---|
+| complex 1-D, N = 32 … 1048576 | 4.0–6.2 | 4.3–7.4 | 4.0–7.0 |
+| real 1-D, N = 64 … 65536 | 2.5–4.3 | 2.7–5.5 | 2.6–5.1 |
+| complex 2-D, 32 × 32 … 512 × 512 | 3.6–4.8 | 3.9–6.0 | 3.7–5.4 |
+| complex 1-D, N = 1000 and 4093 (Bluestein) | 4.5–4.8 | 6.2–6.4 | 5.5–5.7 |
+
+Method: one thread pinned to one core, single precision, the median of five rounds; static libraries in Release mode.
+Against 32-bit ARM: GCC 13 (32-bit: `-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm`); the complex results of the
+two builds are the same bit for bit. On Android: NDK r30 clang, API level 37.
+
+
 Notes
 -----
 
