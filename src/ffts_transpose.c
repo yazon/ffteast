@@ -55,11 +55,12 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  * input word, so its bits are the input's, whatever the FPCR. No alignment is assumed: ldr q and stp q take any
  * address in normal memory while alignment checking is off, as Linux and Android run user code. in and out must not
  * overlap (no caller passes overlapping buffers).
- * The input rows j ... j + 7 go in blocks of two columns i, i + 1: eight ldr q, one per row (row 0 last, stepping p
- * to the next pair by post-index), zip1 and zip2 .2d pair the lanes of rows 2r and 2r + 1, and two stp q per output
- * row write the words j ... j + 7 of output rows i and i + 1. The output rows are h words apart, so their pointers
- * step by a register. One asm block per block, so every compiler emits the same body; it uses only the caller-saved
- * v0-v7 and v16-v23, all clobbered. The last column of an odd w and the last h mod 8 rows are copied word by word. */
+ * The input rows j ... j + 7 go in blocks of two columns i, i + 1: eight ldr q, one per row, then an add steps p to
+ * the next pair (on some cores faster than a post-index load of row 0), zip1 and zip2 .2d pair the lanes of rows 2r
+ * and 2r + 1, and two stp q per output row write the words j ... j + 7 of output rows i and i + 1. The output rows
+ * are h words apart, so their pointers step by a register. One asm block per block, so every compiler emits the
+ * same body; it uses only the caller-saved v0-v7 and v16-v23, all clobbered. The last column of an odd w and the
+ * last h mod 8 rows are copied word by word. */
 static void
 ffts_transpose_a64(const uint64_t *in, uint64_t *out, int w, int h)
 {
@@ -74,6 +75,7 @@ ffts_transpose_a64(const uint64_t *in, uint64_t *out, int w, int h)
         size_t c;
         for (c = np; c; c--) {
             __asm__ __volatile__ (
+                "ldr  q0, [%[p]]\n\t"
                 "ldr  q1, [%[p], %[r1]]\n\t"
                 "ldr  q2, [%[p], %[r2]]\n\t"
                 "ldr  q3, [%[p], %[r3]]\n\t"
@@ -81,7 +83,7 @@ ffts_transpose_a64(const uint64_t *in, uint64_t *out, int w, int h)
                 "ldr  q5, [%[p], %[r5]]\n\t"
                 "ldr  q6, [%[p], %[r6]]\n\t"
                 "ldr  q7, [%[p], %[r7]]\n\t"
-                "ldr  q0, [%[p]], #16\n\t"
+                "add  %[p], %[p], #16\n\t"
                 "zip1 v16.2d, v0.2d, v1.2d\n\t"
                 "zip1 v17.2d, v2.2d, v3.2d\n\t"
                 "zip1 v18.2d, v4.2d, v5.2d\n\t"
