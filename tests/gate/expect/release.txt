@@ -178,6 +178,9 @@ AB.loops_tr_self 25840 transposes of the loop harness equal to their definition,
 AB.cplant_null  2232  loop harness lines of the real loops (FPCR = 0) on cand with ffts_real.c.o compiled again from an unchanged copy (cand's .text): equal to base
 AB.cplant_swap  336   loop harness lines of the real loops that differ from base with the operands of the forward's second addition of re swapped
 AB.cplant_tail2 640   loop harness lines of the real loops that differ from base with the two-lane block (n = N/2, n mod 4 >= 2) without the reversal of c
+AB.cplant_tr_null 6460 loop harness lines of the transposes on cand with ffts_transpose.c.o compiled again from an unchanged copy (cand's .text): equal to base, every definition check passed
+AB.cplant_tr_col 2820 loop harness lines of the transposes that differ from base (and fail the definition check) with the last h mod 8 rows without the last column of an odd w
+AB.cplant_tr_zip 5196 loop harness lines of the transposes that differ from base (and fail the definition check) with one stp of the 8 x 2 block storing a zip2 result for a zip1 result
 R.allowed       25    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)

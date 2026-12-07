@@ -309,11 +309,10 @@ of one sum made one ulp larger (`AB.plant_ulp`) and mutant `lib02` of `mutants/m
 #### The loop harness
 
 `ab/ab_loops.c` tests two C paths of the library, each on its own, so that no other pass masks an operand order and
-every path of a loop runs: the real 1-D pre- and post-processing loops, which the AArch64 NEON build replaces with an
-AdvSIMD form, and the transposes, which are still the generic C of `src/ffts_transpose.c` in every AArch64 build, so
-that their part of the harness checks the unchanged code for now. It includes `src/ffts_internal.h`, so the gate
-builds it with the C defines, include directories and flags of each library's `ffts_static` target, and links it
-statically (`ffts_transpose` is hidden). It runs under `qemu-aarch64 -cpu cortex-a53`, against base and cand:
+every path of a loop runs: the real 1-D pre- and post-processing loops and the transposes, which the AArch64 NEON
+build replaces with AdvSIMD forms (`src/ffts_real.c`, `src/ffts_transpose.c`). It includes `src/ffts_internal.h`,
+so the gate builds it with the C defines, include directories and flags of each library's `ffts_static` target, and
+links it statically (`ffts_transpose` is hidden). It runs under `qemu-aarch64 -cpu cortex-a53`, against base and cand:
 
 * **The real 1-D loops.** `ffts_init_1d_real` with the inner complex transform replaced by a copy, so that
   `ffts_execute` applies exactly the post-processing loop of the forward transform or the pre-processing loop of the
@@ -329,8 +328,10 @@ statically (`ffts_transpose` is hidden). It runs under `qemu-aarch64 -cpu cortex
   signalling, on every pair of the four input words of every output word, so that every addition of every output
   word meets two different NaNs; `allpairs`
   (N ≤ 64, out of place) runs every pair of input words as quiet NaNs.
-* **The transposes.** `ffts_transpose` on every w, h = 1…40 and 15 larger shapes (odd widths with heights that are
-  not multiples of 8 among them, which no shape of `ab_hash.c` reaches), input words that are distinct tags.
+* **The transposes.** `ffts_transpose` on every w, h = 1…40 and 15 larger shapes, input words that are distinct tags.
+  The AdvSIMD form moves blocks of 8 input rows × 2 columns and copies the last column of an odd w and the last
+  h mod 8 rows word by word; an odd w together with h mod 8 ≠ 0, which only these shapes have (no transform shape of
+  `ab_hash.c`), runs both edges.
 * **Memory.** Every buffer a loop touches lies in a mapping of its own next to a `PROT_NONE` page: the user buffers
   and, for the real loops, the plan's `buf` and copies of its tables `A` and `B` (the plan's own pointers come back
   before `ffts_free`). Four placements: each user buffer starts 0, 4 or 16 bytes after its page, or ends at it; the
@@ -344,12 +345,16 @@ glibc and under FPCR = 0 on the NDK; the transposes, pure moves, under FPCR = 0.
 `AB.loops_fzdn`, `AB.loops_rm`, `AB.loops_ndk_fpcr0`) cand's output must equal base's byte for byte with no line
 flagged, and `AB.loops_tr_self` requires every transpose of all four libraries to equal its definition.
 
-The self-test plants defects in copies of `src/ffts_real.c` (`ABL_PLANTS` in `run_gate.sh`): one exact line replaced,
-which must occur once, the copy compiled with the flags of cand's `ffts_static` target and put into a copy of cand's
-`libffts.a` in place of its `ffts_real.c.o`. The real loops run under FPCR = 0 on each: the unchanged copy must give
-cand's `.text` and base's lines (`AB.cplant_null`); the operands of the forward's second addition of re swapped
-(`AB.cplant_swap`, a NaN-payload-only defect) and the two-lane block without the reversal of c (`AB.cplant_tail2`,
-which only the shapes with n mod 4 ≥ 2 run) must differ. The shipped source has no plant switch.
+The self-test plants defects in copies of `src/ffts_real.c` and `src/ffts_transpose.c` (`ABL_PLANTS` in
+`run_gate.sh`): one exact line replaced, which must occur once, the copy compiled with the flags of cand's
+`ffts_static` target and put into a copy of cand's `libffts.a` in place of its object. Each runs its part of the
+harness under FPCR = 0. The real loops: the unchanged copy must give cand's `.text` and base's lines
+(`AB.cplant_null`); the operands of the forward's second addition of re swapped (`AB.cplant_swap`, a NaN-payload-only
+defect) and the two-lane block without the reversal of c (`AB.cplant_tail2`, which only the shapes with n mod 4 ≥ 2
+run) must differ. The transposes: the unchanged copy must give cand's `.text`, base's lines and no failed definition
+check (`AB.cplant_tr_null`); the last h mod 8 rows without the last column of an odd w (`AB.cplant_tr_col`) and one
+`stp` of the 8 × 2 block that stores a `zip2` result in the place of a `zip1` result (`AB.cplant_tr_zip`) must differ
+from base and fail the definition check. The shipped sources have no plant switch.
 
 ## Stage H and the deny-list
 
