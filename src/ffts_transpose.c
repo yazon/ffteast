@@ -49,6 +49,77 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #define TSIZE 8
 
+#if defined(HAVE_NEON) && defined(__aarch64__)
+/* The AArch64 AdvSIMD form of the transpose: out[i*h + j] = in[j*w + i] for 0 <= i < w and 0 <= j < h, in 64-bit
+ * words (one complex float each), for any w, h >= 1. Only moves: every output word is one load and one store of an
+ * input word, so its bits are the input's, whatever the FPCR. No alignment is assumed: ldr q and stp q take any
+ * address in normal memory while alignment checking is off, as Linux and Android run user code. in and out must not
+ * overlap (no caller passes overlapping buffers).
+ * The input rows j ... j + 7 go in blocks of two columns i, i + 1: eight ldr q, one per row (row 0 last, stepping p
+ * to the next pair by post-index), zip1 and zip2 .2d pair the lanes of rows 2r and 2r + 1, and two stp q per output
+ * row write the words j ... j + 7 of output rows i and i + 1. The output rows are h words apart, so their pointers
+ * step by a register. One asm block per block, so every compiler emits the same body; it uses only the caller-saved
+ * v0-v7 and v16-v23, all clobbered. The last column of an odd w and the last h mod 8 rows are copied word by word. */
+static void
+ffts_transpose_a64(const uint64_t *in, uint64_t *out, int w, int h)
+{
+    const size_t r1 = (size_t) w * 8, r2 = 2 * r1, r3 = 3 * r1, r4 = 4 * r1, r5 = 5 * r1, r6 = 6 * r1, r7 = 7 * r1;
+    const size_t os = (size_t) h * 16;      /* two output rows, in bytes */
+    const size_t np = (size_t) (w >> 1);    /* pairs of columns */
+    int i, j, k;
+
+    for (j = 0; j + 8 <= h; j += 8) {
+        const uint64_t *p = in + (size_t) j * w;
+        uint64_t *o0 = out + j, *o1 = out + h + j;
+        size_t c;
+        for (c = np; c; c--) {
+            __asm__ __volatile__ (
+                "ldr  q1, [%[p], %[r1]]\n\t"
+                "ldr  q2, [%[p], %[r2]]\n\t"
+                "ldr  q3, [%[p], %[r3]]\n\t"
+                "ldr  q4, [%[p], %[r4]]\n\t"
+                "ldr  q5, [%[p], %[r5]]\n\t"
+                "ldr  q6, [%[p], %[r6]]\n\t"
+                "ldr  q7, [%[p], %[r7]]\n\t"
+                "ldr  q0, [%[p]], #16\n\t"
+                "zip1 v16.2d, v0.2d, v1.2d\n\t"
+                "zip1 v17.2d, v2.2d, v3.2d\n\t"
+                "zip1 v18.2d, v4.2d, v5.2d\n\t"
+                "zip1 v19.2d, v6.2d, v7.2d\n\t"
+                "zip2 v20.2d, v0.2d, v1.2d\n\t"
+                "zip2 v21.2d, v2.2d, v3.2d\n\t"
+                "zip2 v22.2d, v4.2d, v5.2d\n\t"
+                "zip2 v23.2d, v6.2d, v7.2d\n\t"
+                "stp  q16, q17, [%[o0]]\n\t"
+                "stp  q18, q19, [%[o0], #32]\n\t"
+                "stp  q20, q21, [%[o1]]\n\t"
+                "stp  q22, q23, [%[o1], #32]\n\t"
+                "add  %[o0], %[o0], %[os]\n\t"
+                "add  %[o1], %[o1], %[os]\n\t"
+                : [p] "+r" (p), [o0] "+r" (o0), [o1] "+r" (o1)
+                : [r1] "r" (r1), [r2] "r" (r2), [r3] "r" (r3), [r4] "r" (r4), [r5] "r" (r5), [r6] "r" (r6),
+                  [r7] "r" (r7), [os] "r" (os)
+                : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+                  "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23");
+        }
+        if (w & 1) {
+            /* the last column of an odd w: here p = in + j*w + w - 1 and o0 = out + (w - 1)*h + j */
+            for (k = 0; k < 8; k++) {
+                o0[k] = p[(size_t) k * w];
+            }
+        }
+    }
+
+    /* the last h mod 8 input rows, every column */
+    for (; j < h; j++) {
+        const uint64_t *row = in + (size_t) j * w;
+        for (i = 0; i < w; i++) {
+            out[(size_t) i * h + j] = row[i];
+        }
+    }
+}
+#endif
+
 void
 ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
 {
@@ -58,6 +129,8 @@ ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
 #else
     neon_transpose8(in, out, w, h);
 #endif
+#elif defined(HAVE_NEON) && defined(__aarch64__)
+    ffts_transpose_a64(in, out, w, h);
 #elif HAVE_SSE2
     uint64_t FFTS_ALIGN(64) tmp[TSIZE*TSIZE];
     int tx, ty;
