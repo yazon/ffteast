@@ -134,13 +134,15 @@
 #       harness ab/ab_loops.c, built with each library's definitions and flags, isolates the real 1-D pre- and
 #       post-processing loops (the inner transform replaced by a copy; the powers of two N = 4...4096 and ten other
 #       even N, which reach the two-lane block and the scalar remainder, both directions, in place and out of place,
-#       ordinary patterns and NaN-pair sweeps over every pair of inputs of each output word) and the transposes (still
-#       generic C; w, h = 1...40 and larger shapes, checked word by word against their definition), every buffer
-#       next to a PROT_NONE page, so an over-read faults: base and cand byte-identical, no line flagged, under
-#       FPCR = 0, FZ|DN and RM (glibc; the transposes FPCR = 0) and FPCR = 0 (NDK); every transpose equal to its
-#       definition in all four libraries. Its self-test: copies of src/ffts_real.c with one exact line replaced
-#       (ABL_PLANTS), compiled with cand's flags into a copy of cand's libffts.a: the unchanged copy (cand's object)
-#       gives base's lines; an operand swap of one addition and the two-lane block without its lane reversal differ
+#       ordinary patterns and NaN-pair sweeps over every pair of inputs of each output word) and the transposes (w,
+#       h = 1...40 and larger shapes, checked word by word against their definition), every buffer next to a
+#       PROT_NONE page, so an over-read faults: base and cand byte-identical, no line flagged, under FPCR = 0, FZ|DN
+#       and RM (glibc; the transposes FPCR = 0) and FPCR = 0 (NDK); every transpose equal to its definition in all
+#       four libraries. Its self-test: copies of src/ffts_real.c and src/ffts_transpose.c with one exact line replaced
+#       (ABL_PLANTS), compiled with cand's flags into a copy of cand's libffts.a: each unchanged copy (cand's object)
+#       gives base's lines; an operand swap of one addition and the two-lane block without its lane reversal differ in
+#       the real loops, the odd last column skipped in the last h mod 8 rows and a zip2 result stored for a zip1
+#       result differ in the transposes and fail their definition check
 #   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
 #       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
 #       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
@@ -622,14 +624,20 @@ AB_GROUPS="c1d r1d r1d_ip bluestein,c2d,c3d,r2d,c1d_small_ip,bluestein_ip,c2d_ip
 AB_PLANT="-f 0 -m 4096 c1d c1d_pairs"
 AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4s, v0.4s, v20.4s;mov w9, #1;fmov s24, w9;add v23.4s, v23.4s, v24.4s"
 # the loop harness of AB (ab/ab_loops.c): the real loops under every mode of AB_MODES (glibc) and FPCR = 0 (NDK), the
-# transposes, pure moves, under FPCR = 0 only; its self-test: copies of src/ffts_real.c with one exact line replaced
+# transposes, pure moves, under FPCR = 0 only; its self-test: copies of a source of src/ with one exact line replaced
 # (the line must occur once), compiled with the flags of cand's ffts_static target into a copy of cand's libffts.a in
-# place of its ffts_real.c.o (ABL_PLANTS: <name>|<line>|<replacement>; null: no line replaced). swap: the operands of
-# the forward's second addition of re swapped (a NaN-payload-only defect); tail2: the two-lane block without the
-# reversal of c (only the shapes with n = N/2, n mod 4 >= 2, run it: N = 4, 6, 12, 14, 20, 44, 100 of the harness)
-ABL_PLANTS='null||
-swap|    "fadd  v24." T ", v24." T ", v28." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \|    "fadd  v24." T ", v28." T ", v24." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \
-tail2|#define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"|#define FFTS_REAL_REV2 "mov   v18.8b, v18.8b\n\t", "mov   v19.8b, v19.8b\n\t"'
+# place of its object, and run on one part of the harness under FPCR = 0 (ABL_PLANTS: <name>|<source>|<part>|<line>|
+# <replacement>; the null controls replace no line). swap: the operands of the forward's second addition of re
+# swapped (a NaN-payload-only defect); tail2: the two-lane block without the reversal of c (only the shapes with
+# n = N/2, n mod 4 >= 2, run it: N = 4, 6, 12, 14, 20, 44, 100 of the harness); tr_col: the last h mod 8 rows without
+# the last column of an odd w (only an odd w with h mod 8 != 0 reaches it, which no transform shape of the corpus
+# has); tr_zip: one stp of the 8 x 2 block stores a zip2 result in the place of a zip1 result
+ABL_PLANTS='null|ffts_real.c|real||
+swap|ffts_real.c|real|    "fadd  v24." T ", v24." T ", v28." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \|    "fadd  v24." T ", v28." T ", v24." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \
+tail2|ffts_real.c|real|#define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"|#define FFTS_REAL_REV2 "mov   v18.8b, v18.8b\n\t", "mov   v19.8b, v19.8b\n\t"
+tr_null|ffts_transpose.c|tr||
+tr_col|ffts_transpose.c|tr|        for (i = 0; i < w; i++) {|        for (i = 0; i < (w & ~1); i++) {
+tr_zip|ffts_transpose.c|tr|                "stp  q16, q17, [%[o0]]\n\t"|                "stp  q20, q17, [%[o0]]\n\t"'
 
 # ==============================================================================================================
 if on H; then
@@ -1205,16 +1213,16 @@ if on AB; then
         hl abl_ncand "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static $(static_flags "$WORK/b/ndk37") \
             "$HERE/ab/ab_loops.c" "$WORK/b/ndk37/libffts.a" -lm || true
     fi
-    while IFS='|' read -r p from to; do
+    while IFS='|' read -r p s _ from to; do
         d=$WORK/ab/c$p; mkdir -p "$d"; pst=ok
-        if [ -n "$from" ]; then n=$(layout_mutate "$KSRC/ffts_real.c" "$d/ffts_real.c" "$from" "$to"); w=1
-        else n=$(layout_mutate "$KSRC/ffts_real.c" "$d/ffts_real.c"); w=0; fi
+        if [ -n "$from" ]; then n=$(layout_mutate "$KSRC/$s" "$d/$s" "$from" "$to"); w=1
+        else n=$(layout_mutate "$KSRC/$s" "$d/$s"); w=0; fi
         echo "$n" > "$d/replaced"
         [ "$n" = "$w" ] || pst=anchor
         # shellcheck disable=SC2086
-        if [ "$pst" = ok ] && ! aarch64-linux-gnu-gcc $FC -c "$d/ffts_real.c" -o "$d/ffts_real.c.o" > "$d/cc.txt" 2>&1; then pst=nocompile; fi
+        if [ "$pst" = ok ] && ! aarch64-linux-gnu-gcc $FC -c "$d/$s" -o "$d/$s.o" > "$d/cc.txt" 2>&1; then pst=nocompile; fi
         if [ "$pst" = ok ]; then
-            cp "$WORK/b/lut/libffts.a" "$d/libffts.a" 2> /dev/null && (cd "$d" && aarch64-linux-gnu-ar r libffts.a ffts_real.c.o) &&
+            cp "$WORK/b/lut/libffts.a" "$d/libffts.a" 2> /dev/null && (cd "$d" && aarch64-linux-gnu-ar r libffts.a "$s.o") &&
                 [ "$(aarch64-linux-gnu-ar t "$d/libffts.a")" = "$(aarch64-linux-gnu-ar t "$WORK/b/lut/libffts.a")" ] || pst=noarchive
         fi
         # shellcheck disable=SC2086
@@ -1238,7 +1246,7 @@ fi
         for m in $AB_MODES; do for l in base cand; do echo "X|abl_${l}_$m|q64|h/abl_$l|-f $m real"; done; done
         for l in nbase ncand; do echo "X|abl_${l}_0|q64|h/abl_$l|-f 0 real"; done
         for l in base cand nbase ncand; do echo "X|abl_${l}_tr|q64|h/abl_$l|-f 0 tr"; done
-        while IFS='|' read -r p _; do echo "X|abl_c$p|q64|h/abl_c$p|-f 0 real"; done <<< "$ABL_PLANTS"
+        while IFS='|' read -r p _ q _; do echo "X|abl_c$p|q64|h/abl_c$p|-f 0 $q"; done <<< "$ABL_PLANTS"
     fi
     if on S6 && [ "$FULL" = 1 ]; then
         # the helper programs of the NEON builds (lines "X|...", lib.sh run_cmd): g1_gen with the sizes and footprint
@@ -2154,26 +2162,37 @@ if on AB; then
         n=$((n + ng)); d="$d, $l $ng of $nl"
     done
     verdict AB.loops_tr_self "$n" "$st" "loop harness ab/ab_loops.c, the transposes (w, h = 1...40 and 15 larger shapes, four placements of in and out): lines with every output word equal to its definition, the input and the bytes around both buffers unchanged and the FPCR kept${d}"
-    # the self-test of the loop harness: each planted library on the real loops under FPCR = 0, against base's lines
-    while IFS='|' read -r p _; do
+    # the self-test of the loop harness: each planted library on its part of the harness under FPCR = 0, against base's
+    # lines of that part; the transposes also against their definition (nb: lines with a check flag)
+    while IFS='|' read -r p s q _; do
         f=$WORK/res/x/abl_c$p.txt
         pst=$(cat "$WORK/ab/c$p/prep" 2> /dev/null || echo missing); nr=$(cat "$WORK/ab/c$p/replaced" 2> /dev/null || echo -)
         st=0; ab_done "$f" ab_loops > /dev/null || st=1
         [ "$pst" = ok ] || st=1
-        r=$(ab_cmp "$WORK/res/x/abl_base_0.txt" "$f")
+        case $q in tr) r=$(ab_cmp "$WORK/res/x/abl_base_tr.txt" "$f") ;; *) r=$(ab_cmp "$WORK/res/x/abl_base_0.txt" "$f") ;; esac
         read -r nl ni nd nm <<< "$(sed -nE 's/^([0-9]+) lines: ([0-9]+) identical, ([0-9]+) differing, ([0-9]+) without.*/\1 \2 \3 \4/p' <<< "$r")"
+        nb=$(grep ' chk=' "$f" 2> /dev/null | grep -vc ' bad=0 chk=-$' || true)
         { [ -n "$nl" ] && [ "$nl" -gt 0 ] && [ "$nm" = 0 ]; } || st=1
+        tx=differs
         case $p in
-            null) # the unchanged source, compiled by the gate, must give cand's object
-                  o=$WORK/b/lut/CMakeFiles/ffts_static.dir/src/ffts_real.c.o; tx=differs
-                  if cmp -s <(aarch64-linux-gnu-objdump -dr -j .text "$o" 2>&1 | grep -v 'file format') \
-                            <(aarch64-linux-gnu-objdump -dr -j .text "$WORK/ab/cnull/ffts_real.c.o" 2>&1 | grep -v 'file format'); then tx=equal; fi
-                  { [ "${nd:-1}" = 0 ] && [ "$tx" = equal ]; } || st=1
+            null | tr_null) # the unchanged source, compiled by the gate, must give cand's object
+                  if cmp -s <(aarch64-linux-gnu-objdump -dr -j .text "$WORK/b/lut/CMakeFiles/ffts_static.dir/src/$s.o" 2>&1 | grep -v 'file format') \
+                            <(aarch64-linux-gnu-objdump -dr -j .text "$WORK/ab/c$p/$s.o" 2>&1 | grep -v 'file format'); then tx=equal; fi ;;
+        esac
+        case $p in
+            null) { [ "${nd:-1}" = 0 ] && [ "$tx" = equal ]; } || st=1
                   verdict AB.cplant_null "${nl:--}" "$st" "self-test control of the loop harness: cand's libffts.a with ffts_real.c.o compiled again from an unchanged copy of src/ffts_real.c with the flags of cand's ffts_static target (preparation: $pst; its .text $tx to cand's), the real loops under FPCR = 0: equal to base, line by line: $r" ;;
             swap) { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
                   verdict AB.cplant_swap "${nd:--}" "$st" "planted: the forward real loop with the operands of the second addition of re swapped ($nr line of src/ffts_real.c replaced; only a NaN payload under FPCR.DN = 0 can differ; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
-            *)    { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
+            tail2) { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
                   verdict AB.cplant_tail2 "${nd:--}" "$st" "planted: the two-lane block of the real loops (run when n = N/2 has n mod 4 >= 2) without the reversal of c ($nr line of src/ffts_real.c replaced; no shape of ab/ab_hash.c reaches it; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
+            tr_null) { [ "${nd:-1}" = 0 ] && [ "$nb" = 0 ] && [ "$tx" = equal ]; } || st=1
+                  verdict AB.cplant_tr_null "${nl:--}" "$st" "self-test control of the loop harness: cand's libffts.a with ffts_transpose.c.o compiled again from an unchanged copy of src/ffts_transpose.c with the flags of cand's ffts_static target (preparation: $pst; its .text $tx to cand's), the transposes: equal to base, line by line, and $nb lines with a check flag: $r" ;;
+            tr_col) { [ -n "$nd" ] && [ "$nd" -gt 0 ] && [ "$nb" -gt 0 ]; } || st=1
+                  verdict AB.cplant_tr_col "${nd:--}" "$st" "planted: the transposes' last h mod 8 rows without the last column of an odd w ($nr line of src/ffts_transpose.c replaced; no transform shape of the corpus reaches it; preparation: $pst): $nb lines fail the definition check; differs from base: $r" ;;
+            tr_zip) { [ -n "$nd" ] && [ "$nd" -gt 0 ] && [ "$nb" -gt 0 ]; } || st=1
+                  verdict AB.cplant_tr_zip "${nd:--}" "$st" "planted: one stp of the transposes' 8 x 2 block stores a zip2 result in the place of a zip1 result ($nr line of src/ffts_transpose.c replaced; preparation: $pst): $nb lines fail the definition check; differs from base: $r" ;;
+            *)    st=1; verdict "AB.cplant_$p" - "$st" "a plant of ABL_PLANTS without an evaluation" ;;
         esac
     done <<< "$ABL_PLANTS"
     info "AB evaluation: $(since "$t")"
