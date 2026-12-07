@@ -318,15 +318,16 @@ statically (`ffts_transpose` is hidden). It runs under `qemu-aarch64 -cpu cortex
 * **The real 1-D loops.** `ffts_init_1d_real` with the inner complex transform replaced by a copy, so that
   `ffts_execute` applies exactly the post-processing loop of the forward transform or the pre-processing loop of the
   inverse to the input. `ffts_init_1d_real` makes plans for every even N ≥ 4, with a Bluestein inner transform when
-  N/2 is not a power of two. With n = N/2, the loops run a four-lane block for each of the first ⌊n/4⌋ groups of four
-  outputs, a two-lane block when n mod 4 ≥ 2 and the scalar generic C expression when n is odd. The corpus has the
+  N/2 is not a power of two. With n = N/2, the loops run a four-lane block for each of the first ⌊n/4⌋ groups of
+  four outputs, a two-lane block when n mod 4 ≥ 2 and the scalar generic C expression when n is odd. The corpus has the
   powers of two N = 4…4096 and N = 6, 10, 12, 14, 18, 20, 26, 44, 100 and 1000, which reach every combination: the
   two-lane block alone (N = 4) or after the four-lane blocks (n mod 4 = 2: N = 12, 20, 44, 100), the scalar after the
   two-lane block (N = 6, 14) or after the four-lane blocks (n mod 4 = 1: N = 10, 18, 26). No shape of `ab_hash.c`
-  reaches the two-lane block or the scalar. Both directions, out of place and in place, six ordinary patterns (uniform, exact small values with signed
-  zeros, sparse ±0, subnormals, infinities, all NaNs with their own payloads) and two NaN-pair sweeps: `groups` puts,
-  in 18 executions, a pair of NaNs with their own payloads, quiet or signalling, on every pair of the four input
-  words of every output word, so that every addition of every output word meets two different NaNs; `allpairs`
+  reaches the two-lane block or the scalar. Both directions, out of place and in place, six ordinary patterns
+  (uniform, exact small values with signed zeros, sparse ±0, subnormals, infinities, all NaNs with their own payloads)
+  and two NaN-pair sweeps: `groups` puts, in 18 executions, a pair of NaNs with their own payloads, quiet or
+  signalling, on every pair of the four input words of every output word, so that every addition of every output
+  word meets two different NaNs; `allpairs`
   (N ≤ 64, out of place) runs every pair of input words as quiet NaNs.
 * **The transposes.** `ffts_transpose` on every w, h = 1…40 and 15 larger shapes (odd widths with heights that are
   not multiples of 8 among them, which no shape of `ab_hash.c` reaches), input words that are distinct tags.

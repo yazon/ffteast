@@ -97,12 +97,20 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
 /* the rest of the reversal of c, into v18 and v19: four lanes, ext #8 swaps the halves; two lanes, rev64 was all */
 #define FFTS_REAL_REV4 "ext   v18.16b, v28.16b, v28.16b, #8\n\t", "ext   v19.16b, v29.16b, v29.16b, #8\n\t"
 #define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"
-/* one group of lanes of arrangement T (4s or 2s), the additions RE1 ... IM3 of one direction */
-#define FFTS_REAL_BODY(T, REV_RE, REV_IM, RE1, RE2, RE3, IM1, IM2, IM3) \
-    "ld2   {v16." T ", v17." T "}, [%[xb]]\n\t"   /* b: re, im */ \
-    "ld2   {v20." T ", v21." T "}, [%[pa]]\n\t"   /* a */ \
+/* the pointer steps of a four-lane group: b, a, w and out ascend by 32 bytes in the post-index form of their ld2 and
+ * st2, whose immediate can only be the transfer size; c descends, by a sub after its load. This is the form of the
+ * loop that compilers emit for the generic C; separate pointer additions after each group were slower on some cores.
+ * The two-lane block is the last group and steps nothing. */
+#define FFTS_REAL_POST4 ", #32"
+#define FFTS_REAL_CSTEP4 "sub   %[xc], %[xc], #32\n\t"
+/* one group of lanes of arrangement T (4s or 2s), the pointer steps POST and CSTEP, the additions RE1 ... IM3 of one
+ * direction */
+#define FFTS_REAL_BODY(T, POST, CSTEP, REV_RE, REV_IM, RE1, RE2, RE3, IM1, IM2, IM3) \
+    "ld2   {v16." T ", v17." T "}, [%[xb]]" POST "\n\t"   /* b: re, im */ \
+    "ld2   {v20." T ", v21." T "}, [%[pa]]" POST "\n\t"   /* a */ \
     "ld2   {v18." T ", v19." T "}, [%[xc]]\n\t"   /* c, lanes in ascending order */ \
-    "ld2   {v22." T ", v23." T "}, [%[pb]]\n\t"   /* w */ \
+    CSTEP \
+    "ld2   {v22." T ", v23." T "}, [%[pb]]" POST "\n\t"   /* w */ \
     "rev64 v28." T ", v18." T "\n\t" \
     "fmul  v24." T ", v16." T ", v20." T "\n\t"   /* br*ar */ \
     "fmul  v25." T ", v17." T ", v21." T "\n\t"   /* bi*ai */ \
@@ -121,14 +129,8 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
     "fmul  v31." T ", v19." T ", v22." T "\n\t"   /* ci*wr */ \
     RE3 \
     IM3 \
-    "st2   {v24." T ", v25." T "}, [%[po]]\n\t"
+    "st2   {v24." T ", v25." T "}, [%[po]]" POST "\n\t"
 #define FFTS_REAL_BLOCK(...) FFTS_REAL_BODY(__VA_ARGS__)
-#define FFTS_REAL_STEP4 \
-    "add   %[xb], %[xb], #32\n\t" \
-    "add   %[pa], %[pa], #32\n\t" \
-    "sub   %[xc], %[xc], #32\n\t" \
-    "add   %[pb], %[pb], #32\n\t" \
-    "add   %[po], %[po], #32\n\t"
 #define FFTS_REAL_OPS [xb] "+r" (xb), [xc] "+r" (xc), [pa] "+r" (pa), [pb] "+r" (pb), [po] "+r" (po)
 #define FFTS_REAL_CLOBBERS "memory", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", \
                            "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31"
@@ -151,12 +153,14 @@ ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, i
         size_t k = (size_t) (n >> 2);
         if (!inv) {
             do {
-                __asm__ __volatile__ (FFTS_REAL_BLOCK("4s", FFTS_REAL_REV4, FFTS_REAL_FWD("4s")) FFTS_REAL_STEP4
+                __asm__ __volatile__ (FFTS_REAL_BLOCK("4s", FFTS_REAL_POST4, FFTS_REAL_CSTEP4, FFTS_REAL_REV4,
+                                                      FFTS_REAL_FWD("4s"))
                                       : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
             } while (--k);
         } else {
             do {
-                __asm__ __volatile__ (FFTS_REAL_BLOCK("4s", FFTS_REAL_REV4, FFTS_REAL_INV("4s")) FFTS_REAL_STEP4
+                __asm__ __volatile__ (FFTS_REAL_BLOCK("4s", FFTS_REAL_POST4, FFTS_REAL_CSTEP4, FFTS_REAL_REV4,
+                                                      FFTS_REAL_INV("4s"))
                                       : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
             } while (--k);
         }
@@ -168,10 +172,10 @@ ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, i
          * outputs i and i + 1, c the elements n - i - 1 and n - i */
         xc = x + N - 2*i - 2;
         if (!inv) {
-            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", FFTS_REAL_REV2, FFTS_REAL_FWD("2s"))
+            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_FWD("2s"))
                                   : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
         } else {
-            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", FFTS_REAL_REV2, FFTS_REAL_INV("2s"))
+            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_INV("2s"))
                                   : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
         }
         i += 2;
