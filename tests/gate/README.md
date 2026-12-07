@@ -308,15 +308,22 @@ of one sum made one ulp larger (`AB.plant_ulp`) and mutant `lib02` of `mutants/m
 
 #### The loop harness
 
-`ab/ab_loops.c` tests the C loops that the AArch64 NEON build replaces with AdvSIMD forms, each on its own, so that
-no other pass masks an operand order and every path of a loop runs. It includes `src/ffts_internal.h`, so the gate
+`ab/ab_loops.c` tests two C paths of the library, each on its own, so that no other pass masks an operand order and
+every path of a loop runs: the real 1-D pre- and post-processing loops, which the AArch64 NEON build replaces with an
+AdvSIMD form, and the transposes, which are still the generic C of `src/ffts_transpose.c` in every AArch64 build, so
+that their part of the harness checks the unchanged code for now. It includes `src/ffts_internal.h`, so the gate
 builds it with the C defines, include directories and flags of each library's `ffts_static` target, and links it
 statically (`ffts_transpose` is hidden). It runs under `qemu-aarch64 -cpu cortex-a53`, against base and cand:
 
 * **The real 1-D loops.** `ffts_init_1d_real` with the inner complex transform replaced by a copy, so that
   `ffts_execute` applies exactly the post-processing loop of the forward transform or the pre-processing loop of the
-  inverse to the input. N = 4…4096 (N = 4 is the only shape of the two-lane block, and no shape of `ab_hash.c` has
-  it), both directions, out of place and in place, six ordinary patterns (uniform, exact small values with signed
+  inverse to the input. `ffts_init_1d_real` makes plans for every even N ≥ 4, with a Bluestein inner transform when
+  N/2 is not a power of two. With n = N/2, the loops run a four-lane block for each of the first ⌊n/4⌋ groups of four
+  outputs, a two-lane block when n mod 4 ≥ 2 and the scalar generic C expression when n is odd. The corpus has the
+  powers of two N = 4…4096 and N = 6, 10, 12, 14, 18, 20, 26, 44, 100 and 1000, which reach every combination: the
+  two-lane block alone (N = 4) or after the four-lane blocks (n mod 4 = 2: N = 12, 20, 44, 100), the scalar after the
+  two-lane block (N = 6, 14) or after the four-lane blocks (n mod 4 = 1: N = 10, 18, 26). No shape of `ab_hash.c`
+  reaches the two-lane block or the scalar. Both directions, out of place and in place, six ordinary patterns (uniform, exact small values with signed
   zeros, sparse ±0, subnormals, infinities, all NaNs with their own payloads) and two NaN-pair sweeps: `groups` puts,
   in 18 executions, a pair of NaNs with their own payloads, quiet or signalling, on every pair of the four input
   words of every output word, so that every addition of every output word meets two different NaNs; `allpairs`
@@ -341,7 +348,7 @@ which must occur once, the copy compiled with the flags of cand's `ffts_static` 
 `libffts.a` in place of its `ffts_real.c.o`. The real loops run under FPCR = 0 on each: the unchanged copy must give
 cand's `.text` and base's lines (`AB.cplant_null`); the operands of the forward's second addition of re swapped
 (`AB.cplant_swap`, a NaN-payload-only defect) and the two-lane block without the reversal of c (`AB.cplant_tail2`,
-N = 4 only) must differ. The shipped source has no plant switch.
+which only the shapes with n mod 4 ≥ 2 run) must differ. The shipped source has no plant switch.
 
 ## Stage H and the deny-list
 

@@ -7,8 +7,9 @@
  *
  * The stage links this program statically against base and cand, as ab/ab_hash.c, runs both with the same arguments
  * and compares the two outputs byte for byte. ab_hash.c reaches these loops only through whole transforms, whose other
- * passes mask most operand orders of NaNs and whose shapes miss some paths of the loops (a real transform of N = 4; a
- * transpose of an odd width with a height that is not a multiple of 8). Here each loop sees chosen inputs directly:
+ * passes mask most operand orders of NaNs and whose shapes miss some paths of the loops (real transforms of N = 4 and
+ * of N that is not a power of two; a transpose of an odd width with a height that is not a multiple of 8). Here each
+ * loop sees chosen inputs directly:
  *   real  ffts_init_1d_real(N, sign) with the inner complex transform (plans[0]->transform) replaced by a copy, so
  *         ffts_execute applies exactly the post-processing loop of the forward transform (sign -1) or the
  *         pre-processing loop of the inverse (sign +1) to the input.
@@ -32,8 +33,8 @@
  * the plan's own pointers come back before ffts_free). The placements (field o=):
  *   real  "0", "4", "16": each user buffer starts that many bytes after its PROT_NONE page, buf, A and B right after
  *         theirs; "e": each user buffer ends at its PROT_NONE page, and buf, A and B end as close to theirs as the
- *         32-byte alignment that the library assumes for them allows (buf 24 bytes before it, 8 for N = 4; A and B
- *         at it, 16 bytes before it for N = 4).
+ *         32-byte alignment that the library assumes for them allows (0, 8, 16 or 24 bytes before it, by N; for a
+ *         power of two N >= 8, buf 24 and A and B 0).
  *   tr    "0/0", "4/4", "8/12": in and out start that many bytes after their PROT_NONE pages; "e": both end at them.
  *
  * Output, one line per configuration:
@@ -46,8 +47,13 @@
  * input buffer changed (out of place), or a byte of its mapping; T a table (A, B) or a byte of its mapping changed;
  * F the FPCR differs after the call from the mode set; W (tr) an output word differs from its definition; "-" none.
  *
- * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 1024, 4096, both signs, the four placements, out of place and in
- * place (one buffer of N + 2 floats; a forward input leaves its last two words +0), with the input patterns
+ * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 1024, 4096 and, with a Bluestein inner transform (ffts_init_1d_real
+ * makes plans for every even N >= 4), N = 6, 10, 12, 14, 18, 20, 26, 44, 100, 1000. With n = N/2, the loops run a
+ * four-lane block for each of the first floor(n/4) groups of four outputs, a two-lane block when n mod 4 >= 2 and a
+ * scalar expression when n is odd: N = 4 runs the two-lane block alone, 6 the two-lane block and the scalar, 10, 18
+ * and 26 the four-lane blocks and the scalar, 14 all three, 12, 20, 44 and 100 the four-lane and two-lane blocks, the
+ * others the four-lane blocks alone. Both signs, the four placements, out of place and in place (one buffer of
+ * N + 2 floats; a forward input leaves its last two words +0), with the input patterns
  *   uni     uniform [-1, 1)                      exact   {+-0, +-0.5, +-1, +-1.5, +-2} (exact cancellations, zero signs)
  *   sparse  95 % +-0 (random sign), 5 % uniform  sub     random subnormals and +-0
  *   inf     +Inf, -Inf and +0 one word in 8 each, uniform otherwise
@@ -55,7 +61,7 @@
  * and two NaN-pair sweeps, each line hashing many executions:
  *   groups    an output word i of either loop reads the four input words G_i = {2i, 2i + 1, N - 2i, N - 2i + 1}
  *             (the forward's x[N] and x[N + 1] are copies of x[0] and x[1]), and the G_i are disjoint for
- *             i = 0 ... N/4. Each of 18 executions puts two NaNs with their own payloads into every G_i at once, at
+ *             i = 0 ... floor(N/4). Each of 18 executions puts two NaNs with their own payloads into every G_i at once, at
  *             one of its six pairs of positions, quiet/quiet, signalling/quiet or quiet/signalling, on a uniform
  *             background. Under FPCR.DN = 0 an addition of two NaNs returns one of them by operand position, so
  *             every addition of every output word meets two different NaNs in some execution, and a swap of its
@@ -347,7 +353,9 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
 
 static void real_all(int mx)
 {
-    static const int Ns[] = { 4, 8, 16, 32, 64, 128, 256, 1024, 4096 };
+    /* the powers of two, and even N whose inner transform is Bluestein's: n = N/2 odd with n mod 4 = 3 (6, 14) and = 1
+     * (10, 18, 26), n mod 4 = 2 after at least one four-lane iteration (12, 20, 44, 100), and 1000 */
+    static const int Ns[] = { 4, 6, 8, 10, 12, 14, 16, 18, 20, 26, 32, 44, 64, 100, 128, 256, 1000, 1024, 4096 };
     size_t a;
     int s;
     for (a = 0; a < sizeof Ns / sizeof Ns[0]; a++) for (s = -1; s <= 1; s += 2) {

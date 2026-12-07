@@ -11,8 +11,8 @@
 # (both builds) and the install smoke test (the library under test) (S6) + the scaffold NEON build, the plan-table
 # dumps, the layout-A spec check and g1_gen/g1_e2e on both NEON builds (S6) + the bionic end to end, -DENABLE_NEON=OFF
 # and default (NEON), and the BTI builds and runs (S7) + AB (A/B identity against the release tag v0.10.0: the
-# public-API corpus and the loop harness, each with its self-test) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the special-value, contraction, allocator, raw-form library and
-# layout-B controls (S8).
+# public-API corpus and the loop harness, each with its self-test) + x86-64 haswell and ARM32 neon-vfpv4 (R) + the
+# special-value, contraction, allocator, raw-form library and layout-B controls (S8).
 H.range         9     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      68    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -177,14 +177,14 @@ AB.ndk_fpcr0    8184  A/B harness lines under FPCR = 0 of the NDK API 37 builds 
 AB.plant_null   788   lines of the self-test subset (complex 1-D N <= 4096 and the complex NaN-pair sweep, FPCR = 0) on cand with its x kernel object assembled again: equal to base
 AB.plant_ulp    128   lines of the self-test subset that differ from base with lane 0 of one x4_f sum one ulp larger
 AB.plant_swap   9     lines of the self-test subset that differ from base with mutant lib02 (x4_f: the operands of one fadd swapped)
-AB.loops_fpcr0  7508  loop harness ab/ab_loops.c under FPCR = 0: the real loops (1048 lines: N = 4...4096, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps) and the transposes (6460 lines): cand byte-identical to base, no line flagged
-AB.loops_fzdn   1048  loop harness lines of the real loops under FPCR = FZ|DN: cand byte-identical to base, no line flagged
-AB.loops_rm     1048  loop harness lines of the real loops under RMode = RM: cand byte-identical to base, no line flagged
-AB.loops_ndk_fpcr0 7508 loop harness lines under FPCR = 0 of the NDK API 37 builds (the harness static against bionic): cand byte-identical to base, no line flagged
+AB.loops_fpcr0  8692  loop harness ab/ab_loops.c under FPCR = 0: the real loops (2232 lines: N = 4...4096 and ten other even N, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps) and the transposes (6460 lines): cand byte-identical to base, no line flagged
+AB.loops_fzdn   2232  loop harness lines of the real loops under FPCR = FZ|DN: cand byte-identical to base, no line flagged
+AB.loops_rm     2232  loop harness lines of the real loops under RMode = RM: cand byte-identical to base, no line flagged
+AB.loops_ndk_fpcr0 8692 loop harness lines under FPCR = 0 of the NDK API 37 builds (the harness static against bionic): cand byte-identical to base, no line flagged
 AB.loops_tr_self 25840 transposes of the loop harness equal to their definition, input and surrounding bytes unchanged (6460 lines in each of base, cand, NDK base, NDK cand)
-AB.cplant_null  1048  loop harness lines of the real loops (FPCR = 0) on cand with ffts_real.c.o compiled again from an unchanged copy (cand's .text): equal to base
-AB.cplant_swap  144   loop harness lines of the real loops that differ from base with the operands of the forward's second addition of re swapped
-AB.cplant_tail2 96    loop harness lines of the real loops that differ from base with the N = 4 block without the reversal of c
+AB.cplant_null  2232  loop harness lines of the real loops (FPCR = 0) on cand with ffts_real.c.o compiled again from an unchanged copy (cand's .text): equal to base
+AB.cplant_swap  336   loop harness lines of the real loops that differ from base with the operands of the forward's second addition of re swapped
+AB.cplant_tail2 640   loop harness lines of the real loops that differ from base with the two-lane block (n = N/2, n mod 4 >= 2) without the reversal of c
 R.allowed       25    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)

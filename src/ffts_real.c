@@ -135,7 +135,10 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
 
 /* out[2i], out[2i + 1] for i = 0 ... N/2 - 1, from x[0 ... N + 1], A[0 ... N - 1] and B[0 ... N - 1]; nothing else is
  * read or written. x is buf in the forward transform (buf[N] and buf[N + 1] set to buf[0] and buf[1]) and the
- * user's input, N/2 + 1 complex, in the inverse. */
+ * user's input, N/2 + 1 complex, in the inverse. ffts_init_1d_real makes plans for every even N >= 4 (its inner
+ * transform of N/2 points is Bluestein's when N/2 is not a power of two), so n = N/2 is any number >= 2: the four-lane
+ * loop covers the first 4*floor(n/4) outputs, the two-lane block the next two when n mod 4 >= 2, and the generic C
+ * expression the last one when n is odd. */
 static void
 ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, int N, int inv)
 {
@@ -161,7 +164,8 @@ ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, i
     }
 
     if (i + 2 <= n) {
-        /* N = 4 (n = 2): the two lanes are the complex outputs i and i + 1, c the elements n - i - 1 and n - i */
+        /* n mod 4 >= 2 (alone for n = 2, 3, after the four-lane loop for n >= 6): the two lanes are the complex
+         * outputs i and i + 1, c the elements n - i - 1 and n - i */
         xc = x + N - 2*i - 2;
         if (!inv) {
             __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", FFTS_REAL_REV2, FFTS_REAL_FWD("2s"))
@@ -173,7 +177,7 @@ ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, i
         i += 2;
     }
 
-    /* not reached: ffts_init_1d_real makes plans for powers of two N >= 4 only, so n is 2 or a multiple of 4 */
+    /* n odd (N = 6, 10, 14, ...): the last output, i = n - 1, in the generic C expression */
     for (; i < n; i++) {
         if (!inv) {
             out[2*i + 0] = x[2*i + 0] * A[2*i + 0] - x[2*i + 1] * A[2*i + 1] +

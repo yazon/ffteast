@@ -132,14 +132,15 @@
 #       the NDK r30 (API 37, the default configure; cand is the build of S7), the harness linked statically against
 #       bionic: clang compiles the C paths and may order the operands of commutative operations otherwise. The loop
 #       harness ab/ab_loops.c, built with each library's definitions and flags, isolates the real 1-D pre- and
-#       post-processing loops (the inner transform replaced by a copy; N = 4...4096, both directions, in place and
-#       out of place, ordinary patterns and NaN-pair sweeps over every pair of inputs of each output word) and the
-#       transposes (w, h = 1...40 and larger shapes, checked word by word against their definition), every buffer
+#       post-processing loops (the inner transform replaced by a copy; the powers of two N = 4...4096 and ten other
+#       even N, which reach the two-lane block and the scalar remainder, both directions, in place and out of place,
+#       ordinary patterns and NaN-pair sweeps over every pair of inputs of each output word) and the transposes (still
+#       generic C; w, h = 1...40 and larger shapes, checked word by word against their definition), every buffer
 #       next to a PROT_NONE page, so an over-read faults: base and cand byte-identical, no line flagged, under
 #       FPCR = 0, FZ|DN and RM (glibc; the transposes FPCR = 0) and FPCR = 0 (NDK); every transpose equal to its
 #       definition in all four libraries. Its self-test: copies of src/ffts_real.c with one exact line replaced
 #       (ABL_PLANTS), compiled with cand's flags into a copy of cand's libffts.a: the unchanged copy (cand's object)
-#       gives base's lines; an operand swap of one addition and the N = 4 block without its lane reversal differ
+#       gives base's lines; an operand swap of one addition and the two-lane block without its lane reversal differ
 #   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
 #       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
 #       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
@@ -624,8 +625,8 @@ AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4
 # transposes, pure moves, under FPCR = 0 only; its self-test: copies of src/ffts_real.c with one exact line replaced
 # (the line must occur once), compiled with the flags of cand's ffts_static target into a copy of cand's libffts.a in
 # place of its ffts_real.c.o (ABL_PLANTS: <name>|<line>|<replacement>; null: no line replaced). swap: the operands of
-# the forward's second addition of re swapped (a NaN-payload-only defect); tail2: the two-lane block of N = 4 without
-# the reversal of c (only N = 4 runs it)
+# the forward's second addition of re swapped (a NaN-payload-only defect); tail2: the two-lane block without the
+# reversal of c (only the shapes with n = N/2, n mod 4 >= 2, run it: N = 4, 6, 12, 14, 20, 44, 100 of the harness)
 ABL_PLANTS='null||
 swap|    "fadd  v24." T ", v24." T ", v28." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \|    "fadd  v24." T ", v28." T ", v24." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \
 tail2|#define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"|#define FFTS_REAL_REV2 "mov   v18.8b, v18.8b\n\t", "mov   v19.8b, v19.8b\n\t"'
@@ -2172,7 +2173,7 @@ if on AB; then
             swap) { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
                   verdict AB.cplant_swap "${nd:--}" "$st" "planted: the forward real loop with the operands of the second addition of re swapped ($nr line of src/ffts_real.c replaced; only a NaN payload under FPCR.DN = 0 can differ; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
             *)    { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
-                  verdict AB.cplant_tail2 "${nd:--}" "$st" "planted: the two-lane block of the real loops (N = 4 only) without the reversal of c ($nr line of src/ffts_real.c replaced; no shape of ab/ab_hash.c reaches it; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
+                  verdict AB.cplant_tail2 "${nd:--}" "$st" "planted: the two-lane block of the real loops (run when n = N/2 has n mod 4 >= 2) without the reversal of c ($nr line of src/ffts_real.c replaced; no shape of ab/ab_hash.c reaches it; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
         esac
     done <<< "$ABL_PLANTS"
     info "AB evaluation: $(since "$t")"
