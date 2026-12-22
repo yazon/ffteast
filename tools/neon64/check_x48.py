@@ -890,7 +890,7 @@ def fs_expect(tag, m32, B, out):
     out += ['%s: %s' % (tag, x) for x in form.findings]
     extra = [t for v, t in B.fused.items() if v not in form.fused]
     if extra:
-        out.append('%s: %d fused value(s) that are not one of a twiddle product in the fused form, first: %s' % (
+        out.append('%s: %d fused value(s) that the fused form does not have (operand order included), first: %s' % (
             tag, len(extra), extra[0]))
     return len(form.fused)
 

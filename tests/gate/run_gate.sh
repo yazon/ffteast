@@ -2352,13 +2352,15 @@ if on S6; then
     n=$(sed -nE 's/^checked=([0-9]+) .*/\1/p' <<< "$r")
     verdict S6.fx.bound "${n:--}" "$st" "fx: numeric error bound as in S6.bound: $r"
     gate_cmp S6.fx.ip "fx: in place == out of place, the four kinds (N <= 16, Bluestein, real 1-D, complex 2-D)" "$WORK/res/fx_s.txt" "$WORK/res/fx_s.txt" $IPPAIR
-    # the fused kernels took effect: the runs whose transform has at least one x pass give other results than the library
-    # under test, those of N <= 16 the same
+    # the fused kernels took effect: a pinned number of runs differs from the library under test (a transform with an x
+    # pass can still give the same words for some inputs), and none of N <= 16, which has no x pass. A run missing on one
+    # side would count as different, so both sides must be complete
+    rd=0; runs_done kern_s $KIND_OOP > /dev/null || rd=1; runs_done fx_s $KIND_OOP > /dev/null || rd=1
     r=$(cmph "$WORK/res/kern_s.txt" "$WORK/res/fx_s.txt" c1d bluestein c2d c3d r1d r2d 2>&1 || true)
     a=$(sed -nE 's|^([0-9]+)/([0-9]+) identical.*|\1 \2|p' <<< "$r"); read -r a b <<< "${a:-0 0}"
     s=0; rs=$(cmph "$WORK/res/kern_s.txt" "$WORK/res/fx_s.txt" c1d_small 2>&1) || s=$?
     check S6.fx.differs "$((b - a))" "fx against the library under test: $((b - a)) of $b out-of-place runs differ; complex 1-D N <= 16, which calls no x kernel: ${rs%%;*}" \
-        bash -c "[ $((b - a)) -gt 0 ] && [ $s = 0 ]"
+        bash -c "[ $((b - a)) -gt 0 ] && [ $s = 0 ] && [ $rd = 0 ]"
     # the exact symmetries (e2e/symmetry.c): the identities that the rounding of the fused form must keep, on fx; on the
     # library under test all seven hold
     r=$(sym_bad "$WORK/res/x/sym_kern.txt"); n=$(awk '/^SYM / { sub(/.* of /, ""); t += $0 } END { print t + 0 }' "$WORK/res/x/sym_kern.txt" 2> /dev/null || true)

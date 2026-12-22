@@ -390,7 +390,7 @@ int main(int argc, char **argv)
                 nform[k]++; fdiff[k] += memcmp(ref, o32, 4 * nw) != 0;
                 memcpy(o32, ref, 4 * nw);
 #endif
-                int ck[2], nck = 0;                   /* the checks of this configuration */
+                int ck[2], nck = 0;                    /* the checks of this configuration */
                 if (!s5) ck[nck++] = special ? CK_FZDN : CK_S4;
                 else if (special) { ck[nck++] = CK_FZDN; ck[nck++] = CK_DN0; }
                 else if (pat == 4 || pat == 5 || pat == 7) ck[nck++] = CK_RM;

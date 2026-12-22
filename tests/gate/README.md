@@ -315,12 +315,14 @@ generator. Everything that is not a twiddle sum of x4, x8 and x8_t is still tied
 **The criteria.** S1: the source against its pinned sha256 (`FUSED_SHA`) and against the one that `regen.sh --fused`
 writes; `check_x48.py --mode final-state --form fused`, which derives the fused expressions itself from the ARM32
 source; the `.text` pin. S2: `static_check_x48.py --form fused` on three objects; the exact number of `fmla` and `fmls`
-of each function, 56 in the library, all in the x object; the Armv8.0-A vocabulary. S3: port, chain, iso of each x kernel
-and ref, as for the plain form (iso of e and o alone would repeat the plain criteria). S4: the three base offsets, both
-memory layouts, the canary. S5 (full tier): the three checks of the special-value mode; the special-value runs end to
+of each function, 56 in the library, all in the x object; the Armv8.0-A vocabulary. S3: port, chain and iso of each x
+kernel, as for the plain form (iso of e and o alone would repeat the plain criteria); ref replays the model that recorded
+the references, so it only shows that they are read and replayed consistently. S4: the three base offsets, both memory
+layouts, the canary. S5 (full tier): the three checks of the special-value mode; the special-value runs end to
 end, fx = fxm, under FPCR = 0 (NaNs canonicalised) and FZ\|DN. S6: fx = fxm run by run for every kind but the
 unsupported in-place pow2 N ≥ 32; shared = static; the numeric error bound; in place = out of place; fx differs from the
-library under test where an x kernel runs, and only there; the symmetries (below); in the full tier the offset replays,
+library under test in the pinned number of runs (some inputs give the same words in both forms), and in none of complex
+1-D N ≤ 16, which calls no x kernel; the symmetries (below); in the full tier the offset replays,
 and `g1_gen` and `g1_e2e`, which record the kernel calls of fx itself and must give the re-recorded references. The
 plan-table dump is not repeated: the C code and its definitions are those of the library under test.
 
@@ -336,8 +338,8 @@ data in every sum; it does not keep `rot`, and the criterion reports how often t
 like the others (C with `--form fused`, S2 with exactly 56 fused operations, S3 on the re-recorded references) against
 `mutants/fused_verdicts.txt`: the wrong product rounded, `fmla` and `fmls` exchanged, one pair left unfused, one reader
 of a negated sum not changed, one lane one ulp larger, a fused operation too many, an equivalent rewrite and the null
-control. The wrong product and the unchanged reader pass the static scan, because the counts stay the same: the symbolic
-checker and the comparisons see them. Further controls:
+control. The wrong product and the unchanged reader pass the static scan, because the counts stay the same (`round04`
+does not, because of its `fneg`): the symbolic checker and the comparisons see them. Further controls:
 
 * `S8.fx.forms`: the checks of each form refuse the kernels of the other;
 * `S8.fx.pins`: one byte changed in the fused source and in a re-recorded file;

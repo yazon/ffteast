@@ -350,7 +350,7 @@ def main(argv):
     try:
         muts = parse_table(argv[2])
         if cmd == 'check' and len(argv) == 3:
-            print('%s: %d entries (%s)' % (os.path.basename(argv[2]), len(muts),', '.join('%s %d' % (k, sum(1 for m in muts.values() if m['kind'] == k)) for k in KINDS)))
+            print('%s: %d entries (%s)' % (os.path.basename(argv[2]), len(muts), ', '.join('%s %d' % (k, sum(1 for m in muts.values() if m['kind'] == k)) for k in KINDS)))
             return 0
         if cmd == 'list' and len(argv) == 4 and argv[3] in ('quick', 'full'):
             for n, m in muts.items():
@@ -376,7 +376,7 @@ def main(argv):
                 m = muts[n]
                 v = verdicts(argv[4], n, m, fused_ops)
                 if opts:
-                    print(('%-6s %s'% (n, ' '.join('%-14s' % x for x in v))).rstrip())
+                    print(('%-6s %s' % (n, ' '.join('%-14s' % x for x in v))).rstrip())
                     continue
                 prob = rule_problems(m, v)
                 ok = v == pins[n] and prob is None
