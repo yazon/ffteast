@@ -34,23 +34,48 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """gen_x48.py -- A32 -> A64 mapping of the Q-only combine kernels neon_static_x4, neon_static_x8 and
-neon_static_x8_t (src/neon_static.s:817-1224@b22d839), both `.if \\forward` expansions, under the register
-image A32 q0-q7 -> v0-v7, q8-q15 -> v16-v23: every Q operation 1:1 as .4s, no callee-saved register.
+neon_static_x8_t (src/neon_static.s:817-1224@b22d839), both `.if \\forward` expansions. Every Q operation becomes one
+.4s operation with the same operand order; no callee-saved register, no frame.
+
+Two stages:
+  1. The 1:1 lowering of all six functions, in the A32 order, under the register image q0-q7 -> v0-v7,
+     q8-q15 -> v16-v23. It is the final form of x4.
+  2. The loop bodies of x8 and x8_t (loop_body):
+     a. SSA form: every vector result gets its own number; a body that reads a vector register before it writes it is
+        refused, so no vector value crosses an iteration.
+     b. The A32 code has 16 Q registers and stores two register pairs into its output rows 1 and 3, to reload them
+        later. The readers of each reload get the spilled pair, and the two stores and the two reloads are dropped. The
+        row may not be named between a spill and its reload.
+     c. The body is put into a fixed order, X8_ORDER (A32 line numbers). The stage refuses a table that is not a
+        permutation of the body, or that moves an instruction above one it depends on: a vector value, the flags, or a
+        GPR that both name (so any two accesses through one base register, and its updates, keep their A32 order). It
+        assumes that different base registers address different rows, which are the preconditions that
+        check_x48.py --mode final-state states and works with.
+     d. v0-v7 and v16-v31 are allocated deterministically: the two registers of an LD1, ST1 or ST2 are consecutive.
+     The prologue, b.ne and the epilogue stay as stage 1 wrote them.
+--one-to-one stops after stage 1: x8 and x8_t in the A32 order with the spills, which the trace mode proves.
 
 Outputs (--out DIR):
   x48.S              commented A64 file with the six functions <prefix>_x4_f/_i, <prefix>_x8_f/_i, <prefix>_x8_t_f/_i
                      in the neon64_asm.h form: licence header (SPDX, copyright, the upstream BSD notice of
                      src/neon_static.s copied verbatim), a generated-by line, #include "neon64_asm.h", .arch armv8-a,
                      ffts_a64_func / ffts_a64_endfunc around each function (the macros add .hidden, the BTI landing
-                     pad and the property notes); every A64 line carries "// <A32 line>: <A32 text>"
+                     pad and the property notes); every A64 line carries "// <A32 line>: <A32 text>", and an A32
+                     instruction without A64 code is a comment line that says why
   mapping_rows.md    one table row per non-blank source line 817-1224 (both .if branches)
   counts.md          static counts per kernel and block, executed counts per iteration and per call, histograms
   forms.json         the distinct A32 forms (mnemonic shape) with one representative line each
 The generator then runs the independent symbolic checker (check_x48.py, own A32 and A64 front ends) on the emitted
-file and fails if it reports anything (regeneration is checked for equality and by --check-asm).
+file and fails if it reports anything (regeneration is checked for equality and by --check-asm): the final-state mode
+on the six functions and the trace mode on x4; with --one-to-one the trace mode on the six functions.
 
 Options:
   --prefix P         symbol prefix (default neon_static, i.e. the upstream names of src/neon.h)
+  --one-to-one       stage 1 only: every function in the A32 order under the register image, the x8 and x8_t spills
+                     included
+  --order FILE       x8 and x8_t in the order of FILE (A32 lines of the x8 forward body, separated by blanks or
+                     newlines) instead of X8_ORDER
+The next two need --one-to-one:
   --split-lists      lower every two-register list through the fallback used when a list spans q7/q8 (v7/v16 are
                      not consecutive mod 32): LDP/STP Q for vld1/vst1, two MOVs to v24/v25 + ST2 for vst2. No list of
                      the source needs it; the option exists so that the fallback path is assembled, checked and run.
@@ -59,9 +84,9 @@ Options:
                      FILE must be in the neon64_asm.h form; the checker runs it through <cpp> -E -P -I <include-dir>
   --include-dir DIR  directory of neon64_asm.h and ffts_asm_offsets.h (default: the directory of --src)
   --cpp CMD          the C preprocessor driver (default gcc)
-usage: gen_x48.py --src src/neon_static.s --out DIR [--prefix P] [--split-lists] [--image dp5|identity]
-                  [--include-dir DIR] [--cpp CMD]
-       gen_x48.py --src src/neon_static.s --check-asm FILE [--prefix P] [--include-dir DIR] [--cpp CMD]
+usage: gen_x48.py --src src/neon_static.s --out DIR [--prefix P] [--order FILE] [--include-dir DIR] [--cpp CMD]
+       gen_x48.py --src src/neon_static.s --out DIR --one-to-one [--split-lists] [--image dp5|identity] [...]
+       gen_x48.py --src src/neon_static.s --check-asm FILE [--one-to-one] [--prefix P] [--include-dir DIR] [--cpp CMD]
 """
 import argparse, collections, hashlib, json, os, re, sys
 
@@ -231,23 +256,183 @@ def generate(src, image='dp5', split=False):
     return res, low
 
 
+# ------------------------------------------------------------------ stage 2: the loop bodies of x8 and x8_t
+# The order of the loop body, as A32 lines of the forward expansion of neon_static_x8 without its four spill
+# instructions. The k-th instruction of the inverse expansion and of both x8_t expansions follows the k-th of this one.
+X8_ORDER = (
+    924, 926, 928, 937, 955, 930, 956, 927, 941, 929, 994, 934, 1002, 933, 925, 931, 932, 935, 1000, 936, 960, 938,
+    940, 971, 939, 957, 958, 961, 968, 967, 965, 966, 964, 942, 969, 943, 962, 973, 946, 945, 948, 947, 970, 972,
+    1012, 1011, 1010, 1008, 1017, 1013, 1016, 975, 974, 1015, 976, 977, 978, 980, 981, 979, 1019, 1018, 1022, 1021,
+    986, 983, 987, 984, 982, 993, 1024, 996, 1001, 1004, 1023, 992, 1025, 1009, 1026, 1029, 1014, 1039, 1037, 1028,
+    1032, 1041, 1031, 1047, 1051, 1038, 1045, 1052)
+POOL = tuple(range(0, 8)) + tuple(range(16, 32))      # the caller-saved V registers
+DEFS = {'fadd': 1, 'fsub': 1, 'fmul': 1, 'ld1': 2, 'st1': 0, 'st2': 0, 'subs': 0}      # vector results, first in the text
+LISTS = ('ld1', 'st1', 'st2')
+RE_V = re.compile(r'\bv\d+\b')
+
+
+class Op:
+    """one instruction of a loop body: vals = the values of its V operands in text order, the first ndef of them its
+    results"""
+    def __init__(self, ent, first_value, cur):
+        if len(ent['a64']) != 1 or ent['a64'][0].split()[0] not in DEFS:
+            raise SystemExit('line %d: not one instruction of the loop-body vocabulary: %s' % (ent['line'], ent['a64']))
+        self.ent, self.line, self.text = ent, ent['line'], ent['a64'][0]
+        self.mn = self.text.split()[0]
+        self.ndef = DEFS[self.mn]
+        regs = RE_V.findall(self.text)
+        for r in regs[self.ndef:]:
+            if r not in cur:
+                raise SystemExit('line %d: %s reads a vector value of the iteration before' % (self.line, self.text))
+        self.vals = list(range(first_value, first_value + self.ndef)) + [cur[r] for r in regs[self.ndef:]]
+        cur.update(zip(regs[:self.ndef], self.vals))
+        self.gprs = set(re.findall(r'\bx\d+\b', self.text))
+        self.post = self.mn in LISTS and not self.text.endswith(']')
+        self.flags = self.mn == 'subs'
+
+    defs = property(lambda self: self.vals[:self.ndef])
+    uses = property(lambda self: self.vals[self.ndef:])
+
+    def emit(self, reg):
+        it = iter(self.vals)
+        return RE_V.sub(lambda m: 'v%d' % reg[next(it)], self.text)
+
+
+def ssa(ents):
+    ops, cur, n = [], {}, 0
+    for e in ents:
+        ops.append(Op(e, n, cur))
+        n += ops[-1].ndef
+    return ops
+
+
+def forward_spills(ops, name):
+    """drops the two spills and their reloads; the readers of a reload get the spilled values. Returns (the remaining
+    instructions, the entries of the four dropped ones with the reason as their note)"""
+    dropped, gone = [], set()
+    for i, s in enumerate(ops):
+        if s.mn != 'st1' or s.post:
+            continue
+        row = next(iter(s.gprs))
+        r = next((o for o in ops[i + 1:] if row in o.gprs), None)
+        if r is None or r.mn != 'ld1' or r.post:
+            raise SystemExit('%s: the store of line %d is not followed by its reload' % (name, s.line))
+        fwd = dict(zip(r.vals, s.vals))
+        for o in ops:
+            o.vals = [fwd.get(v, v) if o is not r else v for v in o.vals]
+        gone |= {id(s), id(r)}
+        for o, why in ((s, 'the pair stays in registers up to the readers of its reload, line %d' % r.line),
+                       (r, 'its readers use the pair of line %d, kept in registers' % s.line)):
+            dropped.append(dict(o.ent, a64=[], c64=[], note='no A64 code: ' + why))
+    if len(dropped) != 4:
+        raise SystemExit('%s: %d spill instructions in the loop body, 4 expected' % (name, len(dropped)))
+    return [o for o in ops if id(o) not in gone], sorted(dropped, key=lambda e: e['line'])
+
+
+def reorder(ops, order, name):
+    """the instructions in the given order (A32 lines); refuses a table that is not a permutation of them or that breaks
+    a dependency"""
+    lines, count = {o.line: o for o in ops}, collections.Counter(order)
+    bad = ['%s %s' % (what, ' '.join(map(str, ls))) for what, ls in (
+        ('missing', sorted(set(lines) - set(count))), ('not in the body', sorted(set(count) - set(lines))),
+        ('twice', sorted(ln for ln, c in count.items() if c > 1))) if ls]
+    if bad:
+        raise SystemExit('%s: the order is not a permutation of the loop body: %s' % (name, '; '.join(bad)))
+    at = {ln: i for i, ln in enumerate(order)}
+    for i, a in enumerate(ops):
+        for b in ops[i + 1:]:
+            why = (['a vector value'] if set(a.defs) & set(b.uses) else []) + (['the flags'] if a.flags and b.flags else []) \
+                + sorted(a.gprs & b.gprs)
+            if why and at[a.line] > at[b.line]:
+                raise SystemExit('%s: the order breaks a dependency: line %d before line %d, which it depends on (%s)' % (
+                    name, b.line, a.line, ', '.join(why)))
+    return [lines[ln] for ln in order]
+
+
+def allocate(ops, name):
+    """{value: register}. Values are served by their first definition, pairs before single values: a pair gets the lowest
+    free even register and the next one, both from the first definition to the last use of either; a single value a free
+    register whose pair partner is taken, if there is one, so that pairs stay free, and the lowest of these. A register
+    is free again for the instruction that reads its last value."""
+    start, end, pair = {}, {}, {}
+    for i, o in enumerate(ops):
+        start.update((v, i) for v in o.defs)
+        end.update((v, i) for v in o.vals)
+        if o.mn in LISTS:
+            for v in o.vals:
+                if pair.setdefault(v, tuple(o.vals)) != tuple(o.vals):
+                    raise SystemExit('%s: line %d: a value of two register lists' % (name, o.line))
+    if any(start[v] == end[v] for v in start):
+        raise SystemExit('%s: a value that nothing reads' % name)
+    groups = dict.fromkeys(pair.get(v, (v,)) for v in sorted(start, key=start.get))
+    items = sorted(((min(start[v] for v in g), max(end[v] for v in g), g) for g in groups), key=lambda t: (t[0], -len(t[2])))
+    busy, reg = {r: [] for r in POOL}, {}
+    for s, e, g in items:
+        free = [r for r in POOL if all(e <= a or b <= s for a, b in busy[r])]
+        if len(g) == 2:
+            free = [r for r in free if r % 2 == 0 and r + 1 in free]
+        else:
+            free = sorted(free, key=lambda r: (r ^ 1 in free, r))
+        if not free:
+            raise SystemExit('%s: out of vector registers at line %d' % (name, ops[s].line))
+        for k, v in enumerate(g):
+            reg[v] = free[0] + k
+            busy[free[0] + k].append((s, e))
+    return reg
+
+
+def loop_body(res, order):
+    """stage 2 on the entries of generate(): x8 and x8_t, both directions; the four dropped spill instructions come first
+    in the loop"""
+    first = None                                  # the A32 lines of the x8 forward body, in the A32 order
+    for k, fw in (('x8', 1), ('x8', 0), ('x8_t', 1), ('x8_t', 0)):
+        ents, name = res[k, fw], 'neon_static_%s_%s' % (k, 'f' if fw else 'i')
+        a = next(i for i, e in enumerate(ents) if e['kind'] == 'label') + 1
+        b = next(i for i, e in enumerate(ents) if e['kind'] == 'insn' and e['a32'].startswith('bne'))
+        body = [e['line'] for e in ents[a:b]]
+        first = first or body
+        to = dict(zip(first, body))
+        ops, dropped = forward_spills(ssa(ents[a:b]), name)
+        ops = reorder(ops, [to.get(ln, ln) for ln in order], name)
+        reg = allocate(ops, name)
+        new = []
+        for o in ops:
+            if o.mn in LISTS:
+                note = 'list v%d,v%d consecutive' % tuple(reg[v] for v in o.vals)
+                if o.mn == 'st2':
+                    note += '; split -> interleaved (only x8_t)'
+            elif o.ndef:
+                note = 'same operation and operand order; registers allocated'
+            else:
+                note = o.ent['note']
+            new.append(dict(o.ent, a64=[o.emit(reg)], note=note))
+        res[k, fw] = ents[:a] + dropped + new + ents[b:]
+
+
 LICENCE_RE = re.compile(r'^/\*.*?\*/', re.S)
 NEW_COPYRIGHT = 'Copyright (c) 2025–2026 Wojciech Czaplejewicz'
 
 
-def emit_S(src_text, res, prefix, image, split, src_sha):
+def emit_S(src_text, res, prefix, image, split, src_sha, one_to_one):
     lic = LICENCE_RE.match(src_text)
     if not lic:
         raise SystemExit('gen_x48: no licence notice at the top of --src')
     S = ['// SPDX-License-Identifier: BSD-3-Clause', '// ' + NEW_COPYRIGHT, lic.group(0),
          '// generated by tools/neon64/gen_x48.py from src/neon_static.s; do not edit']
     S += ['// AArch64 (A64 AdvSIMD) port of neon_static_x4, neon_static_x8 and neon_static_x8_t.',
-          '// Source: src/neon_static.s:817-1224 (b22d839, sha256 %s); regenerate, then run --check-asm.' % src_sha[:16],
-          '// Register image: A32 q0-q7 -> v0-v7, q8-q15 -> v16-v23; every A32 Q operation is one A64 .4s'
-          if image == 'dp5' else '// NEGATIVE CONTROL image q n -> v n: writes callee-saved v8-v15. NOT A PORT.',
-          '// operation with the same operand order; no fused arithmetic. AAPCS64: only x0-x8, x12 and v0-v7, v16-v23',
-          '// are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.',
-          '// Every A64 line carries "// <line>: <A32 source text>" of src/neon_static.s@b22d839.',
+          '// Source: src/neon_static.s:817-1224 (b22d839, sha256 %s); regenerate, then run --check-asm.' % src_sha[:16]]
+    if one_to_one:
+        S += ['// Register image: A32 q0-q7 -> v0-v7, q8-q15 -> v16-v23; every A32 Q operation is one A64 .4s'
+              if image == 'dp5' else '// NEGATIVE CONTROL image q n -> v n: writes callee-saved v8-v15. NOT A PORT.',
+              '// operation with the same operand order; no fused arithmetic. AAPCS64: only x0-x8, x12 and v0-v7, v16-v23',
+              '// are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.']
+    else:
+        S += ['// Every A32 Q operation is one A64 .4s operation with the same operand order; no fused arithmetic.',
+              '// x4: the A32 order, register image q0-q7 -> v0-v7, q8-q15 -> v16-v23. x8 and x8_t: the loop body follows a',
+              '// fixed order (X8_ORDER of the generator), the two register pairs that the A32 code spills into its output',
+              '// rows stay in registers, and v0-v7, v16-v31 are allocated anew. AAPCS64: only x0-x8, x12 and v0-v7, v16-v31',
+              '// are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.']
+    S += ['// Every A64 line carries "// <line>: <A32 source text>" of src/neon_static.s@b22d839.',
           ('// --split-lists: every register list goes through the q7/q8 fallback (LDP/STP, MOV+ST2). PROBE ONLY.'
            if split else '// No register list of the source spans q7/q8, so every list maps to one LD1/ST1/ST2.'),
           '', '#include "neon64_asm.h"', '\t.arch armv8-a', '\t.text', '']
@@ -261,6 +446,12 @@ def emit_S(src_text, res, prefix, image, split, src_sha):
            'x8_t': ('void %s(float *data, size_t N, const float *ws)',
                     'as x8 with n = N, called once, last; the 8 final stores interleave (ST2), the spills stay split (ST1)',
                     'reads ws[0,3N/4); writes data[0,2N) as interleaved complex; clobbers x0-x8, x12, v0-v7, v16-v23')}
+    if not one_to_one:
+        sig['x8'] = (*sig['x8'][:2], 'reads ws[0,3n/4); writes data[0,2n), each word once; no spill, no carried vector '
+                     'register; clobbers x0-x8, x12, v0-v7, v16-v31')
+        sig['x8_t'] = (sig['x8_t'][0], 'as x8 with n = N, called once, last; its 8 stores interleave (ST2)',
+                       'reads ws[0,3N/4); writes data[0,2N) as interleaved complex, each word once; no spill, no carried '
+                       'vector register; clobbers x0-x8, x12, v0-v7, v16-v31')
     for k, a, b in KERNELS:
         for fw in (1, 0):
             name = '%s_%s_%s' % (prefix, k, 'f' if fw else 'i')
@@ -292,7 +483,7 @@ def emit_rows(src, res, image):
         for e in ents:
             by.setdefault(e['line'], e)
     I = image_fn(image)
-    rows = ['| L | A32 (`src/neon_static.s@b22d839`) | A64 (register image) | ISA A32 → A64 | Notes |', '|---|---|---|---|---|']
+    rows = ['| L | A32 (`src/neon_static.s@b22d839`) | A64 | ISA A32 → A64 | Notes |', '|---|---|---|---|---|']
     cur = None
     for ln in range(FIRST, LAST + 1):
         raw = src[ln - 1].rstrip()
@@ -438,33 +629,51 @@ def forms(res):
     return list(seen.values())
 
 
+def check_form(a, path):
+    """the symbolic checks of the form the options select, on a file: prints the reports, returns the findings"""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_x48
+    env = dict(include_dir=a.include_dir or os.path.dirname(os.path.abspath(a.src)), cpp=a.cpp)
+    if a.one_to_one:
+        f = check_x48.check(a.src, path, a.prefix, **env)
+        check_x48.report(f, path, a.prefix)
+        return f
+    f, details = check_x48.check_final(a.src, path, a.prefix, **env)
+    check_x48.report_final(f, details, path, a.prefix)
+    f4 = check_x48.check(a.src, path, a.prefix, kernels=('x4',), **env)
+    check_x48.report(f4, path, a.prefix, ('x4',))
+    return f + f4
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--src', required=True)
     ap.add_argument('--out')
     ap.add_argument('--prefix', default='neon_static')
+    ap.add_argument('--one-to-one', action='store_true', help='every function in the A32 order, x8/x8_t with the spills')
+    ap.add_argument('--order', help='file with the order of the x8 and x8_t loop bodies (default X8_ORDER)')
     ap.add_argument('--split-lists', action='store_true')
     ap.add_argument('--image', default='dp5', choices=('dp5', 'identity'))
     ap.add_argument('--check-asm')
     ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: that of --src)')
     ap.add_argument('--cpp', default='gcc', help='C preprocessor driver of the checker (default gcc)')
     a = ap.parse_args()
-    here = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, here)
-    import check_x48
-    inc = a.include_dir or os.path.dirname(os.path.abspath(a.src))
     if a.check_asm:
-        f = check_x48.check(a.src, a.check_asm, a.prefix, include_dir=inc, cpp=a.cpp)
-        check_x48.report(f, a.check_asm, a.prefix)
-        sys.exit(1 if f else 0)
+        sys.exit(1 if check_form(a, a.check_asm) else 0)
     if not a.out:
         ap.error('--out or --check-asm required')
+    if (a.split_lists or a.image != 'dp5') and not a.one_to_one:
+        ap.error('--split-lists and --image need --one-to-one')
+    if a.order and a.one_to_one:
+        ap.error('--order and --one-to-one exclude each other')
     text = open(a.src).read()
     src = text.split('\n')
     sha = hashlib.sha256(text.encode()).hexdigest()
     res, low = generate(src, a.image, a.split_lists)
+    if not a.one_to_one:
+        loop_body(res, [int(x) for x in open(a.order).read().split()] if a.order else X8_ORDER)
     os.makedirs(a.out, exist_ok=True)
-    S = emit_S(text, res, a.prefix, a.image, a.split_lists, sha)
+    S = emit_S(text, res, a.prefix, a.image, a.split_lists, sha, a.one_to_one)
     path = os.path.join(a.out, 'x48.S')
     open(path, 'w', encoding='utf-8').write(S)
     open(os.path.join(a.out, 'mapping_rows.md'), 'w').write(emit_rows(src, res, a.image))
@@ -475,9 +684,7 @@ def main():
     n64 = sum(count_ins(res[k, fw])[1] for k, _, _ in KERNELS for fw in (1, 0))
     print('gen_x48: %d A32 -> %d A64 instructions (6 functions), %d distinct forms, fallback lists: %d, image %s%s' % (
         n32, n64, len(forms(res)), len(set(low.fallbacks)), a.image, ', split-lists' if a.split_lists else ''))
-    f = check_x48.check(a.src, path, a.prefix, include_dir=inc, cpp=a.cpp)
-    check_x48.report(f, path, a.prefix)
-    if f and a.image == 'dp5':
+    if check_form(a, path) and a.image == 'dp5':
         sys.exit('check-asm of the emitted .S failed')
 
 

@@ -14,12 +14,12 @@ generator plus regeneration. The generated files are committed as `src/neon64_st
 | File | What it does |
 |---|---|
 | `gen_dsplit.py` | Generator of the e and o kernels (`--func e\|o`, `src/neon_static.s:36-420` and `:422-815`). "D-split" mapping: every A32 D register value lives in its own A64 V register, used as `.2s`; a Q operation becomes two `.2s` operations; `vswp`/`vorr` become renames; `vtrn.32` becomes `trn1`/`trn2`. The loops EE, OO and EE2 then run four leaves per iteration (below). Writes `<f>_dsplit.S` plus mapping rows, statistics and executed-instruction counts. An internal self-check compares the two-leaf code (the tails, seams, prologue and epilogue) with the A32 source symbolically. Its `--check-asm FILE` mode checks the two-leaf D-split form only (store streams, vector-load footprints, GPR effects, branch conditions and plan fields against the A32 source; `.2s` only, one loop per A32 loop): it refuses the committed four-leaf kernels, which `check_eo.py` proves. |
-| `gen_x48.py` | Generator of the x4, x8 and x8_t kernels (`src/neon_static.s:817-1224`). Register image A32 `q0`–`q7` → `v0`–`v7`, `q8`–`q15` → `v16`–`v23`; every Q operation is one `.4s` operation with the same operand order; no callee-saved register, no frame. Writes `x48.S` plus mapping rows, counts and the list of A32 forms. Its `--check-asm FILE` mode calls `check_x48.py`. |
-| `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator). Default trace mode: memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. `--mode final-state`: the final content of every output word and the final ABI state, under stated preconditions (below). |
+| `gen_x48.py` | Generator of the x4, x8 and x8_t kernels (`src/neon_static.s:817-1224`). Every Q operation is one `.4s` operation with the same operand order; no callee-saved register, no frame. x4 keeps the A32 order and the register image `q0`–`q7` → `v0`–`v7`, `q8`–`q15` → `v16`–`v23`. The loop bodies of x8 and x8_t have an order, no spills and a register allocation of their own (below); `--one-to-one` writes them in the A32 form too. Writes `x48.S` plus mapping rows, counts and the list of A32 forms, and runs the checks of `check_x48.py` on it; `--check-asm FILE` runs only the checks. |
+| `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator). Default trace mode: memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. `--mode final-state`: the final content of every output word and the final ABI state, under stated preconditions (below). `--kernels x4,x8,x8_t` selects the kernels. The checks of the committed x kernels (`regen.sh`, gate stage S1) are the final-state mode on all six functions and the trace mode on x4, which keeps the A32 access order. |
 | `check_eo.py` | Independent final-state checker of the e and o kernels (`--func e\|o`), with its own A32 and A64 front ends (it imports nothing from `gen_dsplit.py`). It proves, for an enumeration of plans, that every output word ends with the A32 source's expression and that the ABI state is intact, under stated preconditions (below). It accepts other loop shapes, store orders and lane layouts (`.4s`, `.2d` element moves) than the D-split mapping, and it is the checker of the committed e and o kernels (`regen.sh`, gate stage S1). |
 | `static_check_eo.py` | Static scan of an assembled e/o object (`objdump -d --no-show-raw-insn` text): no fused FP op, no system-register access, no `x18`; the plan pointer `x0` neither written nor copied; callee-saved `d8`–`d15` saved before the first write, and the last write of each is its reload; SP adjusted in multiples of 16, or only by −N and +N (`sp=N`); the exact set of plan fields loaded by `ldr`/`ldp [x0, #imm]`, and no other access through `x0` (`expect=`); the four-leaf vocabulary (`fourleaf`): FP instructions on `.2s` or `.4s` vectors only (no scalar or by-element operand, no `.2d` or other arrangement), no permute other than `trn1`/`trn2`/`zip1`/`zip2` and `dup vN.2d, vM.d[i]`, and no other vector arrangement than `.2s` and `.4s`. With `obj=FILE` also the object: every global symbol `FUNC GLOBAL HIDDEN` with a size, `.note.GNU-stack` present, no relocations in `.text`, and a `bti c` landing pad as the first instruction of every function exactly when the object carries the BTI property note. |
-| `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only `v0`–`v7`, `v16`–`v23`, `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. |
-| `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs the checkers on the written files (`check_eo.py` for e and o, `check_x48.py` for x). The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
+| `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only `v0`–`v7` and `v16`–`v23` (x4, its 1:1 image) or `v16`–`v31` (x8, x8_t), `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. |
+| `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs the checkers on the written files (`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode on the six functions and its trace mode on x4). The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
 
 All Python tools run with `python3` (standard library only); the checkers also need a C preprocessor driver
 (`--cpp`, default `gcc`), and the static scans need the AArch64 binutils (`aarch64-linux-gnu-objdump`, `-readelf`).
@@ -40,8 +40,17 @@ Both generators emit the form that `src/neon64_asm.h` defines:
 
 The checkers accept only this form. They reject a file without `#include "neon64_asm.h"`, with its own
 `.global`/`.type`/`.size`/`.hidden` or `.note.GNU-stack`, with literal plan offsets, or without exactly one
-`ffts_a64_func`/`ffts_a64_endfunc` pair per function. They then run the file through `<cpp> -E -P -I <include-dir>`
-and walk each function from `ffts_a64_func <name>` to `ffts_a64_endfunc <name>`.
+`ffts_a64_func`/`ffts_a64_endfunc` pair per function. They then run the file through `<cpp> -E -P -I <include-dir>`,
+with the predefined macros of the AArch64 target in the place of the driver's own, and walk each function from
+`ffts_a64_func <name>` to `ffts_a64_endfunc <name>`.
+
+The walk must see every instruction that the assembler sees. So `check_eo.py` and `check_x48.py` (both modes) also
+refuse any statement that could hide, repeat, insert or rename instructions:
+
+* a preprocessor line other than `#include "neon64_asm.h"`;
+* inside a function, a directive other than an alignment (`.if`, `.rept`, `.inst`, …) or a second statement on a line;
+* outside the functions, anything but `.arch armv8-a`, `.text` and the `.equ` lines of e and o, so any `.macro`;
+* in the text of `neon64_asm.h`, anything but its two macros and their symbol directives.
 
 ## Four leaves per iteration in the e and o kernels
 
@@ -78,14 +87,39 @@ written before they are read again. In place for power-of-two N ≥ 32, which th
 loads read iteration k+1's input before iteration k's stores, so that unsupported output differs from the two-leaf
 kernels'.
 
+## The loop bodies of x8 and x8_t
+
+`gen_x48.py` lowers all six functions 1:1 first: the A32 order, the register image above. That is the final form of x4.
+A second stage then rewrites the loop bodies of x8 and x8_t; their prologue, `b.ne` and epilogue stay.
+
+* **No spills.** The A32 code has 16 Q registers. It stores two register pairs into rows 1 and 3 of its own output
+  (`src/neon_static.s:959` and `:963`, `:1126` and `:1130` in x8_t) and reloads them later. The stage puts the vector
+  instructions into SSA form, gives the readers of each reload the spilled pair and drops the two stores and the two
+  reloads. A comment line at the loop head stands for each of the four. The body has 92 instead of 96 instructions, and
+  every output word is written once.
+* **Order.** The body follows a fixed order. The table `X8_ORDER` lists the 92 instructions as A32 lines of the forward
+  x8; the other three bodies (the inverse, x8_t) use the same positions. The stage refuses a table that is not a
+  permutation of the body, or that moves an instruction above one it depends on: a vector value, the flags, or a
+  general register that both name. The last rule keeps any two accesses through one base register, and the updates of
+  that register, in the A32 order. Accesses through different base registers may pass each other: they address different
+  rows or the twiddles, which are disjoint under the preconditions of the final-state mode. `--order FILE` replaces the
+  table.
+* **Registers.** `v0`–`v7` and `v16`–`v31`, all caller-saved, are allocated by one deterministic pass in the new order;
+  the two registers of an `ld1`, `st1` or `st2` are consecutive. No vector value crosses an iteration.
+
+The arithmetic is unchanged: the same operations with the same operand order, so the results are bit-identical.
+Because the order of the word accesses changes, the trace mode of `check_x48.py` cannot prove these bodies; its
+final-state mode does, and it shares no code with the generator. `--one-to-one` stops after the first stage. The trace
+mode still proves that form, and the gate checks that it does.
+
 ## The final-state mode of check_x48.py
 
 The trace mode proves that the A64 code makes the same word accesses in the same order as the A32 source, which holds
 for any memory contents and any aliasing. A kernel that keeps a spilled value in a register, or orders independent
-accesses differently, changes that order. `check_x48.py --mode final-state` proves the weaker property that such a
-change needs: every output word ends with the same symbolic expression as in the A32 source (the same operations with
-the same operand order, which also fixes the NaN payload when FPCR.DN is 0), the same words are written, and the final
-ABI state is intact.
+accesses differently, as x8 and x8_t do, changes that order. `check_x48.py --mode final-state` proves the weaker
+property that such a change needs: every output word ends with the same symbolic expression as in the A32 source (the
+same operations with the same operand order, which also fixes the NaN payload when FPCR.DN is 0), the same words are
+written, and the final ABI state is intact.
 
 * **Memory model.** Word-granular. An address is a normalised linear expression over `data`, `n` and `ws` (and the
   iteration index `j`) plus a constant. A load returns the last value stored to its word, otherwise the initial content

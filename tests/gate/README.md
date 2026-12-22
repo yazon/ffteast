@@ -91,23 +91,36 @@ ARM32 config A build, and S8 changes each plan offset in `src/ffts_asm_offsets.h
 
 The AArch64 kernels `src/neon64_static_{e,o,x}.S` are generated files, committed as `tools/neon64/regen.sh` writes
 them. S1 regenerates them into the work directory, where each must be EQUIVALENT by its symbolic checker
-(`check_eo.py` for e and o, `check_x48.py` for x) and equal its pinned sha256; each committed source must then equal its
-regenerated one byte for byte and be EQUIVALENT by its checker itself. Every later stage tests the committed sources (S2, S3, S4 and S5 their objects, S6 and S7 the NEON builds),
-and S8 plants its kernel defects in copies of them. S8 also changes one byte of a copy, in a comment that no checker
-sees, and S1's comparison must find it.
+(`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode on the six functions and its trace mode on x4,
+which keeps the A32 access order) and equal its pinned sha256; each committed source must then equal its regenerated one
+byte for byte and be EQUIVALENT by its checker itself. Every later stage tests the committed sources (S2, S3, S4 and S5
+their objects, S6 and S7 the NEON builds), and S8 plants its kernel defects in copies of them. S8 also changes one byte
+of a copy, in a comment that no checker sees, and S1's comparison must find it.
 
 S1 also runs `check_x48.py --mode final-state` on the committed x source (`tools/neon64/README.md`, "The final-state
 mode"). It must report EQUIVALENT under exactly the preconditions that `run_gate.sh` pins (`XFS_PRE`): every output
 word ends with the A32 source's expression, with the same operations and operand order, and the ABI state is intact.
-S8 checks that the mode is not vacuous. `xfs/variants.py` derives fixtures and plants from the committed x source by
-deterministic edits, so they follow the kernel; an edit that does not apply exactly fails the gate. None is committed.
-Every variant must assemble. The fixtures are x8 and x8_t without the spill (the spilled pairs kept in `v24`–`v27`),
-with their stores reordered, and both. Each must be EQUIVALENT in the final state and refused by the trace mode, so the
-fixtures exercise what the trace mode cannot prove. The plants are a spill-free x8 that reads the stale `v16`, a lost
-store, swapped operands of an `fsub` and of an `fadd`, an `fadd` made `fsub`, a write past the rows, a spill into
-another row, a load through a register that no precondition places, and swapped operands in x4. Each must be refused
-with its pinned findings (`XFS_CASES`): one of the whole-function walk at n = 32 and, for the loop kernels, one of the
-induction step.
+S8 checks that the mode is not vacuous. `xfs/variants.py` derives fixtures and plants by deterministic edits from the
+committed x source and from its 1:1 form, the A32 order with the spills of x8 and x8_t, which
+`gen_x48.py --one-to-one` writes and which must have its pinned sha256 (`ONE_SHA`). So the variants follow the kernel;
+an edit that does not apply exactly fails the gate. None is committed. Every variant must assemble. The fixtures are the
+1:1 form, that form with the stores of x8 and x8_t reordered, and the committed source with them reordered. Each must be
+EQUIVALENT in the final state. The trace mode must prove the first and refuse the others, so the fixtures exercise what
+the trace mode cannot prove, and the older, stronger proof of the lowering stays in force. The plants in the committed
+source are a stale register and the register of the wrong pair in the place of a value that the A32 code spills, a lost
+store, swapped operands of an `fsub` and of an `fadd`, an `fadd` made `fsub`, a write past the rows, a load through a
+register that no precondition places, and swapped operands in x4; those in the 1:1 form are a reload made before the
+spill it must follow and a spill into another row. Each must be refused with its pinned findings (`XFS_CASES`): one of
+the whole-function walk at n = 32 and, for the loop kernels, one of the induction step.
+
+Four more plants in the 1:1 form hide instructions: an `fadd` inside `.if 0`, an `fsub` written as `.inst`, swapped
+operands under `#ifdef __aarch64__`, and a macro named `fadd` that expands to an `fsub`. The assembler then sees other
+instructions than a reader of the lines, so both modes must refuse the statements themselves, with the pinned finding.
+The controls of `check_eo.py` below contain the last three as well.
+
+S8 also gives `gen_x48.py` order tables of the x8 and x8_t loop bodies. The order read off the committed source must
+give that source byte for byte. A table without one line, one with a line twice, one that puts an `fmul` above the load
+of its operands and one that exchanges two post-indexed loads must be refused, each with its reason.
 
 S1 also runs `tools/neon64/check_eo.py`, the final-state checker of the e and o kernels, on the committed e and o
 sources (`tools/neon64/README.md`). It must report each EQUIVALENT under exactly the preconditions `EOFS_PRE`, for every
@@ -254,7 +267,8 @@ line or more than one is refused, and a refused mutant fails the gate, so a gene
 a silent pass; a driver control plants both cases. `mutants/mutants.py` applies the edits. The gate assembles each
 mutant and judges it, with S1's comparisons with the pinned and the regenerated sources left out, by
 
-* C, the symbolic checker of S1 (`check_eo.py` for e and o, `check_x48.py` for x);
+* C, the symbolic checker of S1 (`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode and, for x4,
+  its trace mode);
 * S2, the kernel scan, the instruction scan and the Armv8.0-A vocabulary check;
 * S3, the oracle on `golden_n32-1024` and `golden_big`, with the mutated source's kinds as provider `port` and every
   other kind `ref`;

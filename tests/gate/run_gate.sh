@@ -30,7 +30,8 @@
 #         e3    AArch64 generic C, -DDISABLE_DYNAMIC_CODE=ON -ffp-contract=off, static, qemu-aarch64 -cpu cortex-a53
 #   S1  the committed kernels src/neon64_static_{e,o,x}.S ("the S1 kernels" below; every later stage uses them):
 #       tools/neon64/regen.sh of the work tree with its default include directory src/ regenerates the three AArch64
-#       kernel sources into the work directory, each checker (check_eo.py for e and o, check_x48.py for x) reports
+#       kernel sources into the work directory, each checker (check_eo.py for e and o; check_x48.py for x: its
+#       final-state mode on the six functions and its trace mode on x4, which keeps the A32 access order) reports
 #       EQUIVALENT, and each source equals its pinned sha256 (REGEN_SHA below); each committed source equals the
 #       regenerated one byte for byte (cmp), and each checker reports EQUIVALENT on the committed source itself
 #       (check_eo.py under exactly EOFS_PRE); check_x48.py in its final-state mode reports the
@@ -49,8 +50,8 @@
 #       op, no system register, no x18; e/o: d8-d15 saved before their first write and reloaded last, SP only -64/+64,
 #       exactly the plan fields of src/ffts_asm_offsets.h they need, the four-leaf vocabulary (FP on .2s and .4s
 #       vectors only, the permutes trn1/trn2/zip1/zip2 and dup .2d, no other arrangement); x: GPRs x0-x8 and x12, V
-#       registers v0-v7 and v16-v23, no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c landing pad
-#       exactly when the object carries the BTI note); the instruction scan of lib.sh on the six objects; each source
+#       registers v0-v7 and v16-v23 (x4) or v16-v31 (x8, x8_t), no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c
+#       landing pad exactly when the object carries the BTI note); the instruction scan of lib.sh on the six objects; each source
 #       selects only ".arch armv8-a" and assembles with -march=armv8-a, so GNU as accepted only Armv8.0-A instructions
 #       (with FP and AdvSIMD). The NEON builds of the S1 kernels, which are the default AArch64 configure (the library
 #       under test of S6, the default NDK builds of S7; full tier also the BTI builds): each was configured without
@@ -178,17 +179,22 @@
 #       symbol that is not hidden), an Armv8.1 instruction and an Armv8.1 directive, a changed instruction (.text of
 #       S1, and the data checks of S3), a changed byte in copies of oracle/ref.c (S0) and src/neon_static.s (S1), a
 #       changed byte in a copy of a committed kernel source (S1's comparison with the regenerated source), the
+#       order table of the x8 and x8_t loop bodies (gen_x48.py --order: the order read off the committed source gives
+#       that source; a table that is not a permutation of the body or breaks a dependency is refused), the
 #       fixtures and plants of the final-state mode of check_x48.py (xfs/variants.py, derived from the committed x
-#       source: x8 and x8_t without the spill and with reordered stores EQUIVALENT and refused by the trace mode; a stale
-#       register, a lost store, swapped operands, fadd made fsub, a write past the rows, a spill into another row, an
-#       unplaced load and an x4 swap refused with their pinned findings, XFS_CASES), the fixtures and plants of
+#       source and from its 1:1 form, the A32 order with the spills, which gen_x48.py --one-to-one writes, ONE_SHA: the
+#       1:1 form EQUIVALENT in both modes, both forms with reordered stores EQUIVALENT and refused by the trace mode; a
+#       stale register and the wrong pair instead of a kept value, a reload above its spill, a spill into another row, a
+#       lost store, swapped operands, fadd made fsub, a write past the rows, an unplaced load and an x4 swap refused
+#       with their pinned findings, and hidden instructions, .if 0, .inst, #ifdef __aarch64__ and a macro named fadd,
+#       refused by their statements in both modes, XFS_CASES), the fixtures and plants of
 #       check_eo.py (eofs/variants.py, derived from the committed e and o sources: reordered stores, the scatter's
 #       stp q as two str q and the dup .2d as an element insert, and every tail run first EQUIVALENT and refused by
 #       gen_dsplit.py --check-asm; in the four-leaf bodies zip1 made zip2, the block addresses of iterations k and k+1
 #       swapped, an unwidened ld2, swapped fadd operands, a lost store and a store past its block, the dup of ee_ws
 #       missing or as a 32-bit broadcast, a tail that reads lanes 2-3, swapped fsub operands in a tail, the no-tail
 #       exit removed, d8 not restored, eo_ws for oe_ws and an unplaced load refused at their pinned plans with their
-#       pinned findings, EOFS_CASES), a
+#       pinned findings, and .inst, #ifdef __aarch64__ and a macro named fadd refused by their statements, EOFS_CASES), a
 #       plan offset changed by 8 (the plan-field cross-check of S2), and kernels that write d9, set FPCR.FZ (S2 scan
 #       and canary), read past their region (iso: fault, named) and write past it (chain: blamed on that call). The
 #       union harnesses, on small dumps of their own: an o kernel that loads eo_ws for oe_ws (data, through the
@@ -379,12 +385,15 @@ GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-co
 # the sha256 of the three kernel sources that tools/neon64/regen.sh writes from src/neon_static.s (S1)
 REGEN_SHA="8b5087dcfdaac26e0228bee2c29414f339948ea339f3f67d7e8e1b453a6fbc9e  neon64_static_e.S
 375c3bde6f635c2ca8f5e50ba4698a89095d18a0708ab771b252556bf4acf3ed  neon64_static_o.S
-8aeeaeeb3b1f4adc701e1a3fb024b88bcbd5096912b61b64213f0e69e1ecd922  neon64_static_x.S"
+b054286f49a357027f42af2e750fbaca20a96a0a9bdd73c97d1ce1a5fde22d8f  neon64_static_x.S"
+# the sha256 of the 1:1 form of the x kernels (gen_x48.py --one-to-one: the A32 order, with the spills of x8 and x8_t),
+# the base of some fixtures and plants of S8; it is the x kernel source of the releases v0.10.0 to v0.12.0
+ONE_SHA=8aeeaeeb3b1f4adc701e1a3fb024b88bcbd5096912b61b64213f0e69e1ecd922
 # the .text of the three kernel objects (S1): size in bytes and sha256 of "objcopy -O binary -j .text" of the source
 # assembled by aarch64-linux-gnu-gcc -c without branch protection
 TEXT_SHA="5720 51d31f3780ca2deb2ada822029c3b90690976535d517a6a22bfb59b39670a59d e
 5760 dacd3c61c3c2f28b12470c6ce200c58a3f010fc6cb2110d42dca0f5569f3b39c o
-2004 4a432a0535dbc95b9944aa13d0236ca6bc65f288dc33ffafe51ae8907d827a4a x"
+1940 42633fb02c9e92f889430429dc8121f709ee4eb93e956074f1ff78a1fad6f7c2 x"
 # the generators' source (S1)
 NEON_STATIC_SHA=e3bac5836413772fa2d6124e6401c78515aa199f20be0d8b29cde7feed9bb738
 # the oracle's C model of the kernels, with its licence header (S0)
@@ -446,20 +455,25 @@ fpcr|plain|neon_static_x4_f|insert|msr fpcr, xzr|S2 system register access
 x18|plain|neon_static_x4_f|insert|mov x18, x0|S3 x18 operand
 frame|plain|neon_static_x4_f|insert|sub sp, sp, #16|S3 sp operand
 gpr|plain|neon_static_x4_f|insert|mov x9, x0|GPRs written outside x0-x8, x12
-image|plain|neon_static_x4_f|insert|fadd v8.4s, v0.4s, v0.4s|V registers outside v0-v7/v16-v23
+image|plain|neon_static_x4_f|insert|fadd v24.4s, v0.4s, v0.4s|neon_static_x4_f: V registers outside v0-v7/v16-v23: [24]
+callee_saved|plain|neon_static_x8_f|insert|fadd v8.4s, v0.4s, v0.4s|neon_static_x8_f: V registers outside v0-v7/v16-v31: [8]
 arrangement|plain|neon_static_x4_f|insert|fadd v0.2s, v0.2s, v0.2s|neon_static_x4_f: arrangements
 inner_bti|bti|neon_static_x4_f|insert|hint #34|mnemonic outside the allowed set: neon_static_x4_f+0x0 bti c
 pad|bti|neon_static_x4_f|head|.global neon_static_x4_f;.hidden neon_static_x4_f;.type neon_static_x4_f, %function;neon_static_x4_f:|no bti c landing pad
 hidden|bti|neon_static_x4_f|head|.global neon_static_x4_f;.type neon_static_x4_f, %function;neon_static_x4_f:;hint #34|neon_static_x4_f: not a FUNC GLOBAL HIDDEN"
 # the preconditions that the final-state mode of check_x48.py must print in its EQUIVALENT line (S1, S8)
 XFS_PRE="x4: ws[0,32) disjoint from data[0,128); x8, x8_t: n >= 32 and n = 0 mod 32, the eight rows data + k*n + [0,n) (k = 0..7) pairwise disjoint, ws[0,3n) disjoint from data[0,8n)"
-# the fixtures and plants of that mode (S8), each derived from the committed x source by tests/gate/xfs/variants.py, one
-# line each: <name>|<EQUIVALENT (a fixture), or a finding of the whole-function walk at n = 32>|<a finding of the
-# induction step, or ->. A fixture must also be refused by the trace mode and assemble.
-XFS_CASES="spillfree|EQUIVALENT|-
-reorder|EQUIVALENT|-
-spillfree_reorder|EQUIVALENT|-
-stale|neon_static_x8_f (n = 32): 4 output word(s) end with a different value|neon_static_x8_f (iteration j): 4 output word(s) end with a different value
+# the fixtures and plants of that mode (S8), each derived from the committed x source or from the 1:1 form (ONE_SHA) by
+# tests/gate/xfs/variants.py, one line each: <name>|<EQUIVALENT (a fixture), or a finding of the whole-function walk at
+# n = 32>|<a finding of the induction step, or ->. The third field of a fixture is the verdict of the trace mode, proven
+# or refused; the third field "trace" of a plant (the hidden instructions) says that the trace mode must report the same
+# finding. Every variant must assemble.
+XFS_CASES="one_to_one|EQUIVALENT|proven
+one_to_one_reorder|EQUIVALENT|refused
+reorder|EQUIVALENT|refused
+stale|neon_static_x8_f (n = 32): 4 output word(s) end with a different value; first data + 32: |neon_static_x8_f (iteration j): 4 output word(s) end with a different value; first data + n + 32*j:
+wrong_pair|neon_static_x8_t_f (n = 32): 4 output word(s) end with a different value; first data + 32: |neon_static_x8_t_f (iteration j): 4 output word(s) end with a different value; first data + n + 32*j:
+early_reload|neon_static_x8_f (n = 32): 16 output word(s) end with a different value; first data + 96: |neon_static_x8_f (iteration j): 16 output word(s) end with a different value; first data + 3*n + 32*j:
 lost|neon_static_x8_t_f (n = 32): 8 output word(s) written by the A32 source are not written by the A64 code|neon_static_x8_t_f (iteration j): 8 output word(s) written by the A32 source are not written by the A64 code
 swap_fsub|neon_static_x8_t_i (n = 32): 4 output word(s) end with a different value|neon_static_x8_t_i (iteration j): 4 output word(s) end with a different value
 swap_fadd|neon_static_x8_i (n = 32): 4 output word(s) end with a different value|neon_static_x8_i (iteration j): 4 output word(s) end with a different value
@@ -467,13 +481,17 @@ fadd_fsub|neon_static_x8_f (n = 32): 4 output word(s) end with a different value
 outside|neon_static_x8_f (n = 32): A64: 8 write(s) outside the output rows|neon_static_x8_f (induction): A64: 8 store(s) outside the chunks of iteration j: aliasing cannot be decided
 alias|neon_static_x8_f (n = 32): 16 output word(s) end with a different value|neon_static_x8_f (iteration j): 16 output word(s) end with a different value
 undecided|neon_static_x8_i (n = 32): A64: 8 load(s) outside data[0,256) and ws[0,96) at n = 32: aliasing cannot be decided|neon_static_x8_i (induction): A64: 8 load(s) outside the chunks of iteration j: aliasing cannot be decided
-x4_swap|neon_static_x4_i: 16 output word(s) end with a different value|-"
+x4_swap|neon_static_x4_i: 16 output word(s) end with a different value|-
+hide_if0|neon_static_x8_f: directive inside the function (only alignment directives are allowed): .if 0|trace
+hide_inst|neon_static_x8_f: directive inside the function (only alignment directives are allowed): .inst 0x4eb2d661|trace
+hide_ifdef|preprocessor line (only #include \"neon64_asm.h\" is allowed): #ifdef __aarch64__|trace
+hide_macro|statement outside the functions (only .arch armv8-a and .text are allowed): .macro fadd a, b, c|trace"
 # the preconditions that tools/neon64/check_eo.py, the final-state checker of the e and o kernels, must print in its
 # EQUIVALENT line (S1, S8)
 EOFS_PRE="N = 16*(i0 + 1 + 2*i1), i0 >= 1; the N/8 output blocks out + 4*offsets[k] + [0,64) (k < N/8) pairwise disjoint; in[0,8N), the plan, offsets[0,N/8) and the leaf constants ee_ws[0,16), eo_ws[0,16), oe_ws[0,16) disjoint from every output block; the stack below the entry SP disjoint from all of them"
 # the fixtures and plants of check_eo.py (S8), each derived from the committed e or o source by
 # tests/gate/eofs/variants.py, one line each: <name>|<EQUIVALENT (a fixture), or the line naming the plans that refuse
-# the plant>|<a finding of the first refusing plan, or ->. A fixture must also be refused by gen_dsplit.py --check-asm
+# the plant, or, for hidden instructions, the finding on the text>|<a finding of the first refusing plan, or ->. A fixture must also be refused by gen_dsplit.py --check-asm
 # (which checks the two-leaf D-split form only) and assemble.
 EOFS_CASES="e_reorder|EQUIVALENT|-
 o_reorder|EQUIVALENT|-
@@ -494,7 +512,10 @@ lost|neon_static_e_i: refused at 15 of 25 plans: (i0, i1) = (1,2) (1,3) (1,4) (2
 outside|neon_static_o_f: refused at 20 of 25 plans: (i0, i1) = (2,0) (2,1) (2,2) (2,3) (2,4) (3,0) (3,1) (3,2) (3,3) (3,4) (4,0) (4,1) (4,2) (4,3) (4,4) (5,0) (5,1) (5,2) (5,3) (5,4)|neon_static_o_f (i0 = 2, i1 = 0, N = 48): A64: 8 write(s) outside the output blocks (outside the 64-byte block of offsets[3])
 d8|neon_static_e_f: refused at 25 of 25 plans: (i0, i1) = all|neon_static_e_f (i0 = 1, i1 = 0, N = 32): A64: the low half of v8 (d8) is not preserved
 field|neon_static_o_f: refused at 25 of 25 plans: (i0, i1) = all|neon_static_o_f (i0 = 1, i1 = 0, N = 32): A64: 16 output word(s) end with a different value
-undecided|neon_static_e_f: refused at 20 of 25 plans: (i0, i1) = (2,0) (2,1) (2,2) (2,3) (2,4) (3,0) (3,1) (3,2) (3,3) (3,4) (4,0) (4,1) (4,2) (4,3) (4,4) (5,0) (5,1) (5,2) (5,3) (5,4)|neon_static_e_f (i0 = 2, i1 = 0, N = 48): A64: 8 load(s) at an address that no region of the preconditions places: aliasing cannot be decided"
+undecided|neon_static_e_f: refused at 20 of 25 plans: (i0, i1) = (2,0) (2,1) (2,2) (2,3) (2,4) (3,0) (3,1) (3,2) (3,3) (3,4) (4,0) (4,1) (4,2) (4,3) (4,4) (5,0) (5,1) (5,2) (5,3) (5,4)|neon_static_e_f (i0 = 2, i1 = 0, N = 48): A64: 8 load(s) at an address that no region of the preconditions places: aliasing cannot be decided
+hide_inst|neon_static_o_i: directive inside the function (only alignment directives are allowed): .inst 0x4ebed400|-
+hide_ifdef|preprocessor line (only #include \"neon64_asm.h\" is allowed): #ifdef __aarch64__|-
+hide_macro|statement outside the functions (only .arch armv8-a, .text and .equ PLAN_X are allowed): .macro fadd a, b, c|-"
 # text_ok <object> <e|o|x>: the object's .text has that kernel's pinned size and sha256 (TEXT_SHA); prints
 # "<size> B, sha256 <first 16 digits>"
 text_ok() {
@@ -532,13 +553,13 @@ kern_cmp() {
     echo "$n$d"
 }
 # kcheck <kernel source> <e|o|x> <log>: the symbolic checker of the work tree's tools/neon64 on that source
-# (check_eo.py for e and o, under exactly the preconditions EOFS_PRE; check_x48.py for x) against src/neon_static.s,
-# with the include directory src/ of the work tree, as regen.sh runs it; returns 0 if it exits 0 and its first line
-# reports EQUIVALENT
+# (check_eo.py for e and o, under exactly the preconditions EOFS_PRE; xcheck for x) against src/neon_static.s, with
+# the include directory src/ of the work tree, as regen.sh runs it; returns 0 if it exits 0 and its first line reports
+# EQUIVALENT
 kcheck() {
-    local t=$WORK/src/b/tools/neon64 s=$WORK/src/b/src st=0
+    local st=0
     case $2 in
-        x) python3 -I -B "$t/check_x48.py" --src "$s/neon_static.s" --asm "$1" --include-dir "$s" --cpp gcc > "$3" 2>&1 || st=$? ;;
+        x) xcheck "$1" "$3" || st=$? ;;
         *) eocheck "$1" "$2" "$3" || st=$? ;;
     esac
     [ "$st" = 0 ] && head -n 1 "$3" | grep -qE "^check-asm ${1##*/} .*: EQUIVALENT "
@@ -551,6 +572,24 @@ fcheck() {
     python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --mode final-state --src "$s/neon_static.s" --asm "$1" \
         --include-dir "$s" --cpp gcc > "$2" 2>&1 || st=$?
     if [ "$st" = 0 ] && ! head -n 1 "$2" | grep -qF "check-asm ${1##*/} neon_static_{x4,x8,x8_t}_{f,i}: EQUIVALENT in the final state under the preconditions $XFS_PRE ("; then st=1; fi
+    return "$st"
+}
+# GENX: gen_x48.py of the work tree's tools/neon64 on src/neon_static.s, include directory src/ (S8; add --out)
+GENX=(python3 -I -B "$WORK/src/b/tools/neon64/gen_x48.py" --src "$WORK/src/b/src/neon_static.s" --include-dir "$WORK/src/b/src" --cpp gcc)
+# xtrace <x kernel source> <log> <kernels>: check_x48.py of the work tree's tools/neon64 in its trace mode (the A32
+# order of the word accesses) on these kernels of that source; returns its exit status
+xtrace() {
+    local s=$WORK/src/b/src
+    python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --mode trace --kernels "$3" --src "$s/neon_static.s" --asm "$1" \
+        --include-dir "$s" --cpp gcc > "$2" 2>&1
+}
+# xcheck <x kernel source> <log>: the symbolic checks of an x source: the final-state mode on the six functions (fcheck)
+# and, if it passes, the trace mode on x4, which keeps the A32 access order (its report in <log>.x4, copied to <log> if
+# it refuses x4); returns the exit status of the last check run
+xcheck() {
+    local st=0
+    fcheck "$1" "$2" || return $?
+    xtrace "$1" "$2.x4" x4 || { st=$?; cp "$2.x4" "$2"; }
     return "$st"
 }
 # eocheck <e or o kernel source> <e|o> <log>: tools/neon64/check_eo.py of the work tree on that source
@@ -1428,10 +1467,11 @@ if on S1; then
     printf '%s\n' "$r" | indent
     n=0
     for f in e o x; do
-        if grep -q "^check-asm neon64_static_$f\.S .*: EQUIVALENT " "$WORK/log/s1_regen.txt" 2> /dev/null &&
+        if grep -q "^check-asm neon64_static_$f\.S .*: EQUIVALENT in the final state " "$WORK/log/s1_regen.txt" 2> /dev/null &&
+           { [ $f != x ] || grep -qF 'check-asm neon64_static_x.S neon_static_{x4}_{f,i}: EQUIVALENT (memory trace' "$WORK/log/s1_regen.txt"; } &&
            grep -qx "neon64_static_$f\.S: OK" <<< "$r"; then n=$((n + 1)); fi
     done
-    check S1.regen "$n" "regen.sh (exit $rc) wrote the e, o and x kernel sources with the include directory src/ of the work tree; $n of 3 are EQUIVALENT by their checker (check_eo.py for e and o, check_x48.py for x) and equal their pinned sha256" \
+    check S1.regen "$n" "regen.sh (exit $rc) wrote the e, o and x kernel sources with the include directory src/ of the work tree; $n of 3 are EQUIVALENT by their checker (check_eo.py for e and o; check_x48.py for x: the final-state mode, and the trace mode on x4) and equal their pinned sha256" \
         bash -c "[ '$rc' = 0 ] && [ $n = 3 ]"
     # committed = regenerated: the committed sources equal the regenerated ones byte for byte, and the checkers report
     # EQUIVALENT on the committed sources themselves
@@ -1442,7 +1482,7 @@ if on S1; then
     for k in e o x; do
         if kcheck "$KSRC/neon64_static_$k.S" "$k" "$WORK/log/s1_check_$k.txt"; then n=$((n + 1)); else d="$d; $k: $(head -n 1 "$WORK/log/s1_check_$k.txt" 2> /dev/null | cut -c1-120)"; fi
     done
-    check S1.committed_check "$n" "the symbolic checkers of tools/neon64 on the committed sources themselves (check_eo.py for e and o, under the preconditions EOFS_PRE; check_x48.py for x; src/neon_static.s, include directory src/): $n of 3 EQUIVALENT${d}" \
+    check S1.committed_check "$n" "the symbolic checkers of tools/neon64 on the committed sources themselves (check_eo.py for e and o, under the preconditions EOFS_PRE; check_x48.py for x, its final-state mode under XFS_PRE and its trace mode on x4; src/neon_static.s, include directory src/): $n of 3 EQUIVALENT${d}" \
         [ "$n" = 3 ]
     # the final-state mode of check_x48.py on the committed x source: every output word ends with the A32 expression
     # and the ABI state is intact, under the preconditions it prints, which must be XFS_PRE
@@ -1565,7 +1605,7 @@ if on S2; then
         if scan_x "$WORK/k/x.$b.o" "$WORK/log/s2_kern_x.$b.txt"; then n=$((n + 1)); else st=1; sed -n '/violation(s)/,$p' "$WORK/log/s2_kern_x.$b.txt" | cut -c1-300 | indent || true; fi
         d="$d; $b: $(grep '^static scan:' "$WORK/log/s2_kern_x.$b.txt" 2> /dev/null || echo 'no result'), $(grep '^ELF:' "$WORK/log/s2_kern_x.$b.txt" 2> /dev/null || true)"
     done
-    verdict S2.kern_x "$n" "$st" "tools/neon64/static_check_x48.py on the x object, without and with branch protection: the closed mnemonic set, no fused op, no system register, no x18-x30 or SP operand (no frame), GPRs written only x0-x8 and x12, V registers only v0-v7 and v16-v23, .4s only, one ret at the end; each symbol FUNC GLOBAL HIDDEN with a size and no other global symbol, bti c first exactly when the BTI note is present${d}"
+    verdict S2.kern_x "$n" "$st" "tools/neon64/static_check_x48.py on the x object, without and with branch protection: the closed mnemonic set, no fused op, no system register, no x18-x30 or SP operand (no frame), GPRs written only x0-x8 and x12, V registers only v0-v7 and v16-v23 (x4) or v16-v31 (x8, x8_t), .4s only, one ret at the end; each symbol FUNC GLOBAL HIDDEN with a size and no other global symbol, bti c first exactly when the BTI note is present${d}"
     ko=(); for k in e o x; do for b in plain bti; do ko+=("$WORK/k/$k.$b.o"); done; done
     s=0; r=$(s2_scan aarch64-linux-gnu-objdump "${ko[@]}") || s=1; read -r nk fk ck xk <<< "$r"
     check S2.kern_scan "$nk" "the instruction scan of S2 on the six kernel objects: $fk fused multiply-adds, $ck FPCR/FPSR accesses, $xk uses of x18" \
@@ -2546,8 +2586,8 @@ if on S8; then
     # a changed instruction (one fadd of x4_f made an fsub): the .text pin of S1, and the data checks of S3
     s=9; r=-
     if [ -f "$WORK/s8/x_text.o" ]; then s=0; r=$(text_ok "$WORK/s8/x_text.o" x) || s=1; fi
-    check S8.text 1 "the x kernel with one fadd changed to fsub: the .text check of S1 exits $s ($r; pinned 2004 B, sha256 4a432a0535dbc95b)" \
-        bash -c "[ $s = 1 ] && [[ '$r' == '2004 B, sha256 '* ]]"
+    check S8.text 1 "the x kernel with one fadd changed to fsub: the .text check of S1 exits $s ($r; pinned 1940 B, sha256 42633fb02c9e92f8)" \
+        bash -c "[ $s = 1 ] && [[ '$r' == '1940 B, sha256 '* ]]"
     f=$WORK/res/s3/s8.data.txt
     rc=$(cat "$WORK/res/s3/s8.data.rc" 2> /dev/null || echo missing)
     sum=$(grep '^SUMMARY ' "$f" 2> /dev/null || true)
@@ -2577,10 +2617,38 @@ if on S8; then
     r=$(kern_cmp "$WORK/s8/pins/kern"); n=${r%%;*}
     check S8.committed 1 "a copy of the committed kernel sources with $nb byte of neon64_static_o.S changed: the S1 comparison with the regenerated sources finds $n of 3 identical${r#"$n"}" \
         bash -c "[ '$nb' = 1 ] && [ '$n' = 2 ] && [[ \"\$1\" == '; o differs at '*', line 1' ]]" _ "${r#"$n"}"
+    # the order table of the x8 and x8_t loop bodies (gen_x48.py --order): the order read off the committed x8_f gives the
+    # committed source byte for byte (the null control); a table without one line, one that lists a line twice, one that
+    # puts an fmul above the load of its operands and one that exchanges two of the post-indexed twiddle loads are
+    # refused, each with its reason, and no source is written
+    mkdir -p "$WORK/s8/order"
+    o=$WORK/s8/order; st=0; n=0; d=""
+    awk '$1 == "ffts_a64_func" { f = ($2 == "neon_static_x8_f") } f && /^1:/ { b = 1; next } $1 == "b.ne" { b = 0 }
+         f && b && /^\t[a-z]/ { sub(/.*\/\/ /, ""); sub(/:.*/, ""); print }' "$KSRC/neon64_static_x.S" > "$o/null"
+    grep -vx 1052 "$o/null" > "$o/missing" || true
+    sed 's/^1052$/1045/' "$o/null" > "$o/twice"
+    { echo 932; grep -vx 932 "$o/null" || true; } > "$o/value"
+    sed 's/^924$/-/; s/^937$/924/; s/^-$/937/' "$o/null" > "$o/base"
+    while IFS='|' read -r nm msg; do
+        s=0; "${GENX[@]}" --order "$o/$nm" --out "$o/$nm.out" > "$o/$nm.log" 2>&1 || s=$?
+        if [ "$nm" = null ]; then
+            if [ "$s" = 0 ] && cmp -s "$o/null.out/x48.S" "$KSRC/neon64_static_x.S"; then n=$((n + 1)); else st=1; d="$d; null: exit $s, not the committed source"; fi
+        elif [ "$s" = 1 ] && grep -qxF -- "neon_static_x8_f: the order $msg" "$o/$nm.log" && [ ! -e "$o/$nm.out/x48.S" ]; then n=$((n + 1))
+        else st=1; d="$d; $nm: exit $s, $(head -n 1 "$o/$nm.log" | cut -c1-120)"; fi
+    done <<< "null|
+missing|is not a permutation of the loop body: missing 1052
+twice|is not a permutation of the loop body: missing 1052; twice 1045
+value|breaks a dependency: line 932 before line 924, which it depends on (a vector value)
+base|breaks a dependency: line 937 before line 924, which it depends on (x2)"
+    verdict S8.kern_order "$n" "$st" "gen_x48.py --order: the $(grep -c . "$o/null" || true) A32 lines read off the committed x8_f reproduce the committed x source, and a table without a line, with a line twice, with an fmul above the load of its operands or with two post-indexed loads exchanged is refused with its reason: $n of 5${d}"
     # the final-state mode of check_x48.py (S1.final_state): the fixtures and plants of tests/gate/xfs/variants.py, each
-    # derived from the committed x source and assembled; a fixture must be EQUIVALENT in the final state under XFS_PRE
-    # and refused by the trace mode, a plant refused by the final-state mode with its pinned findings (XFS_CASES)
+    # derived from the committed x source or from the 1:1 form that gen_x48.py --one-to-one writes (ONE_SHA), and
+    # assembled; a fixture must be EQUIVALENT in the final state under XFS_PRE and have its pinned verdict in the trace
+    # mode, a plant must be refused by the final-state mode with its pinned findings (XFS_CASES)
     mkdir -p "$WORK/s8/xfs"
+    s=0; "${GENX[@]}" --one-to-one --out "$WORK/s8/one" > "$WORK/log/s8_one.log" 2>&1 || s=$?
+    h=$(sha256sum < "$WORK/s8/one/x48.S" 2> /dev/null | cut -c1-64 || true)
+    if [ "$s" != 0 ] || [ "$h" != "$ONE_SHA" ]; then rm -f "$WORK/s8/one/x48.S"; fi
     XFSPY=(python3 -I -B "$HERE/xfs/variants.py")
     vl=$("${XFSPY[@]}" list 2> "$WORK/log/s8_xfs_list.log" || true)
     nf=0; np=0; sf=0; sp=0; df=""; dp=""
@@ -2591,19 +2659,31 @@ if on S8; then
         [ -n "$nm" ] || continue
         p=$WORK/s8/xfs/$nm
         kind=$(awk -v n="$nm" '$1 == n { print $2 }' <<< "$vl")
+        case $(awk -v n="$nm" '$1 == n { print $3 }' <<< "$vl") in
+            committed) o=$KSRC/neon64_static_x.S ;;
+            one_to_one) o=$WORK/s8/one/x48.S ;;
+            *) o=/dev/null ;;
+        esac
         if [ "$w1" = EQUIVALENT ]; then want=fixture; else want=plant; fi
         e=""
         if [ "$kind" != "$want" ]; then e="variants.py calls it '${kind:-unknown}', XFS_CASES a $want"
-        elif ! "${XFSPY[@]}" make "$nm" "$KSRC/neon64_static_x.S" "$p.S" 2> "$p.make.log"; then
+        elif ! "${XFSPY[@]}" make "$nm" "$o" "$p.S" 2> "$p.make.log"; then
             e="refused: $(head -n 1 "$p.make.log" | cut -c1-120)"
         else
             a=0; aarch64-linux-gnu-gcc -c -I"$WORK/src/b/src" "$p.S" -o "$p.o" > "$p.as.log" 2>&1 || a=$?
             s=0; fcheck "$p.S" "$p.fs.txt" || s=$?
             if [ "$want" = fixture ]; then
-                t=0; python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --src "$WORK/src/b/src/neon_static.s" \
-                    --asm "$p.S" --include-dir "$WORK/src/b/src" --cpp gcc > "$p.tr.txt" 2>&1 || t=$?
-                if ! { [ "$a" = 0 ] && [ "$s" = 0 ] && [ "$t" = 1 ] && head -n 1 "$p.tr.txt" | grep -q ' finding(s)$'; }; then
-                    e="assembler exit $a, final state exit $s, trace mode exit $t"
+                t=0; xtrace "$p.S" "$p.tr.txt" x4,x8,x8_t || t=$?
+                r=$(head -n 1 "$p.tr.txt")
+                if [ "$t" = 0 ] && [[ $r == *': EQUIVALENT (memory trace '* ]]; then r=proven
+                elif [ "$t" = 1 ] && [[ $r == *' finding(s)' ]]; then r=refused; else r=error; fi
+                if ! { [ "$a" = 0 ] && [ "$s" = 0 ] && [ "$r" = "$w2" ]; }; then
+                    e="assembler exit $a, final state exit $s, trace mode exit $t ($r, pinned $w2)"
+                fi
+            elif [ "$w2" = trace ]; then
+                t=0; xtrace "$p.S" "$p.tr.txt" x4,x8,x8_t || t=$?
+                if ! { [ "$a" = 0 ] && [ "$s" = 1 ] && [ "$t" = 1 ] && grep -qxF -- "   $w1" "$p.fs.txt" && grep -qxF -- "   $w1" "$p.tr.txt"; }; then
+                    e="assembler exit $a, final state exit $s, trace mode exit $t, $(sed -n 2p "$p.fs.txt" | cut -c1-120)"
                 fi
             elif ! { [ "$a" = 0 ] && [ "$s" = 1 ] && grep -qF -- "$w1" "$p.fs.txt" && { [ "$w2" = - ] || grep -qF -- "$w2" "$p.fs.txt"; }; }; then
                 e="assembler exit $a, final state exit $s, $(sed -n 2p "$p.fs.txt" | cut -c1-120)"
@@ -2613,8 +2693,8 @@ if on S8; then
             if [ -z "$e" ]; then nf=$((nf + 1)); else sf=1; df="$df; $nm: $e"; fi
         elif [ -z "$e" ]; then np=$((np + 1)); else sp=1; dp="$dp; $nm: $e"; fi
     done <<< "$XFS_CASES"
-    verdict S8.xfs_fixture "$nf" "$sf" "the final-state mode of check_x48.py on the fixtures of tests/gate/xfs/variants.py, derived from the committed x source ($(grep '|EQUIVALENT|' <<< "$XFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//'): x8 and x8_t without the spill, with their stores reordered, both): $nf of $(grep -c '|EQUIVALENT|' <<< "$XFS_CASES") EQUIVALENT under the pinned preconditions, refused by the trace mode and assembled${df}"
-    verdict S8.xfs_plant "$np" "$sp" "the same mode on its plants ($(grep -v '|EQUIVALENT|' <<< "$XFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')): $np of $(grep -vc '|EQUIVALENT|' <<< "$XFS_CASES") assembled and refused with their pinned findings, of the whole-function walk at n = 32 and of the induction step${dp}"
+    verdict S8.xfs_fixture "$nf" "$sf" "the final-state mode of check_x48.py on the fixtures of tests/gate/xfs/variants.py ($(grep '|EQUIVALENT|' <<< "$XFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//'): the 1:1 form of gen_x48.py, sha256 ${h:0:16}... as pinned, that form with the stores of x8 and x8_t reordered, and the committed x source with them reordered): $nf of $(grep -c '|EQUIVALENT|' <<< "$XFS_CASES") EQUIVALENT under the pinned preconditions, with their pinned verdict in the trace mode (which proves the 1:1 form and refuses the reordered ones) and assembled${df}"
+    verdict S8.xfs_plant "$np" "$sp" "the same mode on its plants ($(grep -v '|EQUIVALENT|' <<< "$XFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')): $np of $(grep -vc '|EQUIVALENT|' <<< "$XFS_CASES") assembled and refused with their pinned findings, of the whole-function walk at n = 32 and of the induction step, those with hidden instructions (hide_*) by their statements and by the trace mode too${dp}"
     # check_eo.py (S1.final_state_eo): the fixtures and plants of tests/gate/eofs/variants.py, each derived from the
     # committed e or o source and assembled; a fixture must be EQUIVALENT under EOFS_PRE and refused by gen_dsplit.py
     # --check-asm (the two-leaf D-split form only), a plant refused by check_eo.py at exactly its pinned plans and with
@@ -2654,7 +2734,7 @@ if on S8; then
         elif [ -z "$e" ]; then np=$((np + 1)); else sp=1; dp="$dp; $nm: $e"; fi
     done <<< "$EOFS_CASES"
     verdict S8.eofs_fixture "$nf" "$sf" "check_eo.py on the fixtures of tests/gate/eofs/variants.py, derived from the committed e and o sources ($(grep '|EQUIVALENT|' <<< "$EOFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//'): stores reordered, the scatter's stp q as two str q and the dup .2d as an element insert, every two-leaf tail run before its four-leaf loop): $nf of $(grep -c '|EQUIVALENT|' <<< "$EOFS_CASES") EQUIVALENT under the pinned preconditions, refused by gen_dsplit.py --check-asm and assembled${df}"
-    verdict S8.eofs_plant "$np" "$sp" "check_eo.py on its plants ($(grep -v '|EQUIVALENT|' <<< "$EOFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')): $np of $(grep -vc '|EQUIVALENT|' <<< "$EOFS_CASES") assembled and refused at exactly their pinned plans (four-leaf body plants only where their loop runs a four-leaf iteration, tail and no-tail plants only at their parity of i0 or i1) with their pinned findings${dp}"
+    verdict S8.eofs_plant "$np" "$sp" "check_eo.py on its plants ($(grep -v '|EQUIVALENT|' <<< "$EOFS_CASES" | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')): $np of $(grep -vc '|EQUIVALENT|' <<< "$EOFS_CASES") assembled and refused at exactly their pinned plans (four-leaf body plants only where their loop runs a four-leaf iteration, tail and no-tail plants only at their parity of i0 or i1) with their pinned findings, those with hidden instructions (hide_*) by their statements${dp}"
     plan_plus8 FFTS_PLAN_EO_WS < "$WORK/src/b/src/ffts_asm_offsets.h" > "$WORK/s8/pins/src/ffts_asm_offsets.h"
     pe=$(plan_offsets aarch64-linux-gnu-gcc "$WORK/s8/pins/src" | awk -v want=" $PLAN_E " 'index(want, " " $1 " ") { print $2 }' | sort -n | tr '\n' ' ' | sed 's/ $//')
     check S8.kern_plan 1 "FFTS_PLAN_EO_WS changed by 8 in a copy of src/ffts_asm_offsets.h: the e plan fields lie at $pe, the S2 cross-check against $PLAN_E_OFFS fails" \
@@ -2783,8 +2863,7 @@ if on S8; then
         [ -n "$nm" ] && [ "$(cat "$MR/$nm.prep" 2> /dev/null)" = ok ] || continue
         s=0
         case $f in
-            x) python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --src "$WORK/src/b/src/neon_static.s" --asm "$WORK/m/$nm.S" \
-                   --include-dir "$WORK/src/b/src" --cpp gcc > "$MR/$nm.c.txt" 2>&1 || s=$? ;;
+            x) xcheck "$WORK/m/$nm.S" "$MR/$nm.c.txt" || s=$? ;;
             *) python3 -I -B "$WORK/src/b/tools/neon64/check_eo.py" --src "$WORK/src/b/src/neon_static.s" --func "$f" \
                    --asm "$WORK/m/$nm.S" --include-dir "$WORK/src/b/src" --cpp gcc > "$MR/$nm.c.txt" 2>&1 || s=$? ;;
         esac

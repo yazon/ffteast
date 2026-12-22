@@ -25,8 +25,16 @@ subs, b.ne, ret, mov .16b), register lists consecutive mod 32 [A64 ld1_advsimd_m
 x18-x30 or SP, a reachable ret, no other vector arrangement.
 Form: the .S must be in the neon64_asm.h form (checked on the file text): #include "neon64_asm.h", one
 ffts_a64_func <name> ... ffts_a64_endfunc <name> pair per function, no own .global/.globl/.type/.size/.hidden and no
-own .note.GNU-stack (the macros emit them). The file is then run through <cpp> -E -P -I <include-dir>, and each
-function is walked from `ffts_a64_func <name>` to `ffts_a64_endfunc <name>`. A file in the raw form is a finding.
+own .note.GNU-stack (the macros emit them). The file is then run through <cpp> -E -P -I <include-dir>, with the
+AArch64 target macros in the place of the driver's own, and each function is walked from `ffts_a64_func <name>` to
+`ffts_a64_endfunc <name>`. A file in the raw form is a finding.
+Both modes also refuse every statement that could make the assembler see other instructions than the walk: a
+preprocessor line other than the #include, a directive inside a function other than an alignment (.if, .rept, .inst,
+...), a statement outside the functions other than .arch armv8-a and .text (so a macro named like a mnemonic), a second
+statement on a line, and a statement of neon64_asm.h other than its two macros and their symbol directives.
+
+The trace mode holds for code that keeps the A32 order of the accesses: the committed x4 kernels, and the form of x8 and
+x8_t that gen_x48.py --one-to-one writes. --kernels names the kernels to check (default all three).
 
 Final-state mode (--mode final-state; the trace mode above is the default). It proves that every output word ends with
 the same symbolic expression (the same operations with the same operand order) as in the A32 source, and that the
@@ -55,8 +63,8 @@ and order its accesses differently from the A32 source (for example keep a spill
     rules of the A64 front end above (vocabulary, no write to v8-v15, x18-x30, SP) apply as well. The entry and exit
     segments of a loop kernel must not access memory.
 
-usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--prefix P]
-                    [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
+usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--kernels x4,x8,x8_t]
+                    [--prefix P] [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
                     (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default the dir of --src; --image: trace mode)
 """
 import argparse, os, re, shlex, subprocess, sys
@@ -227,24 +235,68 @@ class A32Sim:
 
 
 # ------------------------------------------------------------------ A64 front end (own parser)
+# the predefined macros of the AArch64 target, in the place of those of the <cpp> driver's own target (-undef)
+A64_TARGET = ('__aarch64__', '__AARCH64EL__', '__LP64__', '_LP64', '__ELF__', '__linux__', '__ARM_NEON')
+INCLUDE = '#include "neon64_asm.h"'
+# the statements neon64_asm.h may expand to: its two macros and the directives of their bodies and of the stack note
+HEADER_OK = re.compile(r'\.macro ffts_a64_(end)?func name|\\name:|\.(text|p2align|global|hidden|type|size|endm|pushsection|'
+                       r'popsection)( [^;]*)?')
+
+
 def preprocess(path, include_dir, cpp):
-    """the .S as the assembler sees it after `<cpp> -E -P -I <include_dir>`; ValueError on failure"""
-    try:
-        r = subprocess.run(shlex.split(cpp) + ['-E', '-P', '-x', 'assembler-with-cpp', '-I', include_dir, path],
-                           capture_output=True, text=True)
-    except OSError as ex:
-        raise ValueError('%s: %s' % (cpp, ex))
-    if r.returncode:
-        raise ValueError('%s -E failed: %s' % (cpp, ' '.join(r.stderr.split())[:200]))
-    return r.stdout
+    """the .S as the assembler sees it after `<cpp> -E -P -I <include_dir>` with the AArch64 target macros: (the
+    statements of neon64_asm.h, those of the file after them), one per non-blank line; ValueError on failure"""
+    def run(arg, text):
+        try:
+            r = subprocess.run(shlex.split(cpp) + ['-E', '-P', '-undef'] + ['-D%s=1' % m for m in A64_TARGET] +
+                               ['-x', 'assembler-with-cpp', '-I', include_dir, arg], input=text, capture_output=True, text=True)
+        except OSError as ex:
+            raise ValueError('%s: %s' % (cpp, ex))
+        if r.returncode:
+            raise ValueError('%s -E failed: %s' % (cpp, ' '.join(r.stderr.split())[:200]))
+        return [t for t in (' '.join(raw.split('//')[0].split()) for raw in r.stdout.split('\n')) if t]
+    head, full = run('-', INCLUDE + '\n'), run(path, None)
+    if not head or full[:len(head)] != head:
+        raise ValueError('not in the neon64_asm.h form: the text does not start with that of neon64_asm.h')
+    return head, full[len(head):]
+
+
+def text_findings(head, body):
+    """the preprocessed text, statement by statement: only known statements, so that every instruction the assembler
+    sees is one the walks below see. A directive could hide, repeat or insert instructions (.if, .rept, .inst), a macro
+    could give a mnemonic another meaning"""
+    f, fn = ['neon64_asm.h: statement other than its two macros and their symbol directives: ' + t
+             for t in head if not HEADER_OK.fullmatch(t)], None
+    for t in body:
+        m = re.fullmatch(r'ffts_a64_(end)?func (\w+)', t)
+        if m:
+            if fn != (m.group(2) if m.group(1) else None):
+                f.append('ffts_a64_func and ffts_a64_endfunc do not alternate: ' + t)
+            fn = None if m.group(1) else m.group(2)
+            continue
+        if fn is None:
+            if t not in ('.arch armv8-a', '.text'):
+                f.append('statement outside the functions (only .arch armv8-a and .text are allowed): ' + t)
+            continue
+        t = re.sub(r'^(\w+: ?)+', '', t)
+        if t.startswith('.') and not re.fullmatch(r'\.(p2align|balign|align) \d+', t):
+            f.append('%s: directive inside the function (only alignment directives are allowed): %s' % (fn, t))
+        elif ';' in t:
+            f.append('%s: more than one statement on a line: %s' % (fn, t))
+    return f
 
 
 def form_findings(path, names):
     """the neon64_asm.h form, on the file text before preprocessing"""
-    lines = [re.sub(r'\s+', ' ', raw.split('//')[0].strip()) for raw in open(path, encoding='utf-8').read().split('\n')]
+    raws = open(path, encoding='utf-8').read().split('\n')
+    lines = [re.sub(r'\s+', ' ', raw.split('//')[0].strip()) for raw in raws]
     f = []
-    if '#include "neon64_asm.h"' not in lines:
-        f.append('not in the neon64_asm.h form: no #include "neon64_asm.h"')
+    if INCLUDE not in lines:
+        f.append('not in the neon64_asm.h form: no ' + INCLUDE)
+    for raw in raws:        # in comments too: a '#' is an immediate or the #include line, never another preprocessor line
+        t = ' '.join(raw.split())
+        if t != INCLUDE and (t.startswith('#') or re.search(r'#(?!\d)', t)):
+            f.append('preprocessor line (only %s is allowed): %s' % (INCLUDE, t.split('//')[0].strip() or t))
     for t in lines:
         if re.match(r'^\.(global|globl|type|size|hidden)\b', t) or re.match(r'^\.section \.note\.GNU-stack\b', t):
             f.append('not in the neon64_asm.h form: own directive "%s"' % t)
@@ -256,29 +308,22 @@ def form_findings(path, names):
     return f
 
 
-def a64_function(text, name, path):
-    """one function of the preprocessed text, from `ffts_a64_func name` to `ffts_a64_endfunc`"""
+def a64_function(body, name, path):
+    """one function of the statements of preprocess(), from `ffts_a64_func name` to `ffts_a64_endfunc`; the directives
+    inside it are skipped here and judged by text_findings()"""
     out, inside = [], False
-    for k, raw in enumerate(text.split('\n'), 1):
-        t = raw.split('//')[0].strip()
+    for k, t in enumerate(body, 1):
         if not inside:
-            if re.fullmatch(r'ffts_a64_func\s+' + re.escape(name), t):
-                inside = True
+            inside = t == 'ffts_a64_func ' + name
             continue
-        if t.startswith(('ffts_a64_endfunc', 'ffts_a64_func', '.size')):
+        if t.startswith(('ffts_a64_endfunc', 'ffts_a64_func')):
             break
-        if not t:
-            continue
-        m = re.match(r'^(\w+):\s*(.*)$', t)
-        if m:
-            out.append(('label', m.group(1))); t = m.group(2).strip()
-            if not t:
-                continue
-        if t.startswith('.'):
-            if t.startswith('.global') or t.startswith('.type'):
-                break
-            continue
-        out.append(('i', re.sub(r'\s+', ' ', t), k))
+        m = re.match(r'^(\w+): ?(.*)$', t)
+        while m:
+            out.append(('label', m.group(1))); t = m.group(2)
+            m = re.match(r'^(\w+): ?(.*)$', t)
+        if t and not t.startswith('.'):
+            out.append(('i', t, k))
     if not out:
         raise ValueError('function %s (ffts_a64_func %s) not found in %s' % (name, name, path))
     return out
@@ -413,7 +458,7 @@ class A64Sim:
             m = re.match(r'^(x\d+), ?(x\d+), ?#(\d+)$', rest)
             if m:   # [A64 subs_addsub_imm.txt:72] AddWithCarry(op1, NOT(imm), 1); Z = (result == 0)
                 v = lc(self.getx(m.group(2), t), -int(m.group(3))); self.setx(m.group(1), v, t); self.flags = v; return
-        if mn == 'nop':
+        if t == 'nop':
             return
         self.viol.append('instruction outside the checker vocabulary: ' + t)
 
@@ -491,9 +536,10 @@ def check(src_path, asm_path, prefix='neon_static', image='dp5', kernels=('x4', 
     gprs = {'r%d' % i: 'x%d' % i for i in range(13)}
     findings = form_findings(asm_path, ['%s_%s_%s' % (prefix, k, d) for k in kernels for d in 'fi'])
     try:
-        text = preprocess(asm_path, include_dir or os.path.dirname(os.path.abspath(src_path)), cpp)
+        head, text = preprocess(asm_path, include_dir or os.path.dirname(os.path.abspath(src_path)), cpp)
     except ValueError as ex:
         return findings + [str(ex)]
+    findings += text_findings(head, text)
     for k in kernels:
         for fw in (1, 0):
             name = '%s_%s_%s' % (prefix, k, 'f' if fw else 'i')
@@ -541,11 +587,11 @@ def check(src_path, asm_path, prefix='neon_static', image='dp5', kernels=('x4', 
     return findings
 
 
-def report(f, path, prefix):
+def report(f, path, prefix, kernels=('x4', 'x8', 'x8_t')):
     if not f:
-        print('check-asm %s %s_{x4,x8,x8_t}_{f,i}: EQUIVALENT (memory trace word by word incl. spills and ST2 order, '
+        print('check-asm %s %s_{%s}_{f,i}: EQUIVALENT (memory trace word by word incl. spills and ST2 order, '
               'branch conditions, final Q image and GPRs; loop x1/x2/x3 + induction step; no write to v8-v15/x18-x30/SP; '
-              'closed vocabulary, .4s only; neon64_asm.h form)' % (os.path.basename(path), prefix))
+              'closed vocabulary, .4s only; neon64_asm.h form)' % (os.path.basename(path), prefix, ','.join(kernels)))
     else:
         print('check-asm %s %s: %d finding(s)' % (os.path.basename(path), prefix, len(f)))
         for x in f[:14]:
@@ -928,9 +974,10 @@ def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', '
     src = open(src_path).read().split('\n')
     findings, details = form_findings(asm_path, ['%s_%s_%s' % (prefix, k, d) for k in kernels for d in 'fi']), []
     try:
-        text = preprocess(asm_path, include_dir or os.path.dirname(os.path.abspath(src_path)), cpp)
+        head, text = preprocess(asm_path, include_dir or os.path.dirname(os.path.abspath(src_path)), cpp)
     except ValueError as ex:
         return findings + [str(ex)], details
+    findings += text_findings(head, text)
     for k in kernels:
         for fw in (1, 0):
             name = '%s_%s_%s' % (prefix, k, 'f' if fw else 'i')
@@ -971,13 +1018,13 @@ def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', '
     return findings, details
 
 
-def report_final(f, details, path, prefix):
+def report_final(f, details, path, prefix, kernels=('x4', 'x8', 'x8_t')):
     if not f:
-        print('check-asm %s %s_{x4,x8,x8_t}_{f,i}: EQUIVALENT in the final state under the preconditions %s (every output '
+        print('check-asm %s %s_{%s}_{f,i}: EQUIVALENT in the final state under the preconditions %s (every output '
               'word: the same expression with the same operations and operand order, the same written words; whole '
               'functions at n = 32, 64, 96 and one iteration j from the induction-proven loop-head state; x19-x30, SP '
               'and the low halves of v8-v15 preserved, no x18; closed vocabulary, .4s only; neon64_asm.h form)' % (
-                  os.path.basename(path), prefix, FS_PRE))
+                  os.path.basename(path), prefix, ','.join(kernels), FS_PRE))
         for d in details:
             print('   ' + d)
     else:
@@ -997,13 +1044,17 @@ def main():
     ap.add_argument('--mode', default='trace', choices=('trace', 'final-state'),
                     help='trace (default): the same word events in the same order; final-state: the same final content '
                          'of every output word and the final ABI state, under the printed preconditions')
+    ap.add_argument('--kernels', default=','.join(KERN), help='the kernels to check, separated by commas (default all)')
     a = ap.parse_args()
+    kernels = tuple(a.kernels.split(','))
+    if len(set(kernels)) != len(kernels) or not set(kernels) <= set(KERN):
+        ap.error('--kernels: expected distinct names of %s' % ', '.join(KERN))
     if a.mode == 'final-state':
-        f, details = check_final(a.src, a.asm, a.prefix, include_dir=a.include_dir, cpp=a.cpp)
-        report_final(f, details, a.asm, a.prefix)
+        f, details = check_final(a.src, a.asm, a.prefix, kernels, include_dir=a.include_dir, cpp=a.cpp)
+        report_final(f, details, a.asm, a.prefix, kernels)
     else:
-        f = check(a.src, a.asm, a.prefix, a.image, include_dir=a.include_dir, cpp=a.cpp)
-        report(f, a.asm, a.prefix)
+        f = check(a.src, a.asm, a.prefix, a.image, kernels, include_dir=a.include_dir, cpp=a.cpp)
+        report(f, a.asm, a.prefix, kernels)
     sys.exit(1 if f else 0)
 
 

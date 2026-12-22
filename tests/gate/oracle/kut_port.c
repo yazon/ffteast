@@ -9,8 +9,9 @@
  * the printed provider name is "port".
  * Beyond the checker's own checks, every call here
  *   - runs through g1_canary_call (canary64.S) with garbage in x3-x16 and v0-v31 and canaries in x18-x29 and d8-d15;
- *     after the call x18-x29, d8-d15, SP and FPCR must be unchanged, and for x4/x8/x8_t also the high halves of
- *     v8-v15 and all of v24-v31 (the x kernels write only v0-v7 and v16-v23). The trampoline restores FPCR after
+ *     after the call x18-x29, d8-d15, SP and FPCR must be unchanged, for x4/x8/x8_t also the high halves of v8-v15
+ *     (the x kernels write no register of v8-v15), and for x4 also all of v24-v31 (x4 writes only v0-v7 and
+ *     v16-v23; x8 and x8_t use v16-v31). The trampoline restores FPCR after
  *     every call, so a kernel that changes it is blamed for its own calls only. A violation prints one "CANARY:"
  *     line that names the record and the registers, and is counted; report() prints the totals, and g1_check
  *     fails the run if there is any violation;
@@ -71,7 +72,7 @@ static void call(void *fn, const void *a0, const void *a1, const void *a2, int k
     if (st[197] != st[198]) add(" FPCR %#llx->%#llx", (long long) st[197], (long long) st[198]);
     if (image) {
         for (int k = 8; k <= 15; k++) if (st[133 + 2 * k] != st[33 + 2 * k]) add(" v%lld.hi", k, 0);
-        for (int k = 24; k <= 31; k++)
+        for (int k = 24; kind == G1K_X4 && k <= 31; k++)
             if (st[132 + 2 * k] != st[32 + 2 * k] || st[133 + 2 * k] != st[33 + 2 * k]) add(" v%lld", k, 0);
     }
     if (nwhy) {
