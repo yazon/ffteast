@@ -88,12 +88,12 @@ over the sizes shown, out of place: the real 1-D and the power-of-two complex 1-
 
 | Transform | Cortex-A76 (Raspberry Pi 5) | Neoverse-N1 |
 |---|---|---|
-| real 1-D, N = 64 … 65536 | 1.35–1.60 | 1.33–1.60 |
-| complex 1-D, N = 1000 and 4093 (Bluestein) | 1.35–1.42 | 1.34–1.42 |
-| complex 2-D, 32 × 32 … 512 × 512 | 1.11–1.42 | 1.05–1.16 |
-| complex 1-D, N = 128 … 131072 | 1.03–1.20 | 1.06–1.15 |
-| complex 1-D, N = 32 and 64 | 0.99–1.04 | 1.00–1.05 |
-| complex 1-D, N = 262144 … 1048576 | 0.83–0.95 | 1.00–1.09 |
+| real 1-D, N = 64 … 65536 | 1.48–1.82 | 1.45–1.82 |
+| complex 1-D, N = 1000 and 4093 (Bluestein) | 1.44–1.51 | 1.43–1.50 |
+| complex 2-D, 32 × 32 … 512 × 512 | 1.11–1.45 | 1.08–1.22 |
+| complex 1-D, N = 128 … 131072 | 1.10–1.29 | 1.14–1.22 |
+| complex 1-D, N = 32 and 64 | 1.02–1.08 | 1.03–1.09 |
+| complex 1-D, N = 262144 … 1048576 | 0.83–0.97 | 1.06–1.15 |
 
 From 2^18 complex points on, the data no longer fit in the caches of the Cortex-A76, and there the 32-bit code is
 faster.
@@ -103,15 +103,14 @@ build is this many times faster than the portable C build of the same library (`
 
 | Transform | Cortex-A520 | Cortex-A725 | Cortex-X4 |
 |---|---|---|---|
-| complex 1-D, N = 32 … 1048576 | 4.4–7.6 | 4.2–7.5 | 4.0–7.5 |
-| real 1-D, N = 64 … 65536 | 2.7–4.8 | 2.8–5.7 | 2.7–5.3 |
-| complex 2-D, 32 × 32 … 512 × 512 | 3.9–5.4 | 4.0–6.0 | 3.7–5.6 |
-| complex 1-D, N = 1000 and 4093 (Bluestein) | 5.2–5.5 | 6.2–6.5 | 5.7–5.9 |
+| complex 1-D, N = 32 … 1048576 | 4.6–8.2 | 4.4–8.3 | 4.1–8.1 |
+| real 1-D, N = 64 … 65536 | 3.4–6.1 | 3.2–6.5 | 3.0–6.1 |
+| complex 2-D, 32 × 32 … 512 × 512 | 3.9–5.6 | 4.1–6.5 | 3.8–5.9 |
+| complex 1-D, N = 1000 and 4093 (Bluestein) | 5.5–5.8 | 6.7–7.0 | 6.2–6.5 |
 
 Method: one thread pinned to one core, single precision, the median of five rounds; static libraries in Release mode.
 Against 32-bit ARM: GCC 13 (32-bit: `-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm`). On Android: NDK r30 clang,
-API level 37. The measurements were made with release 0.13.0, whose complex results are those of the 32-bit build bit
-for bit.
+API level 37.
 
 
 Notes
