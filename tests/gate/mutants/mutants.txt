@@ -160,6 +160,9 @@ x18 | neon_static_x4_f | 840 | ld1 {v2.4s, v3.4s}, [x1] | ld1 {v2.4s, v3.4s, v4.
 x19 | x | full | mutant | x8_f: a store moved above the fsub that computes one of its two registers
 x19 | neon_static_x8_f | 987 | fsub v19.4s, v6.4s, v16.4s | st1 {v18.4s, v19.4s}, [x4], #32
 x19 | neon_static_x8_f | 1001 | st1 {v18.4s, v19.4s}, [x4], #32 | fsub v19.4s, v6.4s, v16.4s
+x20 | x | quick | mutant | x4_f: two loads exchanged (the results are the same; only the trace mode of C sees the access order)
+x20 | neon_static_x4_f | 840 | ld1 {v2.4s, v3.4s}, [x1] | ld1 {v20.4s, v21.4s}, [x3], #32
+x20 | neon_static_x4_f | 841 | ld1 {v20.4s, v21.4s}, [x3], #32 | ld1 {v2.4s, v3.4s}, [x1]
 eq1 | x | quick | equivalent | x4_f: a two-register ld1 written as the equivalent ldp of two q registers
 eq1 | neon_static_x4_f | 846 | ld1 {v16.4s, v17.4s}, [x0], #32 | ldp q16, q17, [x0], #32
 

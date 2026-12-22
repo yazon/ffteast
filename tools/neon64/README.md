@@ -18,7 +18,7 @@ generator plus regeneration. The generated files are committed as `src/neon64_st
 | `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator). Default trace mode: memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. `--mode final-state`: the final content of every output word and the final ABI state, under stated preconditions (below). `--kernels x4,x8,x8_t` selects the kernels. The checks of the committed x kernels (`regen.sh`, gate stage S1) are the final-state mode on all six functions and the trace mode on x4, which keeps the A32 access order. |
 | `check_eo.py` | Independent final-state checker of the e and o kernels (`--func e\|o`), with its own A32 and A64 front ends (it imports nothing from `gen_dsplit.py`). It proves, for an enumeration of plans, that every output word ends with the A32 source's expression and that the ABI state is intact, under stated preconditions (below). It accepts other loop shapes, store orders and lane layouts (`.4s`, `.2d` element moves) than the D-split mapping, and it is the checker of the committed e and o kernels (`regen.sh`, gate stage S1). |
 | `static_check_eo.py` | Static scan of an assembled e/o object (`objdump -d --no-show-raw-insn` text): no fused FP op, no system-register access, no `x18`; the plan pointer `x0` neither written nor copied; callee-saved `d8`–`d15` saved before the first write, and the last write of each is its reload; SP adjusted in multiples of 16, or only by −N and +N (`sp=N`); the exact set of plan fields loaded by `ldr`/`ldp [x0, #imm]`, and no other access through `x0` (`expect=`); the four-leaf vocabulary (`fourleaf`): FP instructions on `.2s` or `.4s` vectors only (no scalar or by-element operand, no `.2d` or other arrangement), no permute other than `trn1`/`trn2`/`zip1`/`zip2` and `dup vN.2d, vM.d[i]`, and no other vector arrangement than `.2s` and `.4s`. With `obj=FILE` also the object: every global symbol `FUNC GLOBAL HIDDEN` with a size, `.note.GNU-stack` present, no relocations in `.text`, and a `bti c` landing pad as the first instruction of every function exactly when the object carries the BTI property note. |
-| `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only the caller-saved `v0`–`v7`, `v16`–`v31`, `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. |
+| `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only `v0`–`v7` and `v16`–`v23` (x4, its 1:1 image) or `v16`–`v31` (x8, x8_t), `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. |
 | `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs the checkers on the written files (`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode on the six functions and its trace mode on x4). The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
 
 All Python tools run with `python3` (standard library only); the checkers also need a C preprocessor driver
@@ -40,8 +40,17 @@ Both generators emit the form that `src/neon64_asm.h` defines:
 
 The checkers accept only this form. They reject a file without `#include "neon64_asm.h"`, with its own
 `.global`/`.type`/`.size`/`.hidden` or `.note.GNU-stack`, with literal plan offsets, or without exactly one
-`ffts_a64_func`/`ffts_a64_endfunc` pair per function. They then run the file through `<cpp> -E -P -I <include-dir>`
-and walk each function from `ffts_a64_func <name>` to `ffts_a64_endfunc <name>`.
+`ffts_a64_func`/`ffts_a64_endfunc` pair per function. They then run the file through `<cpp> -E -P -I <include-dir>`,
+with the predefined macros of the AArch64 target in the place of the driver's own, and walk each function from
+`ffts_a64_func <name>` to `ffts_a64_endfunc <name>`.
+
+The walk must see every instruction that the assembler sees. So `check_eo.py` and `check_x48.py` (both modes) also
+refuse any statement that could hide, repeat, insert or rename instructions:
+
+* a preprocessor line other than `#include "neon64_asm.h"`;
+* inside a function, a directive other than an alignment (`.if`, `.rept`, `.inst`, …) or a second statement on a line;
+* outside the functions, anything but `.arch armv8-a`, `.text` and the `.equ` lines of e and o, so any `.macro`;
+* in the text of `neon64_asm.h`, anything but its two macros and their symbol directives.
 
 ## Four leaves per iteration in the e and o kernels
 
@@ -107,10 +116,10 @@ mode still proves that form, and the gate checks that it does.
 
 The trace mode proves that the A64 code makes the same word accesses in the same order as the A32 source, which holds
 for any memory contents and any aliasing. A kernel that keeps a spilled value in a register, or orders independent
-accesses differently, as x8 and x8_t do, changes that order. `check_x48.py --mode final-state` proves the weaker property that such a
-change needs: every output word ends with the same symbolic expression as in the A32 source (the same operations with
-the same operand order, which also fixes the NaN payload when FPCR.DN is 0), the same words are written, and the final
-ABI state is intact.
+accesses differently, as x8 and x8_t do, changes that order. `check_x48.py --mode final-state` proves the weaker
+property that such a change needs: every output word ends with the same symbolic expression as in the A32 source (the
+same operations with the same operand order, which also fixes the NaN payload when FPCR.DN is 0), the same words are
+written, and the final ABI state is intact.
 
 * **Memory model.** Word-granular. An address is a normalised linear expression over `data`, `n` and `ws` (and the
   iteration index `j`) plus a constant. A load returns the last value stored to its word, otherwise the initial content

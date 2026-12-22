@@ -24,8 +24,9 @@ usage:
 
 Stages and their verdicts (no blanks inside a verdict):
   C    the symbolic checker of S1 (tools/neon64/check_eo.py for e and o; check_x48.py for x: its final-state mode on
-       the six functions and, if that passes, its trace mode on x4): pass | red (findings) | red:simerr (among the findings, an instruction the checker's simulation could not
-       evaluate: it refuses the source, but by an internal error rather than a semantic difference)
+       the six functions and, if that passes, its trace mode on x4): pass | red (findings) | red:simerr (among the
+       findings, an instruction the checker's simulation could not evaluate: it refuses the source, but by an internal
+       error rather than a semantic difference)
   S2   the static checks of S2 on the mutant object and source: the kernel scan (static_check_eo.py or
        static_check_x48.py), the instruction scan of lib.sh (fused multiply-add, FPCR/FPSR access, x18) and the
        Armv8.0-A vocabulary: pass | red:<scan,isa,arch: the checks that report it, joined by '+'>

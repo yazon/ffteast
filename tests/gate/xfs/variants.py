@@ -37,15 +37,22 @@ Plants (NOT equivalent in the final-state mode, each with its own finding; ancho
   outside       committed, x8_f: one more store after the last one, 32 bytes past row 7's chunk (past data at the end)
   undecided     committed, x8_i: a load through x9, which no precondition places
   x4_swap       committed, x4_i: the operands of an fsub swapped (the kernel without a loop)
+Hidden plants (one_to_one, x8_f: the assembler sees other instructions than a reader of the lines; both modes refuse
+them by their statements):
+  hide_if0      an fadd inside .if 0 ... .endif: it is not assembled
+  hide_inst     an fsub into the register of that fadd after it, written as .inst
+  hide_ifdef    the operands of that fadd swapped under #ifdef __aarch64__, the unchanged fadd in the #else branch
+  hide_macro    a macro named fadd that expands to an fsub, before the first function
 """
 import re, sys
 
 X8 = ('neon_static_x8_f', 'neon_static_x8_i', 'neon_static_x8_t_f', 'neon_static_x8_t_i')
 FP = ('fadd', 'fsub', 'fmul')
 KEPT = 'fadd v16.4s, v7.4s, v1.4s'          # the first reader of the kept pair of row 1
+HIDE = 'fadd v1.4s, v19.4s, v18.4s'         # the fadd of the hidden plants, in the 1:1 form
 
-# name: (kind, base, edits); an edit is ('sink', functions) or (operation, function, anchor, instructions), operation
-# subst, before or after, instructions separated by ';'
+# name: (kind, base, edits); an edit is ('sink', functions), ('top', lines) before the first function, or (operation,
+# function, anchor, lines), operation subst, before or after; lines are separated by ';'
 VARIANTS = {
     'one_to_one': ('fixture', 'one_to_one', []),
     'one_to_one_reorder': ('fixture', 'one_to_one', [('sink', X8)]),
@@ -65,6 +72,11 @@ VARIANTS = {
     'undecided': ('plant', 'committed', [('subst', 'neon_static_x8_i', 'ld1 {v26.4s, v27.4s}, [x12]',
                                           'ld1 {v26.4s, v27.4s}, [x9]')]),
     'x4_swap': ('plant', 'committed', [('subst', 'neon_static_x4_i', 'fsub v0.4s, v5.4s, v0.4s', 'fsub v0.4s, v0.4s, v5.4s')]),
+    'hide_if0': ('plant', 'one_to_one', [('subst', 'neon_static_x8_f', HIDE, '.if 0;' + HIDE + ';.endif')]),
+    'hide_inst': ('plant', 'one_to_one', [('after', 'neon_static_x8_f', HIDE, '.inst 0x4eb2d661')]),
+    'hide_ifdef': ('plant', 'one_to_one', [('subst', 'neon_static_x8_f', HIDE, '#ifdef __aarch64__;'
+                                            'fadd v1.4s, v18.4s, v19.4s;#else;' + HIDE + ';#endif')]),
+    'hide_macro': ('plant', 'one_to_one', [('top', '.macro fadd a, b, c;fsub \\a, \\b, \\c;.endm')]),
 }
 
 
@@ -129,14 +141,17 @@ def sink(lines, name):
     return lines[:lab[0] + 1] + [lines[i] for i, _ in seq] + lines[br[0]:]
 
 
+def planted(new):
+    return ['\t%-44s// planted' % x.strip() for x in new.split(';')]
+
+
 def anchored(lines, op, name, old, new):
     a, b = function(lines, name)
     hits = [i for i in range(a + 1, b) if code_of(lines[i]) == old]
     if len(hits) != 1:
         raise EditError('%s: the anchor "%s" matches %d instructions' % (name, old, len(hits)))
     i = hits[0]
-    ins = ['\t%-44s// planted' % x.strip() for x in new.split(';')]
-    return lines[:i + (op == 'after')] + ins + lines[i + (op != 'before'):]
+    return lines[:i + (op == 'after')] + planted(new) + lines[i + (op != 'before'):]
 
 
 def make(name, lines):
@@ -146,6 +161,9 @@ def make(name, lines):
         if step[0] == 'sink':
             for fn in step[1]:
                 lines = sink(lines, fn)
+        elif step[0] == 'top':
+            i = function(lines, 'neon_static_x4_f')[0]
+            lines = lines[:i] + planted(step[1]) + lines[i:]
         else:
             lines = anchored(lines, *step)
     return lines

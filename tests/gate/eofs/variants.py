@@ -46,6 +46,10 @@ four-leaf iteration, in a tail or the no-tail exit only at its parity):
   d8          e_f: d8 not restored (ldp d16, d9 for ldp d8, d9 at the return)
   field       o_f: eo_ws loaded where the A32 source loads oe_ws
   undecided   e_f, EE body: a load through x17, which no precondition places
+Hidden plants (the assembler sees other instructions than a reader of the lines; refused by their statements):
+  hide_inst   o_i, EE body: an fsub into the register of an fadd after it, written as .inst
+  hide_ifdef  e_f, EE body: the operands of an fadd swapped under #ifdef __aarch64__, the unchanged fadd under #else
+  hide_macro  o: a macro named fadd that expands to an fsub, before the first function
 """
 import re, sys
 
@@ -81,6 +85,10 @@ VARIANTS = {
                               'ldr x11, [x0, #PLAN_EO_WS]')]),
     'undecided': ('plant', 'e', [('subst', 'neon_static_e_f', '1', 'ld2 {v20.4s, v21.4s}, [x1], #32',
                                   'ld2 {v20.4s, v21.4s}, [x17], #32')]),
+    'hide_inst': ('plant', 'o', [('after', 'neon_static_o_i', '1', 'fadd v0.4s, v0.4s, v30.4s', '.inst 0x4ebed400')]),
+    'hide_ifdef': ('plant', 'e', [('subst', 'neon_static_e_f', '1', 'fadd v0.4s, v0.4s, v30.4s',
+                                   '#ifdef __aarch64__;fadd v0.4s, v30.4s, v0.4s;#else;fadd v0.4s, v0.4s, v30.4s;#endif')]),
+    'hide_macro': ('plant', 'o', [('top', 'neon_static_o_f', '.macro fadd a, b, c;fsub \\a, \\b, \\c;.endm')]),
 }
 
 
@@ -288,9 +296,14 @@ def anchored(lines, name, reg, old, new, op):
         raise EditError('%s: the anchor "%s" matches %d instructions in %s' % (name, old, len(hits), reg or 'the function'))
     i = hits[0]
     rec = parse_line(lines[i])
-    if op == 'subst':
+    if op == 'subst' and ';' not in new:
         return lines[:i] + [Ins(new, rec.comment).tagged('(planted)').text()] + lines[i + 1:]
-    return lines[:i + 1] + [Ins(new, '// planted').text()] + lines[i + 1:]
+    return lines[:i + (op != 'subst')] + planted(new) + lines[i + 1:]
+
+
+def planted(new):
+    """the planted lines, separated by ';'"""
+    return [Ins(x, '// planted').text() for x in new.split(';')]
 
 
 def swap(lines, name, reg, x, y):
@@ -313,6 +326,9 @@ def make(name, lines):
                 lines = {'sink': sink, 'forms': forms, 'tailfirst': tailfirst}[step[0]](lines, fn)
         elif step[0] == 'swap':
             lines = swap(lines, step[1], step[2], step[3], step[4])
+        elif step[0] == 'top':
+            i = next(i for i, l in enumerate(lines) if l.split() == ['ffts_a64_func', step[1]])
+            lines = lines[:i] + planted(step[2]) + lines[i:]
         else:
             lines = anchored(lines, step[1], step[2], step[3], step[4], step[0])
     return lines

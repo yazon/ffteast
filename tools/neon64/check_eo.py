@@ -55,8 +55,12 @@ Model (both sides):
     the A64 code at ret, the ABI state: SP back at its entry value, x19-x30 unchanged, the low halves of v8-v15
     unchanged, x18 never named, x0 (the plan pointer) never written, no stack access below SP (AAPCS64 has no red
     zone) and SP 16-byte aligned wherever it is a base. The A32 walk must write every word of the N/8 blocks (a check
-    of this front end). A directive inside a function other than an alignment (.inst, .word, .rept, ...) is a
-    finding, because it could hide instructions.
+    of this front end).
+  * Every statement that could make the assembler see other instructions than the walk is a finding: a preprocessor line
+    other than the #include, a directive inside a function other than an alignment (.if, .inst, .word, .rept, ...), a
+    statement outside the functions other than .arch armv8-a, .text and the .equ of the plan fields (so a macro named
+    like a mnemonic), a second statement on a line, and a statement of neon64_asm.h other than its two macros and their
+    symbol directives. The file is preprocessed with the AArch64 target macros in the place of the driver's own.
 
 A64 vocabulary (anything else is a finding): fadd/fsub/fmul (vector, .2s or .4s); trn1/trn2, zip1/zip2, uzp1/uzp2
 (.2s, .4s, .2d); ext (.8b, .16b, word multiples); dup (element; .2s, .4s, .2d); ins and mov (element .s/.d; whole
@@ -528,23 +532,72 @@ class A32Sim:
 
 
 # ------------------------------------------------------------------ A64 front end (own parser)
-def preprocess(path, include_dir, cpp):
+INCLUDE = '#include "neon64_asm.h"'
+# the AArch64 target's predefined macros (-undef drops those of the <cpp> driver's own target)
+TARGET_DEFS = ['-undef'] + ['-D%s=1' % m for m in ('__aarch64__', '__AARCH64EL__', '__LP64__', '_LP64', '__ELF__',
+                                                  '__linux__', '__ARM_NEON')]
+
+
+def cpp_statements(cpp, include_dir, arg, text=None):
+    """the statements (one per non-blank line, blanks normalised) of a .S as the assembler of an AArch64 build sees it"""
     try:
-        r = subprocess.run(shlex.split(cpp) + ['-E', '-P', '-x', 'assembler-with-cpp', '-I', include_dir, path],
-                           capture_output=True, text=True)
+        r = subprocess.run(shlex.split(cpp) + ['-E', '-P'] + TARGET_DEFS + ['-x', 'assembler-with-cpp', '-I', include_dir, arg],
+                           input=text, capture_output=True, text=True)
     except OSError as ex:
         raise ValueError('%s: %s' % (cpp, ex))
     if r.returncode:
         raise ValueError('%s -E failed: %s' % (cpp, ' '.join(r.stderr.split())[:200]))
-    return r.stdout
+    lines = (' '.join(raw.split('//')[0].split()) for raw in r.stdout.split('\n'))
+    return [t for t in lines if t]
+
+
+def preprocess(path, include_dir, cpp):
+    """(statements of neon64_asm.h, statements of the file after them)"""
+    head, full = cpp_statements(cpp, include_dir, '-', INCLUDE + '\n'), cpp_statements(cpp, include_dir, path)
+    if not head or full[:len(head)] != head:
+        raise ValueError('not in the neon64_asm.h form: the text does not start with that of neon64_asm.h')
+    return head, full[len(head):]
+
+
+def text_findings(head, body):
+    """the statements that could make the assembler see other instructions than the walk: anything in neon64_asm.h but
+    its two macros and their symbol directives; outside the functions anything but .arch armv8-a, .text and the .equ of
+    the plan fields (so a macro named like a mnemonic); inside a function a directive other than an alignment (.if,
+    .rept, .inst, ...) and a second statement on a line"""
+    f, fn = [], None
+    for t in head:
+        if not (re.fullmatch(r'\.macro ffts_a64_(end)?func name|\\name:', t) or
+                re.match(r'\.(text|p2align|global|hidden|type|size|endm|pushsection|popsection)\b[^;]*$', t)):
+            f.append('neon64_asm.h: statement other than its two macros and their symbol directives: ' + t)
+    for t in body:
+        w = t.split()
+        if w[0] in ('ffts_a64_func', 'ffts_a64_endfunc') and len(w) == 2:
+            if fn != (None if w[0] == 'ffts_a64_func' else w[1]):
+                f.append('ffts_a64_func and ffts_a64_endfunc do not alternate: ' + t)
+            fn = w[1] if w[0] == 'ffts_a64_func' else None
+        elif fn is None:
+            if t not in ('.arch armv8-a', '.text') and not re.fullmatch(r'\.equ PLAN_\w+, \d+', t):
+                f.append('statement outside the functions (only .arch armv8-a, .text and .equ PLAN_X are allowed): ' + t)
+        else:
+            s = re.sub(r'^([\w.$]+: ?)+', '', t)
+            if s.startswith('.') and not re.fullmatch(r'\.(p2align|balign|align) \d+', s):
+                f.append('%s: directive inside the function (only alignment directives are allowed): %s' % (fn, s))
+            elif ';' in s:
+                f.append('%s: more than one statement on a line: %s' % (fn, s))
+    return f
 
 
 def form_findings(path, names, hdr):
     """the neon64_asm.h form, on the file text before preprocessing; plan offsets only as .equ PLAN_X, FFTS_PLAN_X"""
-    lines = [re.sub(r'\s+', ' ', raw.split('//')[0].strip()) for raw in open(path, encoding='utf-8').read().split('\n')]
+    raws = open(path, encoding='utf-8').read().split('\n')
+    lines = [re.sub(r'\s+', ' ', raw.split('//')[0].strip()) for raw in raws]
     f = []
-    if '#include "neon64_asm.h"' not in lines:
-        f.append('not in the neon64_asm.h form: no #include "neon64_asm.h"')
+    if INCLUDE not in lines:
+        f.append('not in the neon64_asm.h form: no ' + INCLUDE)
+    for raw in raws:        # in comments too: a '#' is an immediate or the #include line, never another preprocessor line
+        t = ' '.join(raw.split())
+        if t != INCLUDE and (t.startswith('#') or re.search(r'#(?!-?\d|PLAN_[A-Z])', t)):
+            f.append('preprocessor line (only %s is allowed): %s' % (INCLUDE, t.split('//')[0].strip() or t))
     for t in lines:
         if re.match(r'^\.(global|globl|type|size|hidden)\b', t) or re.match(r'^\.section \.note\.GNU-stack\b', t):
             f.append('not in the neon64_asm.h form: own directive "%s"' % t)
@@ -562,8 +615,8 @@ def form_findings(path, names, hdr):
 def equ_map(text, hdr):
     """.equ NAME, VALUE of the preprocessed text -> NAME: LP64 offset (VALUE an FFTS_PLAN_X name or a number)"""
     eq = {}
-    for raw in text.split('\n'):
-        m = re.match(r'^\s*\.(?:equ|set)\s+(\w+)\s*,\s*(\S+)\s*$', raw.split('//')[0])
+    for t in text:
+        m = re.match(r'^\.(?:equ|set) (\w+) ?, ?(\S+)$', t)
         if m:
             v = m.group(2)
             if v in hdr['macro']:
@@ -574,33 +627,25 @@ def equ_map(text, hdr):
 
 
 def a64_function(text, name, path):
-    """one function of the preprocessed text, from `ffts_a64_func name` to `ffts_a64_endfunc`: (program, directives);
-    an alignment directive is skipped, any other directive inside the function (.inst, .word, .rept, ...) is returned,
-    because it could hide instructions"""
-    out, dirs, inside = [], [], False
-    for k, raw in enumerate(text.split('\n'), 1):
-        t = raw.split('//')[0].strip()
+    """one function of the statements of preprocess(), from `ffts_a64_func name` to `ffts_a64_endfunc`; directives inside
+    it are skipped here and judged by text_findings()"""
+    out, inside = [], False
+    for k, t in enumerate(text, 1):
         if not inside:
-            if re.fullmatch(r'ffts_a64_func\s+' + re.escape(name), t):
-                inside = True
+            inside = t == 'ffts_a64_func ' + name
             continue
-        if t.startswith(('ffts_a64_endfunc', 'ffts_a64_func', '.size')):
+        if t.startswith(('ffts_a64_endfunc', 'ffts_a64_func')):
             break
         while True:
             m = re.match(r'^([A-Za-z_.$0-9]+):\s*(.*)$', t)
             if not m:
                 break
             out.append(('label', m.group(1))); t = m.group(2).strip()
-        if not t:
-            continue
-        if t.startswith('.'):
-            if not re.match(r'^\.(p2align|balign|align)\b', t):
-                dirs.append(t)
-            continue
-        out.append(('i', re.sub(r'\s+', ' ', t), k))
+        if t and not t.startswith('.'):
+            out.append(('i', t, k))
     if not out:
         raise ValueError('function %s (ffts_a64_func %s) not found in %s' % (name, name, path))
-    return out, dirs
+    return out
 
 
 # arrangements: (datasize in words, element size in words); byte arrangements only where the word layout is exact
@@ -1165,17 +1210,16 @@ def check(src_path, asm_path, func, prefix='neon_static', include_dir=None, cpp=
     glob = form_findings(asm_path, names, hdr)
     per, details = {}, []
     try:
-        text = preprocess(asm_path, inc, cpp)
+        head, text = preprocess(asm_path, inc, cpp)
     except ValueError as ex:
         return per, glob + [str(ex)], details
+    glob += text_findings(head, text)
     equ = equ_map(text, hdr)
     for fw, name in zip((1, 0), names):
         try:
-            prog64, dirs = a64_function(text, name, asm_path)
+            prog64 = a64_function(text, name, asm_path)
         except ValueError as ex:
             glob.append(str(ex)); continue
-        glob += ['%s: directive inside the function (only alignment directives are allowed): %s' % (name, d)
-                 for d in dirs]
         prog32 = a32_program(src, func, fw)
         res, words, n32, n64 = [], 0, 0, 0
         for i0 in i0s:

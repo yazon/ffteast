@@ -69,6 +69,7 @@ x16    red        red:scan+isa fail:x4=57,chain=5            fail:x4=3642,chain=
 x17    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=286:d          fail:fzdn=70,dn0=70,rm=108
 x18    red        pass         crash:iso                     crash:iso                          crash:ws_L0_end        crash:ws_L0_end
 x19    red        pass         fail:x8=48,chain=4            fail:x8=3624,chain=10              fail:x8=288:d          fail:fzdn=72,dn0=72,rm=108
+x20    red        pass         pass                          pass                               pass                   pass
 eq1    pass       red:scan     pass                          pass                               pass                   pass
 lib01  red        red:scan     fail:x8=48,chain=4,canary=144 fail:x8=3624,chain=10,canary=10872 fail:x8=288:dc         fail:fzdn=72,dn0=72,rm=108
 lib02  red        pass         pass                          pass                               pass                   pass
