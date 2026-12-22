@@ -22,6 +22,7 @@
  *   -1   execute the 1-D plans only (32-bit ARM NEON and x86-64 builds, whose real 2-D transforms crash)
  *   -c   control for a library without the checks: no plan is executed or freed (ffts_free frees parts of some plans
  *        of rank 3 twice) and the odd sizes, whose construction writes outside its tables, are left out
+ *   -p   control of the comparison: the first output word of every executed plan becomes a NaN
  */
 #include <math.h>
 #include <stdint.h>
@@ -33,7 +34,7 @@
 #define MAXROW 1024
 #define MAXROWS 64
 
-static int only_1d, control;
+static int only_1d, control, plant;
 static long lines, flagged;
 
 static int pow2(size_t n) { return n >= 4 && !(n & (n - 1)); }
@@ -57,15 +58,25 @@ static double *circle(size_t n)
     return t;
 }
 
+/* n words of out against want: every one within 2e-6 of the largest |want|; a NaN is never within */
+static int close_to(const float *out, const double *want, double scale, size_t n)
+{
+    double top = 0;
+    size_t i;
+    for (i = 0; i < n; i++) if (fabs(want[i] * scale) > top) top = fabs(want[i] * scale);
+    for (i = 0; i < n; i++) if (!(fabs(out[i] - want[i] * scale) <= 2e-6 * top)) return 0;
+    return 1;
+}
+
 /* executes p on n1 rows of n2 values and compares with the DFT: rows, then columns, in double precision */
 static int right(ffts_plan_t *p, size_t n1, size_t n2, int sign)
 {
     const size_t c = n2 / 2 + 1, real = n1 * n2, cplx = 2 * n1 * c;
     double *x = alloc_d(real), *row = alloc_d(cplx), *ref = alloc_d(cplx), *t1 = circle(n1), *t2 = circle(n2);
-    double err = 0, top = 0;
     float *in, *out;
     uint32_t seed = 1;
     size_t i, j, a, b;
+    int ok;
 
     if (posix_memalign((void **) &in, 64, cplx * sizeof *in) ||
         posix_memalign((void **) &out, 64, cplx * sizeof *out)) {
@@ -88,25 +99,12 @@ static int right(ffts_plan_t *p, size_t n1, size_t n2, int sign)
             ref[2 * (a * c + b) + 1] += re * wi + im * wr;
         }
     }
-    if (sign < 0) {
-        for (i = 0; i < real; i++) in[i] = (float) x[i];
-        ffts_execute(p, in, out);
-        for (i = 0; i < cplx; i++) {
-            const double e = fabs(out[i] - ref[i]);
-            if (!(e <= err)) err = e;
-            if (fabs(ref[i]) > top) top = fabs(ref[i]);
-        }
-    } else {
-        for (i = 0; i < cplx; i++) in[i] = (float) ref[i];
-        ffts_execute(p, in, out);
-        for (i = 0; i < real; i++) {
-            const double r = x[i] * (double) real, e = fabs(out[i] - r);
-            if (!(e <= err)) err = e;
-            if (fabs(r) > top) top = fabs(r);
-        }
-    }
+    for (i = 0; i < (sign < 0 ? real : cplx); i++) in[i] = (float) (sign < 0 ? x[i] : ref[i]);
+    ffts_execute(p, in, out);
+    if (plant) out[0] = NAN;
+    ok = sign < 0 ? close_to(out, ref, 1, cplx) : close_to(out, x, (double) real, real);
     free(x); free(row); free(ref); free(t1); free(t2); free(in); free(out);
-    return err <= 2e-6 * top;
+    return ok;
 }
 
 static void one(const char *ctor, int rank, size_t *Ns, int sign)
@@ -150,7 +148,8 @@ int main(int argc, char **argv)
     for (a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "-1")) only_1d = 1;
         else if (!strcmp(argv[a], "-c")) control = 1;
-        else { fprintf(stderr, "usage: plan_args [-1] [-c]\n"); return 2; }
+        else if (!strcmp(argv[a], "-p")) plant = 1;
+        else { fprintf(stderr, "usage: plan_args [-1] [-c] [-p]\n"); return 2; }
     }
     for (s = -1; s <= 1; s += 2) {
         for (i = 0; i <= 70; i++) { Ns[0] = i; one("1d_real", 1, Ns, s); }

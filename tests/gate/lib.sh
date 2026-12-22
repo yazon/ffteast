@@ -350,6 +350,18 @@ ab_done() {
 # ab_cmp <reference> <file>: the configuration lines of an A/B harness output against the lines with the same key
 # (kind, shape, sign, mode, offset, pattern) in the reference output; prints "<n> lines: <i> identical, <d> differing,
 # <m> without a reference line" and, if some differ, "; differing by pattern: <pattern>=<count> ..."
+ab_cmp() {
+    awk 'NR == FNR { if ($1 != "END") ref[$1 " " $2 " " $3 " " $4 " " $5 " " $6] = $0; next }
+         $1 == "END" { next }
+         { n++; k = $1 " " $2 " " $3 " " $4 " " $5 " " $6
+           if (!(k in ref)) miss++; else if (ref[k] != $0) { d++; dp[$6]++ } else same++ }
+         END { printf "%d lines: %d identical, %d differing, %d without a reference line", n, same, d, miss
+               np = split("p0 p1 p2 p3 p4 p5 p6 s0 s1 s2 s3 s4 s5 s6 n0 n1 pairs uni exact sparse sub inf nan groups allpairs words *", P, " "); s = ""
+               for (i = 1; i <= np; i++) if (P[i] in dp) s = s " " P[i] "=" dp[P[i]]
+               if (s != "") printf "; differing by pattern:%s", s
+               print "" }' "$1" "$2"
+}
+
 # plans_eval <build...>: the runs plans_<build> of e2e/plan_args.c; prints "<calls with the right answer> <a summary per
 # build>"; status 1 if a run is incomplete or a call is flagged
 plans_eval() {
@@ -364,17 +376,6 @@ plans_eval() {
     done
     echo "$n ${d#; }"
     return $st
-}
-ab_cmp() {
-    awk 'NR == FNR { if ($1 != "END") ref[$1 " " $2 " " $3 " " $4 " " $5 " " $6] = $0; next }
-         $1 == "END" { next }
-         { n++; k = $1 " " $2 " " $3 " " $4 " " $5 " " $6
-           if (!(k in ref)) miss++; else if (ref[k] != $0) { d++; dp[$6]++ } else same++ }
-         END { printf "%d lines: %d identical, %d differing, %d without a reference line", n, same, d, miss
-               np = split("p0 p1 p2 p3 p4 p5 p6 s0 s1 s2 s3 s4 s5 s6 n0 n1 pairs uni exact sparse sub inf nan groups allpairs words *", P, " "); s = ""
-               for (i = 1; i <= np; i++) if (P[i] in dp) s = s " " P[i] "=" dp[P[i]]
-               if (s != "") printf "; differing by pattern:%s", s
-               print "" }' "$1" "$2"
 }
 
 # hash_file <name> <kind...>: concatenate the per-kind outputs of <name>, in the given order, to $WORK/res/<name>.txt

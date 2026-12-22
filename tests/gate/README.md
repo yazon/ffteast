@@ -358,8 +358,10 @@ and rank in both directions. A plan must exist exactly for a 1-D power of two N 
 size and a power of two N2 ≥ 4; every other call must return NULL. Each plan of up to 64 × 1024 points runs once and is
 compared with a double-precision DFT. It runs on the library under test and the generic C build (`S6.plans`), on the
 NDK build at API 37 (`S7.plans`) and on the ARM32 and x86-64 builds (`R.plans`), whose real 2-D plans are made but not
-executed, because upstream's real 2-D code crashes there. The control `S8.plans` runs it on `b22d839`, which has no
-checks: it must see every plan that `b22d839` makes for a size or rank it computes wrongly.
+executed, because upstream's real 2-D code crashes there. The control `S8.plans` runs the calls with even sizes on
+`b22d839`, which has no checks, and executes nothing: it must see each plan that `b22d839` makes for a size or rank it
+computes wrongly. The control `S8.plans_nan` puts a NaN into the output of every executed plan: each must fail the
+comparison.
 
 ## Stage H and the deny-list
 

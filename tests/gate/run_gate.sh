@@ -1093,7 +1093,7 @@ fi
 # the constructor checks (e2e/plan_args.c): the library under test and the generic C build (S6), the NDK API 37 default
 # build (S7), the ARM32 config A and x86-64 builds of the work tree (R); the control on e3, b22d839 without checks (S8)
 PLANS=$HERE/e2e/plan_args.c
-if on S6; then
+if on S6 || on S8; then
     for l in lut gen; do
         if built $l; then hl plans_$l "${CC64[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/$l/libffts.a" -lm -static || true; fi
     done
@@ -1289,7 +1289,7 @@ fi
     if on S6; then echo "X|plans_lut|q64|h/plans_lut|"; echo "X|plans_gen|q64|h/plans_gen|"; fi
     if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; fi
     if on R; then echo "X|plans_ra32|q32|h/plans_ra32|-1"; echo "X|plans_x86b|native|h/plans_x86b|-1"; fi
-    if on S8; then echo "X|plans_e3|q64|h/plans_e3|-c"; fi
+    if on S8; then echo "X|plans_e3|q64|h/plans_e3|-c"; echo "X|plans_nan|q64|h/plans_lut|-p"; fi
     if on S7 && [ "$FULL" = 1 ]; then
         # the BTI programs: bti_ind under BTI enforcement and on the Armv8.0-A baseline, the negative control
         echo "X|bti_ind|qmax|h/bti_ind|"; echo "X|bti_ind_a53|q64|h/bti_ind|"; echo "X|bti_probe|qmax|h/bti_probe|"
@@ -2347,6 +2347,12 @@ if on S8; then
     n=$(grep -c ' chk=X$' "$f" 2> /dev/null || true); n1=$(grep ' chk=X$' "$f" 2> /dev/null | grep -vc ' want=null got=plan ' || true)
     { [ "${n:-0}" -gt 0 ] && [ "$n1" = 0 ]; } || st=1
     verdict S8.plans "${n:--}" "$st" "e2e/plan_args.c -c (even sizes, nothing executed) on e3, b22d839 without the constructor checks: $(tail -n 1 "$f" 2> /dev/null); plans that must be refused, each seen"
+    # the comparison with the DFT: one NaN in the output of every executed plan of the library under test
+    f=$WORK/res/x/plans_nan.txt
+    st=0; ab_done "$f" plan_args || st=1
+    n=$(grep -c ' res=bad chk=D$' "$f" 2> /dev/null || true)
+    { [ "${n:-0}" -gt 0 ] && [ "$(grep -c ' chk=[^-]' "$f")" = "$n" ] && ! grep -q ' res=ok ' "$f"; } || st=1
+    verdict S8.plans_nan "${n:--}" "$st" "e2e/plan_args.c -p (the first output word of every executed plan made a NaN) on the library under test: $(tail -n 1 "$f" 2> /dev/null); every executed plan fails the comparison with the DFT"
     # a planted numeric error (every output word x (1 + 2^-19) in the error check): every checked run over the bound
     hash_file plant_err c1d_small bluestein
     s1=0; r1=$(cmph --bound "$WORK/res/plant_err.txt" c1d_small bluestein 2>&1) || s1=$?
