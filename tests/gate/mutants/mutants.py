@@ -4,6 +4,8 @@
 """mutants.py - the planted kernel defects of gate stage S8: applies the mutants of mutants.txt to copies of the
 committed kernel sources src/neon64_static_{e,o,x}.S in the gate's work directory, and judges each mutant's stage
 results against the verdicts pinned in verdicts.txt. run_gate.sh drives it; it never edits a file of the repository.
+A second table, fused.txt with fused_verdicts.txt, has the mutants of the fused form of the x kernels (gen_x48.py --form
+fused, generated in the work directory); it is used in the same way in the place of mutants.txt and verdicts.txt.
 
 usage:
   mutants.py list <mutants.txt> quick|full
@@ -14,13 +16,14 @@ usage:
       lines (a refused mutant is a fatal error for the gate, never a pass)
   mutants.py check <mutants.txt>
       parses the table and checks its own rules (exit 0 or 1)
-  mutants.py judge <mutants.txt> <verdicts.txt> <result dir> quick|full [--actual]
+  mutants.py judge <mutants.txt> <verdicts.txt> <result dir> quick|full [--fused-ops N] [--actual]
       classifies the stage results of every mutant of the tier (files <result dir>/<name>.<stage>.*, written by
       run_gate.sh) into one verdict per stage, and compares them with verdicts.txt. Prints one line per mutant,
           MUT <name> <family> <kind> MATCH|DIFF <verdict per stage>
       with the pinned verdicts after DIFF, then one line per family, "FAMILY <family> <matching> <mutants>".
       Exit 0 if every mutant of the tier matches, 1 otherwise. --actual prints the observed verdicts as verdicts.txt
-      lines instead (for re-pinning after a deliberate change; the diff of verdicts.txt is then reviewed).
+      lines instead (for re-pinning after a deliberate change; the diff of verdicts.txt is then reviewed). --fused-ops:
+      the number of fused multiply-adds the kernel object must have (default 0; the fused form: 56).
 
 Stages and their verdicts (no blanks inside a verdict):
   C    the symbolic checker of S1 (tools/neon64/check_eo.py for e and o; check_x48.py for x: its final-state mode on
@@ -29,7 +32,8 @@ Stages and their verdicts (no blanks inside a verdict):
        error rather than a semantic difference)
   S2   the static checks of S2 on the mutant object and source: the kernel scan (static_check_eo.py or
        static_check_x48.py), the instruction scan of lib.sh (fused multiply-add, FPCR/FPSR access, x18) and the
-       Armv8.0-A vocabulary: pass | red:<scan,isa,arch: the checks that report it, joined by '+'>
+       Armv8.0-A vocabulary: pass | red:<scan,isa,arch: the checks that report it, joined by '+'>. isa: another number
+       of fused multiply-adds than --fused-ops, or any FPCR/FPSR access or x18
   S3s, S3b  the per-pass oracle g1_check -m both on golden_n32-1024 (S3s) and golden_big (S3b), the mutated kernel
        source's kinds as provider port and every other kind ref:
        pass | crash:iso | crash:chain (a fatal signal, in the mode named) | fail:<k>=<n>,... where <k> is a kind with
@@ -42,6 +46,8 @@ Stages and their verdicts (no blanks inside a verdict):
        copy changed)
   S5   the same harness in its special-value mode at base offset 64 B: pass | crash:<region> |
        fail:<check>=<n>,... (fzdn, dn0, rm: the failing configurations of each check)
+  For fused.txt: C is the final-state mode with --form fused, S3s and S3b compare with those golden files as
+  oracle/g1_rerec.c recorded them again with the fused model, and d in S4 and S5 is a difference to that model.
   Any stage also gives timeout (the process exceeded its time limit) or err (no result could be read). A mutant that
   was refused or did not assemble gives refused or noasm for every stage.
 Rules checked whatever the pins say: a null control passes every stage; the equivalent rewrite passes C, S3s, S3b, S4
@@ -164,7 +170,7 @@ def v_check(res, name):
     return 'err'
 
 
-def v_s2(res, name):
+def v_s2(res, name, fused_ops):
     krc, ktxt = rc_of('%s/%s.s2k.rc' % (res, name)), rd('%s/%s.s2k.txt' % (res, name)) or ''
     itxt = (rd('%s/%s.s2i.txt' % (res, name)) or '').split()
     arc = rc_of('%s/%s.s2a.rc' % (res, name))
@@ -174,7 +180,7 @@ def v_s2(res, name):
     red = []
     if krc:
         red.append('scan')
-    if any(x != '0' for x in itxt[1:]):
+    if itxt[1:] != [str(fused_ops), '0', '0']:
         red.append('isa')
     if arc:
         red.append('arch')
@@ -301,12 +307,12 @@ def v_s5(res, name, h):
     return 'fail:' + ','.join(parts)
 
 
-def verdicts(res, name, m):
+def verdicts(res, name, m, fused_ops):
     st = rd('%s/%s.prep' % (res, name))
     st = st.strip() if st else 'err'
     if st != 'ok':                                     # refused, noasm, err
         return [st] * len(STAGES)
-    return [v_check(res, name), v_s2(res, name), v_s3(res, name, 's3s'), v_s3(res, name, 's3b'),
+    return [v_check(res, name), v_s2(res, name, fused_ops), v_s3(res, name, 's3s'), v_s3(res, name, 's3b'),
             v_s4(res, name, m['file']), v_s5(res, name, m['file'])]
 
 
@@ -329,7 +335,7 @@ def parse_verdicts(path, muts):
         if len(f) != 1 + len(STAGES):
             raise TableError('%s:%d: expected a name and %d verdicts' % (path, no, len(STAGES)))
         if f[0] not in muts or f[0] in pins:
-            raise TableError('%s:%d: %s is not a mutant of mutants.txt, or pinned twice' % (path, no, f[0]))
+            raise TableError('%s:%d: %s is not a mutant of the table, or pinned twice' % (path, no, f[0]))
         pins[f[0]] = f[1:]
     missing = [n for n in muts if n not in pins]
     if missing:
@@ -344,7 +350,7 @@ def main(argv):
     try:
         muts = parse_table(argv[2])
         if cmd == 'check' and len(argv) == 3:
-            print('mutants.txt: %d entries (%s)' % (len(muts), ', '.join('%s %d' % (k, sum(1 for m in muts.values() if m['kind'] == k)) for k in KINDS)))
+            print('%s: %d entries (%s)' % (os.path.basename(argv[2]), len(muts), ', '.join('%s %d' % (k, sum(1 for m in muts.values() if m['kind'] == k)) for k in KINDS)))
             return 0
         if cmd == 'list' and len(argv) == 4 and argv[3] in ('quick', 'full'):
             for n, m in muts.items():
@@ -359,14 +365,17 @@ def main(argv):
             with open(argv[5], 'w', encoding='utf-8') as f:
                 f.write(res)
             return 0
-        if cmd == 'judge' and len(argv) in (6, 7) and argv[5] in ('quick', 'full') and argv[6:] in ([], ['--actual']):
-            pins = {} if argv[6:] else parse_verdicts(argv[3], muts)
+        opts, fused_ops = argv[6:], 0
+        if opts[:1] == ['--fused-ops'] and len(opts) > 1 and opts[1].isdigit():
+            fused_ops, opts = int(opts[1]), opts[2:]
+        if cmd == 'judge' and len(argv) >= 6 and argv[5] in ('quick', 'full') and opts in ([], ['--actual']):
+            pins = {} if opts else parse_verdicts(argv[3], muts)
             names = [n for n, m in muts.items() if argv[5] == 'full' or m['tier'] == 'quick']
             fams, bad = {}, 0
             for n in names:
                 m = muts[n]
-                v = verdicts(argv[4], n, m)
-                if argv[6:]:
+                v = verdicts(argv[4], n, m, fused_ops)
+                if opts:
                     print(('%-6s %s' % (n, ' '.join('%-14s' % x for x in v))).rstrip())
                     continue
                 prob = rule_problems(m, v)

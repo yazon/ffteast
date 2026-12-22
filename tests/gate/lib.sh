@@ -496,6 +496,23 @@ kplant() {
         END { exit !done }' "$1" > "$2"
 }
 
+# fx_ops <x kernel object>: the fmla and fmls of each kernel function, in the order of the object, "<x4_f>:<fmla>+<fmls>
+# ..." (the fused form of the x kernels, S2)
+fx_ops() {
+    { aarch64-linux-gnu-objdump -d --no-show-raw-insn "$1" 2> /dev/null || true; } | awk -F'\t' '
+        /^[0-9a-f]+ <neon_static_[a-z0-9_]+>:$/ { if (f != "") print f ":" a + 0 "+" s + 0; f = $0; sub(/.*<neon_static_/, "", f); sub(/>:$/, "", f); a = s = 0; next }
+        /^[[:space:]]*[0-9a-f]+:\t/ { if ($2 == "fmla") a++; else if ($2 == "fmls") s++ }
+        END { if (f != "") print f ":" a + 0 "+" s + 0 }' | tr '\n' ' ' | sed 's/ $//'
+}
+# fused_in <archive or ELF file>: the members with fused multiply-add instructions (those of s2_scan), "<member>:<number>
+# ..."; for a file that is no archive, its own name (S2)
+fused_in() {
+    { aarch64-linux-gnu-objdump -d --no-show-raw-insn "$1" 2> /dev/null || true; } | awk -F'\t' '
+        / file format / { m = $1; sub(/:[[:space:]]+file format .*/, "", m); sub(/.*\//, "", m); next }
+        /^[[:space:]]*[0-9a-f]+:\t/ && $2 ~ /^(fmla|fmls|fmadd|fmsub|fnmadd|fnmsub|fmlal2?|fmlsl2?|fcmla|fcadd)$/ { if (!(m in n)) o[++k] = m; n[m]++ }
+        END { for (i = 1; i <= k; i++) printf "%s%s:%d", (i > 1 ? " " : ""), o[i], n[o[i]] }'
+}
+
 # plan_offsets <compiler> <include dir>: "<field> <offset>" lines of the FFTS_PLAN_* values of ffts_asm_offsets.h
 # for the compiler's target, by offset (FFTS_PLAN_OE_WS gives oe_ws, FFTS_PLAN_N gives N)
 plan_offsets() {

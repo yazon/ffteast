@@ -55,6 +55,19 @@ Two stages:
      The prologue, b.ne and the epilogue stay as stage 1 wrote them.
 --one-to-one stops after stage 1: x8 and x8_t in the A32 order with the spills, which the trace mode proves.
 
+--form fused writes the fused form (the default, --form plain, is the form of src/neon64_static_x.S). After step b, and
+for x4 as well, every sum of two twiddle products becomes one rounded product and one fused multiply-add (fuse). With
+z = data, w = twiddle and fl = a product rounded by fmul, the product with the REAL part of the data is rounded and the
+one with the imaginary part is fused:
+     re(z*w)      = fl(zr*wr) - zi*wi     fmul, fmls
+     im(z*w)      = fl(zr*wi) + zi*wr     fmul, fmla
+     re(z*conj w) = fl(zr*wr) + zi*wi     fmul, fmla
+     -im(z*conj w) = fl(zr*wi) - zi*wr    fmul, fmls: the A32 value negated, so its readers x + v and x - v become x - t
+                                          and x + t
+Each fused pair is one instruction less: 4 in x4, 12 per iteration of x8 and x8_t. The orders are X4_FUSED_ORDER and
+X8_FUSED_ORDER; there an fmul keeps the line of its A32 product and an fmla or fmls has the line of the A32 sum. Step d
+allocates x4 too, and gives a fused operation the register of its accumulator, which A64 overwrites with the result.
+
 Outputs (--out DIR):
   x48.S              commented A64 file with the six functions <prefix>_x4_f/_i, <prefix>_x8_f/_i, <prefix>_x8_t_f/_i
                      in the neon64_asm.h form: licence header (SPDX, copyright, the upstream BSD notice of
@@ -67,14 +80,16 @@ Outputs (--out DIR):
   forms.json         the distinct A32 forms (mnemonic shape) with one representative line each
 The generator then runs the independent symbolic checker (check_x48.py, own A32 and A64 front ends) on the emitted
 file and fails if it reports anything (regeneration is checked for equality and by --check-asm): the final-state mode
-on the six functions and the trace mode on x4; with --one-to-one the trace mode on the six functions.
+on the six functions and the trace mode on x4; with --one-to-one the trace mode on the six functions; with --form fused
+the final-state mode for the fused form (check_x48.py --form fused) on the six functions.
 
 Options:
   --prefix P         symbol prefix (default neon_static, i.e. the upstream names of src/neon.h)
+  --form plain|fused the form to write or to check (default plain); fused excludes --one-to-one
   --one-to-one       stage 1 only: every function in the A32 order under the register image, the x8 and x8_t spills
                      included
   --order FILE       x8 and x8_t in the order of FILE (A32 lines of the x8 forward body, separated by blanks or
-                     newlines) instead of X8_ORDER
+                     newlines) instead of X8_ORDER (X8_FUSED_ORDER for the fused form)
 The next two need --one-to-one:
   --split-lists      lower every two-register list through the fallback used when a list spans q7/q8 (v7/v16 are
                      not consecutive mod 32): LDP/STP Q for vld1/vst1, two MOVs to v24/v25 + ST2 for vst2. No list of
@@ -84,9 +99,11 @@ The next two need --one-to-one:
                      FILE must be in the neon64_asm.h form; the checker runs it through <cpp> -E -P -I <include-dir>
   --include-dir DIR  directory of neon64_asm.h and ffts_asm_offsets.h (default: the directory of --src)
   --cpp CMD          the C preprocessor driver (default gcc)
-usage: gen_x48.py --src src/neon_static.s --out DIR [--prefix P] [--order FILE] [--include-dir DIR] [--cpp CMD]
+usage: gen_x48.py --src src/neon_static.s --out DIR [--form plain|fused] [--prefix P] [--order FILE] [--include-dir DIR]
+                  [--cpp CMD]
        gen_x48.py --src src/neon_static.s --out DIR --one-to-one [--split-lists] [--image dp5|identity] [...]
-       gen_x48.py --src src/neon_static.s --check-asm FILE [--one-to-one] [--prefix P] [--include-dir DIR] [--cpp CMD]
+       gen_x48.py --src src/neon_static.s --check-asm FILE [--form plain|fused | --one-to-one] [--prefix P]
+                  [--include-dir DIR] [--cpp CMD]
 """
 import argparse, collections, hashlib, json, os, re, sys
 
@@ -102,6 +119,7 @@ C32 = {'vadd': 'ISA32 vadd_f.txt:179', 'vsub': 'ISA32 vsub_f.txt:179', 'vmul': '
        'push': 'ISA32 push.txt:61', 'pop': 'ISA32 pop_ldm.txt:94 (LDM, ldm.txt:197)',
        'vpush': 'ISA32 vpush_vstm.txt:18 (VSTMDB, vstm.txt:209)', 'vpop': 'ISA32 vpop_vldm.txt:18 (VLDM, vldm.txt:209)'}
 C64 = {'fadd': 'A64 fadd_advsimd.txt:87', 'fsub': 'A64 fsub_advsimd.txt:87', 'fmul': 'A64 fmul_advsimd_vec.txt:87',
+       'fmla': 'A64 fmla_advsimd_vec.txt:87', 'fmls': 'A64 fmls_advsimd_vec.txt:87',
        'ld1': 'A64 ld1_advsimd_mult.txt:122,175', 'st1': 'A64 st1_advsimd_mult.txt:122,175',
        'st2': 'A64 st2_advsimd_mult.txt:81,104', 'ldp': 'A64 ldp_fpsimd.txt:139', 'stp': 'A64 stp_fpsimd.txt:137',
        'mov16b': 'A64 mov_orr_advsimd_reg.txt (ORR, orr_advsimd_reg.txt:62)', 'add_i': 'A64 add_addsub_imm.txt:72',
@@ -265,15 +283,28 @@ X8_ORDER = (
     1012, 1011, 1010, 1008, 1017, 1013, 1016, 975, 974, 1015, 976, 977, 978, 980, 981, 979, 1019, 1018, 1022, 1021,
     986, 983, 987, 984, 982, 993, 1024, 996, 1001, 1004, 1023, 992, 1025, 1009, 1026, 1029, 1014, 1039, 1037, 1028,
     1032, 1041, 1031, 1047, 1051, 1038, 1045, 1052)
+# The orders of the fused form (--form fused): of x4, as A32 lines of its forward expansion, and of the loop body as above.
+# A fused operation has the line of its A32 sum; the line of the product that it fuses is not in the table.
+X4_FUSED_ORDER = (
+    837, 841, 840, 844, 842, 846, 850, 848, 849, 847, 845, 855, 857, 856, 854, 860, 861, 858, 859, 863, 862, 865, 871,
+    876, 875, 869, 879, 884, 878, 885, 886)
+X8_FUSED_ORDER = (
+    928, 926, 924, 929, 930, 955, 932, 931, 956, 937, 939, 938, 936, 940, 958, 966, 941, 957, 964, 994, 925, 1002, 943,
+    942, 970, 968, 973, 969, 972, 1008, 1000, 1013, 948, 971, 946, 962, 978, 977, 1012, 981, 976, 947, 1016, 945, 975,
+    980, 974, 979, 1018, 1019, 1022, 1021, 986, 987, 982, 1004, 993, 983, 984, 1025, 1023, 1001, 1026, 996, 1024, 1009,
+    992, 1037, 1047, 1039, 1014, 1032, 1031, 1028, 1029, 1041, 1051, 1045, 1038, 1052)
 POOL = tuple(range(0, 8)) + tuple(range(16, 32))      # the caller-saved V registers
-DEFS = {'fadd': 1, 'fsub': 1, 'fmul': 1, 'ld1': 2, 'st1': 0, 'st2': 0, 'subs': 0}      # vector results, first in the text
+DEFS = {'fadd': 1, 'fsub': 1, 'fmul': 1, 'ld1': 2, 'st1': 0, 'st2': 0, 'subs': 0,      # vector results, first in the text
+        'add': 0, 'mov': 0}                                                            # only in the body of x4 (GPRs)
 LISTS = ('ld1', 'st1', 'st2')
 RE_V = re.compile(r'\bv\d+\b')
 
 
 class Op:
-    """one instruction of a loop body: vals = the values of its V operands in text order, the first ndef of them its
-    results"""
+    """one instruction of a loop body (or of the body of x4): vals = the values of its V operands in text order, the first
+    ndef of them its results; acc = the value that a fused operation accumulates to, in the register of its result"""
+    acc = None
+
     def __init__(self, ent, first_value, cur):
         if len(ent['a64']) != 1 or ent['a64'][0].split()[0] not in DEFS:
             raise SystemExit('line %d: not one instruction of the loop-body vocabulary: %s' % (ent['line'], ent['a64']))
@@ -291,7 +322,13 @@ class Op:
         self.flags = self.mn == 'subs'
 
     defs = property(lambda self: self.vals[:self.ndef])
-    uses = property(lambda self: self.vals[self.ndef:])
+    uses = property(lambda self: self.vals[self.ndef:] + ([] if self.acc is None else [self.acc]))
+
+    def rewrite(self, mn, vals, acc=None, **ent):
+        """another arithmetic operation of three .4s registers in the place of this one"""
+        self.mn, self.vals, self.acc = mn, vals, acc
+        self.text = mn + ' v0.4s, v0.4s, v0.4s'                     # the registers come from emit()
+        self.ent = dict(self.ent, c64=[C64[mn]], **ent)
 
     def emit(self, reg):
         it = iter(self.vals)
@@ -329,9 +366,62 @@ def forward_spills(ops, name):
     return [o for o in ops if id(o) not in gone], sorted(dropped, key=lambda e: e['line'])
 
 
-def reorder(ops, order, name):
+def fuse(ops, ws, name):
+    """the fused form of a body: every sum of two products becomes the rounded product with the real part of the data (its
+    fmul stays) and a fused multiply-add with the other one, whose fmul goes. The value zi*wr - zr*wi is computed negated,
+    zr*wi - zi*wr, and its readers exchange fadd and fsub. The data are the vectors that ld1 loads through any base
+    register but ws, the first of the two the real parts. Refuses a product that is not in such a sum, a product with
+    another reader and a reader that cannot take the negated value. Returns (the remaining instructions, the entries of
+    the products that were fused, with the line of the sum in their note)"""
+    by = {v: o for o in ops for v in o.defs}
+    readers = {v: [o for o in ops if v in o.uses] for v in by}
+
+    def data_part(p):
+        """0 or 1: the product p has the real or the imaginary part of the data"""
+        parts = [by[v].vals.index(v) for v in p.uses if v in by and by[v].mn == 'ld1' and ws not in by[v].gprs]
+        if p.mn != 'fmul' or len(parts) != 1:
+            raise SystemExit('%s: line %d: not a product of loaded data and a twiddle' % (name, p.line))
+        return parts[0]
+
+    folded, negated = [], {}
+    for o in ops:
+        prods = [by[v] for v in o.uses if v in by and by[v].mn == 'fmul']
+        if not prods:
+            continue
+        if o.mn not in ('fadd', 'fsub') or len(prods) != 2 or sorted(map(data_part, prods)) != [0, 1]:
+            raise SystemExit('%s: line %d: a product is read outside a sum of two twiddle products' % (name, o.line))
+        for p in prods:
+            if len(readers[p.defs[0]]) != 1:
+                raise SystemExit('%s: line %d: a product with more than one reader' % (name, p.line))
+        rounded, other = sorted(prods, key=data_part)
+        minus = o.mn == 'fsub'
+        neg = minus and rounded is prods[1]
+        if neg:
+            negated[o.defs[0]] = o
+        o.rewrite('fmls' if minus else 'fmla', o.defs + other.uses, rounded.defs[0],
+                  more='%s; %d: %s' % (' (negated)' if neg else '', other.line, other.ent['a32']),
+                  note='fused: the product of line %d rounded, that of line %d fused%s' % (
+                      rounded.line, other.line, '; the A32 value negated' if neg else ''))
+        folded.append(dict(other.ent, a64=[], c64=[], note='no A64 code: fused in the sum of line %d' % o.line))
+    for v, s in negated.items():
+        for o in readers[v]:
+            if o.mn not in ('fadd', 'fsub') or o.uses[1] != v or o.uses[0] in negated:
+                raise SystemExit('%s: line %d: cannot read the negated value of line %d' % (name, o.line, s.line))
+            q = s.ent['a32'].split()[1].rstrip(',')
+            o.rewrite('fsub' if o.mn == 'fadd' else 'fadd', o.vals, more=' (%s negated)' % q,
+                      note='%s of the value that line %d gives negated' % ('fsub' if o.mn == 'fadd' else 'fadd', s.line))
+    gone, accs = {e['line'] for e in folded}, {o.acc for o in ops}
+    ops = [o for o in ops if o.line not in gone]
+    for o in ops:
+        if o.mn == 'fmul' and o.defs[0] not in accs:
+            raise SystemExit('%s: line %d: a product that no sum reads' % (name, o.line))
+    return ops, folded
+
+
+def reorder(ops, order, name, one_buffer=False):
     """the instructions in the given order (A32 lines); refuses a table that is not a permutation of them or that breaks
-    a dependency"""
+    a dependency. one_buffer: different base registers may name the same bytes, so an access keeps its place before or
+    after every store"""
     lines, count = {o.line: o for o in ops}, collections.Counter(order)
     bad = ['%s %s' % (what, ' '.join(map(str, ls))) for what, ls in (
         ('missing', sorted(set(lines) - set(count))), ('not in the body', sorted(set(count) - set(lines))),
@@ -342,6 +432,7 @@ def reorder(ops, order, name):
     for i, a in enumerate(ops):
         for b in ops[i + 1:]:
             why = (['a vector value'] if set(a.defs) & set(b.uses) else []) + (['the flags'] if a.flags and b.flags else []) \
+                + (['memory'] if one_buffer and {a.mn, b.mn} <= set(LISTS) and {a.mn, b.mn} != {'ld1'} else []) \
                 + sorted(a.gprs & b.gprs)
             if why and at[a.line] > at[b.line]:
                 raise SystemExit('%s: the order breaks a dependency: line %d before line %d, which it depends on (%s)' % (
@@ -353,11 +444,13 @@ def allocate(ops, name):
     """{value: register}. Values are served by their first definition, pairs before single values: a pair gets the lowest
     free even register and the next one, both from the first definition to the last use of either; a single value a free
     register whose pair partner is taken, if there is one, so that pairs stay free, and the lowest of these. A register
-    is free again for the instruction that reads its last value."""
+    is free again for the instruction that reads its last value. The result of a fused operation and its accumulator are
+    one value here, from the definition of the accumulator to the last use of the result."""
     start, end, pair = {}, {}, {}
+    tied = {o.defs[0]: o.acc for o in ops if o.acc is not None}
     for i, o in enumerate(ops):
-        start.update((v, i) for v in o.defs)
-        end.update((v, i) for v in o.vals)
+        start.update((v, i) for v in o.defs if v not in tied)
+        end.update((tied.get(v, v), i) for v in o.vals)
         if o.mn in LISTS:
             for v in o.vals:
                 if pair.setdefault(v, tuple(o.vals)) != tuple(o.vals):
@@ -378,12 +471,46 @@ def allocate(ops, name):
         for k, v in enumerate(g):
             reg[v] = free[0] + k
             busy[free[0] + k].append((s, e))
-    return reg
+    return {**reg, **{v: reg[acc] for v, acc in tied.items()}}
 
 
-def loop_body(res, order):
-    """stage 2 on the entries of generate(): x8 and x8_t, both directions; the four dropped spill instructions come first
-    in the loop"""
+def place(ops, order, name, one_buffer=False):
+    """the entries of a body in the given order with its registers allocated"""
+    ops = reorder(ops, order, name, one_buffer)
+    reg = allocate(ops, name)
+    new = []
+    for o in ops:
+        if o.mn in LISTS:
+            note = 'list v%d,v%d consecutive' % tuple(reg[v] for v in o.vals)
+            if o.mn == 'st2':
+                note += '; split -> interleaved (only x8_t)'
+        elif o.ndef and 'more' not in o.ent:
+            note = 'same operation and operand order; registers allocated'
+        else:
+            note = o.ent['note']
+        new.append(dict(o.ent, a64=[o.emit(reg)], note=note))
+    return new
+
+
+def x4_body(res, order):
+    """the fused form of x4, both directions: its instructions except the return. The A32 instructions without A64 code
+    come first. x0, x2 and x3 all point into data"""
+    first = None
+    for fw in (1, 0):
+        ents, name = res['x4', fw], 'neon_static_x4_%s' % ('f' if fw else 'i')
+        a = next(i for i, e in enumerate(ents) if e['kind'] == 'insn')
+        b = next(i for i, e in enumerate(ents) if e['a64'] == ['ret'])
+        body = [e for e in ents[a:b] if e['a64']]
+        first = first or [e['line'] for e in body]
+        to = dict(zip(first, (e['line'] for e in body)))
+        ops, folded = fuse(ssa(body), 'x1', name)
+        res['x4', fw] = ents[:a] + sorted([e for e in ents[a:b] if not e['a64']] + folded, key=lambda e: e['line']) \
+            + place(ops, [to.get(ln, ln) for ln in order], name, one_buffer=True) + ents[b:]
+
+
+def loop_body(res, order, fused=False):
+    """stage 2 on the entries of generate(): x8 and x8_t, both directions; the four dropped spill instructions (and the
+    products that the fused form drops) come first in the loop"""
     first = None                                  # the A32 lines of the x8 forward body, in the A32 order
     for k, fw in (('x8', 1), ('x8', 0), ('x8_t', 1), ('x8_t', 0)):
         ents, name = res[k, fw], 'neon_static_%s_%s' % (k, 'f' if fw else 'i')
@@ -393,27 +520,28 @@ def loop_body(res, order):
         first = first or body
         to = dict(zip(first, body))
         ops, dropped = forward_spills(ssa(ents[a:b]), name)
-        ops = reorder(ops, [to.get(ln, ln) for ln in order], name)
-        reg = allocate(ops, name)
-        new = []
-        for o in ops:
-            if o.mn in LISTS:
-                note = 'list v%d,v%d consecutive' % tuple(reg[v] for v in o.vals)
-                if o.mn == 'st2':
-                    note += '; split -> interleaved (only x8_t)'
-            elif o.ndef:
-                note = 'same operation and operand order; registers allocated'
-            else:
-                note = o.ent['note']
-            new.append(dict(o.ent, a64=[o.emit(reg)], note=note))
-        res[k, fw] = ents[:a] + dropped + new + ents[b:]
+        if fused:
+            ops, folded = fuse(ops, 'x2', name)
+            dropped = sorted(dropped + folded, key=lambda e: e['line'])
+        res[k, fw] = ents[:a] + dropped + place(ops, [to.get(ln, ln) for ln in order], name) + ents[b:]
 
 
 LICENCE_RE = re.compile(r'^/\*.*?\*/', re.S)
 NEW_COPYRIGHT = 'Copyright (c) 2025–2026 Wojciech Czaplejewicz'
 
 
-def emit_S(src_text, res, prefix, image, split, src_sha, one_to_one):
+def regs_text(ents):
+    """the V registers that the entries name, as ranges: v0-v7, v16-v21"""
+    regs, out = sorted({int(r[1:]) for e in ents for x in e['a64'] for r in RE_V.findall(x)}), []
+    for r in regs:
+        if out and r == out[-1][1] + 1:
+            out[-1][1] = r
+        else:
+            out.append([r, r])
+    return ', '.join('v%d-v%d' % (a, b) if a != b else 'v%d' % a for a, b in out)
+
+
+def emit_S(src_text, res, prefix, image, split, src_sha, one_to_one, fused):
     lic = LICENCE_RE.match(src_text)
     if not lic:
         raise SystemExit('gen_x48: no licence notice at the top of --src')
@@ -426,6 +554,21 @@ def emit_S(src_text, res, prefix, image, split, src_sha, one_to_one):
               if image == 'dp5' else '// NEGATIVE CONTROL image q n -> v n: writes callee-saved v8-v15. NOT A PORT.',
               '// operation with the same operand order; no fused arithmetic. AAPCS64: only x0-x8, x12 and v0-v7, v16-v23',
               '// are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.']
+    elif fused:
+        S += ['// The fused form (gen_x48.py --form fused), which is not the committed one. With z = data, w = twiddle and',
+              '// fl = a product rounded by fmul, every twiddle product rounds the product with the real part of the data and',
+              '// fuses the one with the imaginary part:',
+              '//   re(z*w)       = fl(zr*wr) - zi*wi   fmul, fmls',
+              '//   im(z*w)       = fl(zr*wi) + zi*wr   fmul, fmla',
+              '//   re(z*conj w)  = fl(zr*wr) + zi*wi   fmul, fmla',
+              '//   -im(z*conj w) = fl(zr*wi) - zi*wr   fmul, fmls; its readers exchange fadd and fsub',
+              '// Every other A32 Q operation is one A64 .4s operation with the same operand order. The results are not',
+              '// bit-identical to those of the A32 code. The instructions follow fixed orders (X4_FUSED_ORDER and',
+              '// X8_FUSED_ORDER of the generator); the two register pairs that x8 and x8_t of the A32 code spill into their',
+              '// output rows stay in registers; the vector registers are allocated anew. AAPCS64: only x0-x8, x12 and',
+              '// %s are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.' % regs_text(
+                  [e for es in res.values() for e in es]),
+              '// A fused operation carries the A32 line of the sum, then that of the product it fuses.']
     else:
         S += ['// Every A32 Q operation is one A64 .4s operation with the same operand order; no fused arithmetic.',
               '// x4: the A32 order, register image q0-q7 -> v0-v7, q8-q15 -> v16-v23. x8 and x8_t: the loop body follows a',
@@ -452,6 +595,8 @@ def emit_S(src_text, res, prefix, image, split, src_sha, one_to_one):
         sig['x8_t'] = (sig['x8_t'][0], 'as x8 with n = N, called once, last; its 8 stores interleave (ST2)',
                        'reads ws[0,3N/4); writes data[0,2N) as interleaved complex, each word once; no spill, no carried '
                        'vector register; clobbers x0-x8, x12, v0-v7, v16-v31')
+    if fused:
+        sig = {k: (*s[:2], re.sub(r'v0-v7, v16-v\d+$', regs_text(res[k, 1] + res[k, 0]), s[2])) for k, s in sig.items()}
     for k, a, b in KERNELS:
         for fw in (1, 0):
             name = '%s_%s_%s' % (prefix, k, 'f' if fw else 'i')
@@ -467,7 +612,7 @@ def emit_S(src_text, res, prefix, image, split, src_sha, one_to_one):
                     if not e['a64']:
                         S.append('\t// %d: %s -- %s' % (e['line'], e['a32'], e['note']))
                     for x in e['a64']:
-                        S.append('\t%-44s// %d: %s' % (x, e['line'], e['a32']))
+                        S.append('\t%-44s// %d: %s%s' % (x, e['line'], e['a32'], e.get('more', '')))
             S += ['\tffts_a64_endfunc %s' % name, '']
     return '\n'.join(S) + '\n'
 
@@ -638,6 +783,10 @@ def check_form(a, path):
         f = check_x48.check(a.src, path, a.prefix, **env)
         check_x48.report(f, path, a.prefix)
         return f
+    if a.form == 'fused':
+        f, details = check_x48.check_final(a.src, path, a.prefix, form='fused', **env)
+        check_x48.report_final(f, details, path, a.prefix, form='fused')
+        return f
     f, details = check_x48.check_final(a.src, path, a.prefix, **env)
     check_x48.report_final(f, details, path, a.prefix)
     f4 = check_x48.check(a.src, path, a.prefix, kernels=('x4',), **env)
@@ -650,14 +799,18 @@ def main():
     ap.add_argument('--src', required=True)
     ap.add_argument('--out')
     ap.add_argument('--prefix', default='neon_static')
+    ap.add_argument('--form', default='plain', choices=('plain', 'fused'), help='fused: twiddle products with fmla and fmls')
     ap.add_argument('--one-to-one', action='store_true', help='every function in the A32 order, x8/x8_t with the spills')
-    ap.add_argument('--order', help='file with the order of the x8 and x8_t loop bodies (default X8_ORDER)')
+    ap.add_argument('--order', help='file with the order of the x8 and x8_t loop bodies (default: the table of the form)')
     ap.add_argument('--split-lists', action='store_true')
     ap.add_argument('--image', default='dp5', choices=('dp5', 'identity'))
     ap.add_argument('--check-asm')
     ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: that of --src)')
     ap.add_argument('--cpp', default='gcc', help='C preprocessor driver of the checker (default gcc)')
     a = ap.parse_args()
+    fused = a.form == 'fused'
+    if fused and a.one_to_one:
+        ap.error('--form fused and --one-to-one exclude each other')
     if a.check_asm:
         sys.exit(1 if check_form(a, a.check_asm) else 0)
     if not a.out:
@@ -670,10 +823,13 @@ def main():
     src = text.split('\n')
     sha = hashlib.sha256(text.encode()).hexdigest()
     res, low = generate(src, a.image, a.split_lists)
+    if fused:
+        x4_body(res, X4_FUSED_ORDER)
     if not a.one_to_one:
-        loop_body(res, [int(x) for x in open(a.order).read().split()] if a.order else X8_ORDER)
+        loop_body(res, [int(x) for x in open(a.order).read().split()] if a.order else X8_FUSED_ORDER if fused else X8_ORDER,
+                  fused)
     os.makedirs(a.out, exist_ok=True)
-    S = emit_S(text, res, a.prefix, a.image, a.split_lists, sha, a.one_to_one)
+    S = emit_S(text, res, a.prefix, a.image, a.split_lists, sha, a.one_to_one, fused)
     path = os.path.join(a.out, 'x48.S')
     open(path, 'w', encoding='utf-8').write(S)
     open(os.path.join(a.out, 'mapping_rows.md'), 'w').write(emit_rows(src, res, a.image))
@@ -682,8 +838,9 @@ def main():
     json.dump(forms(res), open(os.path.join(a.out, 'forms.json'), 'w'), indent=1)
     n32 = sum(count_ins(res[k, fw])[0] for k, _, _ in KERNELS for fw in (1, 0))
     n64 = sum(count_ins(res[k, fw])[1] for k, _, _ in KERNELS for fw in (1, 0))
-    print('gen_x48: %d A32 -> %d A64 instructions (6 functions), %d distinct forms, fallback lists: %d, image %s%s' % (
-        n32, n64, len(forms(res)), len(set(low.fallbacks)), a.image, ', split-lists' if a.split_lists else ''))
+    print('gen_x48: %d A32 -> %d A64 instructions (6 functions), %d distinct forms, fallback lists: %d, image %s%s%s' % (
+        n32, n64, len(forms(res)), len(set(low.fallbacks)), a.image, ', split-lists' if a.split_lists else '',
+        ', form fused' if fused else ''))
     if check_form(a, path) and a.image == 'dp5':
         sys.exit('check-asm of the emitted .S failed')
 

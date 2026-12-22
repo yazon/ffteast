@@ -12,6 +12,8 @@
  * src/ffts_static.c, the plan, the twiddle-table layout A and the allocator. CMake compiles it with the library's
  * flags, -ffp-contract=off included, which the bit-exact model needs. These are ordinary C functions: they say
  * nothing about the ABI, the register use or the speed of the assembly kernels.
+ * With -DREF_FUSED in the C flags, oracle/ref.c is the model of the fused form of the x kernels, and the library is the
+ * end-to-end reference of a library with that form (the fx criteria of S5 and S6).
  */
 #include "neon.h"
 #include "../oracle/ref.h"

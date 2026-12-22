@@ -18,12 +18,16 @@ Per function <prefix>_{x4,x8,x8_t}_{f,i}:
   S7 exactly one ret, at the end; numeric branches only backwards to the function's own loop head
   S8 ELF (neon64_asm.h form): each symbol FUNC GLOBAL HIDDEN with a non-zero size (never exported from a shared
      library), and no other global symbol; .note.GNU-stack present; no relocations in .text
-usage: static_check_x48.py OBJ [--prefix P] [--objdump aarch64-linux-gnu-objdump] [--readelf aarch64-linux-gnu-readelf]
+  S9 --form fused (gen_x48.py --form fused) only: S1 also allows fmla and fmls, and each function has exactly two of each
+     (x4) or six of each (x8, x8_t); every other fused op stays a violation
+usage: static_check_x48.py OBJ [--form plain|fused] [--prefix P] [--objdump aarch64-linux-gnu-objdump]
+                           [--readelf aarch64-linux-gnu-readelf]
 """
 import argparse, collections, re, subprocess, sys
 
 FUSED = {'fmla', 'fmls', 'fmadd', 'fmsub', 'fnmadd', 'fnmsub', 'fmlal', 'fmlsl', 'fcmla', 'fcadd', 'fnmul'}
 ALLOWED = {'fadd', 'fsub', 'fmul', 'ld1', 'st1', 'st2', 'add', 'mov', 'subs', 'b.ne', 'ret'}
+FUSED_FORM = {'x4': 2, 'x8': 6, 'x8_t': 6}             # --form fused: the fmla, and the fmls, of a kernel
 LAST_V = {'x4': 23, 'x8': 31, 'x8_t': 31}              # the V registers of a kernel: v0-v7 and v16 up to this one
 GPR_OK = {'x%d' % i for i in list(range(0, 9)) + [12]}
 
@@ -33,7 +37,9 @@ def main():
     ap.add_argument('obj'); ap.add_argument('--prefix', default='neon_static')
     ap.add_argument('--objdump', default='aarch64-linux-gnu-objdump')
     ap.add_argument('--readelf', default='aarch64-linux-gnu-readelf')
+    ap.add_argument('--form', default='plain', choices=('plain', 'fused'))
     a = ap.parse_args()
+    own = {'fmla', 'fmls'} if a.form == 'fused' else set()      # the fused operations that the form has
     dis = subprocess.run([a.objdump, '-d', '--no-show-raw-insn', a.obj], capture_output=True, text=True, check=True).stdout
     funcs, cur = collections.OrderedDict(), None
     for line in dis.split('\n'):
@@ -62,9 +68,9 @@ def main():
             wr, vregs, arr = set(), set(), collections.Counter()
             for addr, mn, ops in ins:
                 tag = '%s+0x%x %s %s' % (name, addr - ins[0][0], mn, ops)
-                if mn in FUSED:
+                if mn in FUSED - own:
                     viol.append('S1 fused op: ' + tag)
-                elif mn not in ALLOWED:
+                elif mn not in ALLOWED | own:
                     viol.append('S1 mnemonic outside the allowed set: ' + tag)
                 if mn in ('msr', 'mrs'):
                     viol.append('S2 system register access: ' + tag)
@@ -87,6 +93,9 @@ def main():
                     tgt = int(ops.split()[0], 16)
                     if not (ins[0][0] <= tgt < addr):
                         viol.append('S7 branch target outside the function or forward: ' + tag)
+            for mn in sorted(own):
+                if hist[mn] != FUSED_FORM[k]:
+                    viol.append('S9 %s: %d %s, the fused form has %d' % (name, hist[mn], mn, FUSED_FORM[k]))
             if set(arr) - {'4s'}:
                 viol.append('S6 %s: arrangements %s' % (name, dict(arr)))
             other = sorted(v for v in vregs if not (v < 8 or 16 <= v <= LAST_V[k]))
@@ -97,7 +106,7 @@ def main():
             if hist['ret'] != 1 or ins[-1][1] != 'ret':
                 viol.append('S7 %s: %d ret, last instruction %s' % (name, hist['ret'], ins[-1][1]))
             rep.append('%-22s %3d instructions%s; GPRs written %s; V registers %s; arrangements %s' % (
-                name, len(ins), ' + bti c' if bti else '', ','.join(sorted(wr, key=lambda r: int(r[1:]))),
+                name, len(ins), ' + bti c' if bti else '', ','.join(sorted(wr, key=lambda r: (len(r), r))),
                 'v' + ','.join(map(str, sorted(vregs))), ','.join('.%s %d' % kv for kv in arr.items())))
     # ELF hygiene
     syms = subprocess.run([a.readelf, '-sW', a.obj], capture_output=True, text=True, check=True).stdout
@@ -128,7 +137,8 @@ def main():
     for r in rep:
         print(r)
     print('mnemonics (6 functions): ' + ', '.join('%s %d' % kv for kv in sorted(hist_all.items(), key=lambda kv: (-kv[1], kv[0]))))
-    print('static scan: ' + ('CLEAN (S1-S8)' if not viol else '%d violation(s)' % len(viol)))
+    print('static scan: ' + (('CLEAN (S1-S9, fused form)' if own else 'CLEAN (S1-S8)') if not viol else
+                             '%d violation(s)' % len(viol)))
     for v in viol[:20]:
         print('   ' + v)
     sys.exit(1 if viol else 0)
