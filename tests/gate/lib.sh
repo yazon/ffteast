@@ -261,15 +261,15 @@ plan_plus8() {
          { print }'
 }
 
-# text_diff <objdump> <build dir A> <build dir B>: compares the .text section (disassembly with relocations) of every
-# object file under CMakeFiles/ of two build trees, matched by path; prints "<objects compared> <names of the objects
-# that differ or exist in one tree only, comma-separated, or ->"
+# text_diff <objdump> <build dir A> <build dir B>: compares the code sections (.text and, in an NDK build, one
+# .text.<function> each; disassembly with relocations) of every object file under CMakeFiles/ of two build trees, matched
+# by path; prints "<objects compared> <names of the objects that differ or exist in one tree only, comma-separated, or ->"
 text_diff() {
     local od=$1 a=$2 b=$3 f n=0 diffs=
     while IFS= read -r f; do
         n=$((n + 1))
         if [ ! -f "$a/$f" ] || [ ! -f "$b/$f" ] ||
-           ! cmp -s <("$od" -dr -j .text "$a/$f" 2>&1 | grep -v 'file format') <("$od" -dr -j .text "$b/$f" 2>&1 | grep -v 'file format'); then
+           ! cmp -s <("$od" -dr "$a/$f" 2>&1 | grep -v 'file format') <("$od" -dr "$b/$f" 2>&1 | grep -v 'file format'); then
             diffs="$diffs,$(basename "$f" .o)"
         fi
     done < <( { (cd "$a" && find CMakeFiles -name '*.o'); (cd "$b" && find CMakeFiles -name '*.o'); } 2>/dev/null | sort -u)
@@ -496,9 +496,9 @@ kplant() {
         END { exit !done }' "$1" > "$2"
 }
 
-# fx_ops <x kernel object>: the fmla and fmls of each kernel function, in the order of the object, "<x4_f>:<fmla>+<fmls>
+# fused_ops <x kernel object>: the fmla and fmls of each kernel function, in the order of the object, "<x4_f>:<fmla>+<fmls>
 # ..." (the fused form of the x kernels, S2)
-fx_ops() {
+fused_ops() {
     { aarch64-linux-gnu-objdump -d --no-show-raw-insn "$1" 2> /dev/null || true; } | awk -F'\t' '
         /^[0-9a-f]+ <neon_static_[a-z0-9_]+>:$/ { if (f != "") print f ":" a + 0 "+" s + 0; f = $0; sub(/.*<neon_static_/, "", f); sub(/>:$/, "", f); a = s = 0; next }
         /^[[:space:]]*[0-9a-f]+:\t/ { if ($2 == "fmla") a++; else if ($2 == "fmls") s++ }

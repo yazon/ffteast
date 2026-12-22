@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
-"""mutants.py - the planted kernel defects of gate stage S8: applies the mutants of mutants.txt to copies of the
-committed kernel sources src/neon64_static_{e,o,x}.S in the gate's work directory, and judges each mutant's stage
-results against the verdicts pinned in verdicts.txt. run_gate.sh drives it; it never edits a file of the repository.
-A second table, fused.txt with fused_verdicts.txt, has the mutants of the fused form of the x kernels (gen_x48.py --form
-fused, generated in the work directory); it is used in the same way in the place of mutants.txt and verdicts.txt.
+"""mutants.py - the planted kernel defects of gate stage S8: applies the mutants of mutants.txt to copies of the kernel
+sources in the gate's work directory (for e and o the committed src/neon64_static_{e,o}.S, for x the plain form of the
+x kernels, gen_x48.py --form plain), and judges each mutant's stage results against the verdicts pinned in
+verdicts.txt. run_gate.sh drives it; it never edits a file of the repository.
+A second table, fused.txt with fused_verdicts.txt, has the mutants of the committed x source src/neon64_static_x.S, the
+fused form; it is used in the same way in the place of mutants.txt and verdicts.txt.
 
 usage:
   mutants.py list <mutants.txt> quick|full

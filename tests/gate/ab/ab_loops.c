@@ -5,8 +5,10 @@
 /* ab_loops.c -- the loop corpus of the gate's A/B identity stage (stage AB): the real 1-D pre- and post-processing
  * loops and the transposes of FFTS, each isolated through the library's internal header; AArch64 only.
  *
- * The stage links this program statically against base and cand, as ab/ab_hash.c, runs both with the same arguments
- * and compares the two outputs byte for byte. ab_hash.c reaches these loops only through whole transforms, whose other
+ * The stage links this program statically against several libraries, runs each with the same arguments and compares two
+ * outputs byte for byte: the real loops of the library under test with those of its C model (the generic C loops with
+ * fmaf in the same places), those of the gate's plain library with those of base, and the transposes of the library
+ * under test with those of base. ab_hash.c reaches these loops only through whole transforms, whose other
  * passes mask most operand orders of NaNs and whose shapes miss some paths of the loops (a real transform of N = 4; a
  * transpose of an odd width with a height that is not a multiple of 8). Here each loop sees chosen inputs directly:
  *   real  ffts_init_1d_real(N, sign) with the inner complex transform (plans[0]->transform) replaced by a copy, so
@@ -46,7 +48,8 @@
  * input buffer changed (out of place), or a byte of its mapping; T a table (A, B) or a byte of its mapping changed;
  * F the FPCR differs after the call from the mode set; W (tr) an output word differs from its definition; "-" none.
  *
- * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 1024 and 4096. N = 4 runs the loops' two-lane block, the others
+ * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 1024 and 4096. N = 4 runs the fused loops' two-lane block, N = 8
+ * their single group of four lanes and the others N/16 pairs of groups; without fused operations (base) the others run
  * N/8 four-lane blocks. Both signs, the four placements, out of place and in place (one buffer of
  * N + 2 floats; a forward input leaves its last two words +0), with the input patterns
  *   uni     uniform [-1, 1)
@@ -60,9 +63,9 @@
  *             (the forward's x[N] and x[N + 1] are copies of x[0] and x[1]), and the G_i are disjoint for
  *             i = 0 ... floor(N/4). Each of 18 executions puts two NaNs with their own payloads into every G_i at
  *             once, at one of its six pairs of positions, quiet/quiet, signalling/quiet or quiet/signalling, on a
- *             uniform background. Under FPCR.DN = 0 an addition of two NaNs returns one of them by operand position, so
- *             every addition of every output word meets two different NaNs in some execution, and a swap of its
- *             operands changes the output.
+ *             uniform background. Under FPCR.DN = 0 an addition of two NaNs, fused or not, returns one of them by
+ *             operand position, so every addition of every output word meets two different NaNs in some execution,
+ *             and a swap of its operands changes the output.
  *   allpairs  (N <= 64, out of place) every pair of input words a pair of quiet NaNs, one execution each.
  * The tr corpus: w, h = 1 ... 40 and 15 larger shapes, the four placements, the input words distinct tags.
  *

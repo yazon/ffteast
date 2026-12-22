@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
 #
-# mutants.txt - the planted kernel defects of gate stage S8 (applied by mutants.py to copies of the committed kernel
-# sources src/neon64_static_{e,o,x}.S in the gate's work directory; never to a file of the repository).
+# mutants.txt - the planted kernel defects of gate stage S8, judged against the ARM32 references. mutants.py applies them
+# in the gate's work directory, never to a file of the repository: those of e and o to copies of the committed sources
+# src/neon64_static_{e,o}.S, those of x to copies of the plain x source that "gen_x48.py --form plain" writes there. The
+# mutants of the committed x source, the fused form, are in fused.txt.
 #
 # A mutant is one header line followed by its edit lines, fields separated by '|' (blanks around a field are ignored):
 #   header: <name> | <kernel source e|o|x> | <tier quick|full> | <kind mutant|equivalent|null> | <description>
