@@ -114,29 +114,32 @@ e32 | e | quick | mutant | e_i: the no-tail exit of OO made a nop (an extra two-
 e32 | neon_static_e_i | 322 | tbz x11, #0, 22f | nop
 
 # --- x (neon_static_x4, _x8, _x8_t) -------------------------------------------------------------------------------
-x01 | x | full | mutant | x8_f: a spill stored to the wrong region
-x01 | neon_static_x8_f | 959 | st1 {v4.4s, v5.4s}, [x3] | st1 {v4.4s, v5.4s}, [x5]
-x02 | x | full | mutant | x8_f: a spill store post-increments its pointer
-x02 | neon_static_x8_f | 963 | st1 {v6.4s, v7.4s}, [x5] | st1 {v6.4s, v7.4s}, [x5], #32
-x03 | x | full | mutant | x8_t_f: a reload from the wrong region
-x03 | neon_static_x8_t_f | 1194 | ld1 {v18.4s, v19.4s}, [x5] | ld1 {v18.4s, v19.4s}, [x3]
+x01 | x | full | mutant | x8_f: a reader of the register pair kept for row 1 reads the pair kept for row 3
+x01 | neon_static_x8_f | 1028 | fadd v16.4s, v7.4s, v1.4s | fadd v16.4s, v20.4s, v1.4s
+x02 | x | full | mutant | x8_f: the load of a row post-increments its pointer (the row's store then lands 32 bytes late)
+x02 | neon_static_x8_f | 926 | ld1 {v2.4s, v3.4s}, [x5] | ld1 {v2.4s, v3.4s}, [x5], #32
+x03 | x | full | mutant | x8_t_f: a row loaded from the wrong region
+x03 | neon_static_x8_t_f | 1108 | ld1 {v22.4s, v23.4s}, [x3] | ld1 {v22.4s, v23.4s}, [x5]
 x04 | x | full | mutant | x8_f: the second and third twiddle sets swapped
-x04 | neon_static_x8_f | 937 | ld1 {v2.4s, v3.4s}, [x2], #32 | ldp q2, q3, [x2, #32]
-x04 | neon_static_x8_f | 1002 | ld1 {v2.4s, v3.4s}, [x2], #32 | ld1 {v2.4s, v3.4s}, [x2], #32;add x2, x2, #32
+x04 | neon_static_x8_f | 937 | ld1 {v6.4s, v7.4s}, [x2], #32 | ldp q6, q7, [x2, #32]
+x04 | neon_static_x8_f | 1002 | ld1 {v28.4s, v29.4s}, [x2], #32 | ld1 {v28.4s, v29.4s}, [x2], #32;add x2, x2, #32
 x05 | x | full | mutant | x4_f: the real and imaginary twiddle rows swapped
 x05 | neon_static_x4_f | 840 | ld1 {v2.4s, v3.4s}, [x1] | ldp q3, q2, [x1]
 x06 | x | full | mutant | x8_t_f: the final store st1 instead of st2 (the output stays split)
-x06 | neon_static_x8_t_f | 1159 | st2 {v0.4s, v1.4s}, [x0], #32 | st1 {v0.4s, v1.4s}, [x0], #32
+x06 | neon_static_x8_t_f | 1159 | st2 {v22.4s, v23.4s}, [x0], #32 | st1 {v22.4s, v23.4s}, [x0], #32
 x07 | x | full | mutant | x8_f: the final store st2 instead of st1 (interleaved output)
-x07 | neon_static_x8_f | 992 | st1 {v0.4s, v1.4s}, [x0], #32 | st2 {v0.4s, v1.4s}, [x0], #32
-x08 | x | full | mutant | x8_t_i: a spill made interleaving (st2), its reload stays ld1
-x08 | neon_static_x8_t_i | 1126 | st1 {v4.4s, v5.4s}, [x3] | st2 {v4.4s, v5.4s}, [x3]
+x07 | neon_static_x8_f | 992 | st1 {v22.4s, v23.4s}, [x0], #32 | st2 {v22.4s, v23.4s}, [x0], #32
+x08 | x | full | mutant | x8_t_i: the two registers of the pair kept for row 1 exchanged in its readers (real and imaginary)
+x08 | neon_static_x8_t_i | 1195 | fadd v16.4s, v7.4s, v1.4s | fadd v16.4s, v5.4s, v1.4s
+x08 | neon_static_x8_t_i | 1196 | fadd v17.4s, v5.4s, v4.4s | fadd v17.4s, v7.4s, v4.4s
+x08 | neon_static_x8_t_i | 1204 | fsub v2.4s, v7.4s, v1.4s | fsub v2.4s, v5.4s, v1.4s
+x08 | neon_static_x8_t_i | 1206 | fsub v3.4s, v5.4s, v4.4s | fsub v3.4s, v7.4s, v4.4s
 x09 | x | full | mutant | x4_f: a two-register load split by hand, the second register read from the base again
 x09 | neon_static_x4_f | 846 | ld1 {v16.4s, v17.4s}, [x0], #32 | ldr q16, [x0];ldr q17, [x0], #32
 x10 | x | full | mutant | x8_f: the loop counter decremented by 64 (n = 32 never reaches 0)
 x10 | neon_static_x8_f | 925 | subs x1, x1, #32 | subs x1, x1, #64
 x11 | x | full | mutant | x8_f: a store without post-increment (its region pointer never advances)
-x11 | neon_static_x8_f | 1009 | st1 {v4.4s, v5.4s}, [x6], #32 | st1 {v4.4s, v5.4s}, [x6]
+x11 | neon_static_x8_f | 1009 | st1 {v24.4s, v25.4s}, [x6], #32 | st1 {v24.4s, v25.4s}, [x6]
 x12 | x | full | mutant | x8_t_f: the region-4 pointer at data + n instead of data + 2n
 x12 | neon_static_x8_t_f | 1084 | add x6, x4, x1, lsl #1 | add x6, x4, x1
 x13 | x | quick | mutant | x4_f: a temporary renamed to the callee-saved v13 (data identical)
@@ -144,25 +147,28 @@ x13 | neon_static_x4_f | 845 | fmul v5.4s, v20.4s, v2.4s | fmul v13.4s, v20.4s, 
 x13 | neon_static_x4_f | 854 | fsub v0.4s, v5.4s, v0.4s | fsub v0.4s, v13.4s, v0.4s
 x14 | x | full | mutant | x8_f: the region-7 pointer kept in x18 (data identical)
 x14 | neon_static_x8_f | 921 | add x12, x8, x1 | add x18, x8, x1
-x14 | neon_static_x8_f | 994 | ld1 {v22.4s, v23.4s}, [x12] | ld1 {v22.4s, v23.4s}, [x18]
-x14 | neon_static_x8_f | 1052 | st1 {v6.4s, v7.4s}, [x12], #32 | st1 {v6.4s, v7.4s}, [x18], #32
+x14 | neon_static_x8_f | 994 | ld1 {v26.4s, v27.4s}, [x12] | ld1 {v26.4s, v27.4s}, [x18]
+x14 | neon_static_x8_f | 1052 | st1 {v18.4s, v19.4s}, [x12], #32 | st1 {v18.4s, v19.4s}, [x18], #32
 x15 | x | quick | mutant | x8_f: msr fpcr, xzr inserted (clears the caller's FZ and DN)
 x15 | neon_static_x8_f | 915 | add x4, x0, x1, lsl #1 | msr fpcr, xzr;add x4, x0, x1, lsl #1
 x16 | x | full | mutant | x4_f: one fadd made a fused fmla
 x16 | neon_static_x4_f | 856 | fadd v20.4s, v20.4s, v1.4s | fmla v20.4s, v22.4s, v2.4s
 x17 | x | full | mutant | x8_i: one +-i rotation flipped (fadd made fsub)
-x17 | neon_static_x8_i | 1043 | fadd v6.4s, v18.4s, v23.4s | fsub v6.4s, v18.4s, v23.4s
+x17 | neon_static_x8_i | 1043 | fadd v18.4s, v20.4s, v0.4s | fsub v18.4s, v20.4s, v0.4s
 x18 | x | quick | mutant | x4_f: 16 bytes read past the 32-byte twiddle slice (a discarded over-read)
 x18 | neon_static_x4_f | 840 | ld1 {v2.4s, v3.4s}, [x1] | ld1 {v2.4s, v3.4s, v4.4s}, [x1]
+x19 | x | full | mutant | x8_f: a store moved above the fsub that computes one of its two registers
+x19 | neon_static_x8_f | 987 | fsub v19.4s, v6.4s, v16.4s | st1 {v18.4s, v19.4s}, [x4], #32
+x19 | neon_static_x8_f | 1001 | st1 {v18.4s, v19.4s}, [x4], #32 | fsub v19.4s, v6.4s, v16.4s
 eq1 | x | quick | equivalent | x4_f: a two-register ld1 written as the equivalent ldp of two q registers
 eq1 | neon_static_x4_f | 846 | ld1 {v16.4s, v17.4s}, [x0], #32 | ldp q16, q17, [x0], #32
 
 # --- four more defects of the x kernels ---------------------------------------------------------------------------
-lib01 | x | full | mutant | x8_i: a reload into v10 and v11 (wrong data, and callee-saved registers written)
-lib01 | neon_static_x8_i | 1027 | ld1 {v18.4s, v19.4s}, [x5] | ld1 {v10.4s, v11.4s}, [x5]
+lib01 | x | full | mutant | x8_i: a row loaded into v10 and v11 (wrong data, and callee-saved registers written)
+lib01 | neon_static_x8_i | 941 | ld1 {v22.4s, v23.4s}, [x3] | ld1 {v10.4s, v11.4s}, [x3]
 lib02 | x | quick | mutant | x4_f: the operands of one fadd swapped (only a NaN payload under FPCR.DN = 0 can differ)
 lib02 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4s, v20.4s, v0.4s
 lib03 | x | full | mutant | x8_t_f: one fmul on .2s instead of .4s vectors (lanes 2 and 3 become 0)
-lib03 | neon_static_x8_t_f | 1094 | fmul v20.4s, v23.4s, v2.4s | fmul v20.2s, v23.2s, v2.2s
+lib03 | neon_static_x8_t_f | 1094 | fmul v19.4s, v3.4s, v0.4s | fmul v19.2s, v3.2s, v0.2s
 lib04 | x | quick | mutant | x8_f: the third twiddle load loses its post-increment (seen only when the loop runs twice, n >= 64)
-lib04 | neon_static_x8_f | 1002 | ld1 {v2.4s, v3.4s}, [x2], #32 | ld1 {v2.4s, v3.4s}, [x2]
+lib04 | neon_static_x8_f | 1002 | ld1 {v28.4s, v29.4s}, [x2], #32 | ld1 {v28.4s, v29.4s}, [x2]
