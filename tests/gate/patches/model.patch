@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Test-only patch for the model library of the gate (applied after plain.patch, patch -p1 --fuzz=0): the generic C real
+# loops of src/ffts_real.c with fused multiply-adds in the places where the NEON build has them. It is written from the
+# rule in its first comment, not from the assembly of src/ffts_real.c. With oracle/ref.c built with -DREF_FUSED as the
+# kernels, the library is the C model that the library under test must equal bit for bit. Compiled with -DMODEL_UNFUSED
+# the same loops must equal the generic C ones (AB.model_unfused), which ties their products, signs and order to those.
+--- a/src/ffts_real.c
++++ b/src/ffts_real.c
+@@ -184,6 +184,61 @@
+ }
+ #endif
+
++#include <math.h>
++
++/* The rule of the NEON build's real loops in C. An output word is a sum of four products, taken in the order of the
++ * generic C expression: the first product is rounded, each of the other three is fused to the sum so far.
++ *
++ * C leaves open which NaN an operation on NaNs returns, the instructions do not (FPCR.DN = 0): the first signalling NaN
++ * in the order sum, value of x, value of the table, if there is none the first quiet one, made quiet; but the default
++ * NaN for a quiet NaN plus Inf * 0. A product that is subtracted has the value of x negated, that of a NaN too. */
++static float
++model_nan(float r, float s, float x, float t)
++{
++    union { float f; unsigned int u; } v[3];
++    unsigned long long fpcr;
++    unsigned int quiet;
++    int i;
++
++    __asm__ __volatile__ ("mrs %0, fpcr" : "=r" (fpcr));
++    if (!isnan(r) || ((fpcr >> 25) & 1)) {
++        return r;       /* no NaN, or FPCR.DN = 1: the default NaN */
++    }
++    v[0].f = s;
++    v[1].f = x;
++    v[2].f = t;
++    for (quiet = 0; quiet < 2; quiet++) {
++        if (quiet && !isnan(x) && !isnan(t) && isnan(x * t)) {
++            return r;   /* Inf * 0: the default NaN */
++        }
++        for (i = 0; i < 3; i++) {
++            if (isnan(v[i].f) && ((v[i].u >> 22) & 1) == quiet) {
++                v[i].u |= 0x00400000u;
++                return v[i].f;
++            }
++        }
++    }
++    return r;           /* no operand is a NaN, Inf - Inf: the default NaN */
++}
++
++static float
++model_first(float x, float t)
++{
++    return model_nan(x * t, 0.0f, x, t);
++}
++
++/* With MODEL_UNFUSED, a check of these loops and not the model, every product is rounded before it is added. Then the
++ * loops are the generic C expression, and must give its results. */
++static float
++model_next(float s, float x, float t)
++{
++#ifdef MODEL_UNFUSED
++    return model_nan(s + x * t, s, x, t);
++#else
++    return model_nan(fmaf(x, t, s), s, x, t);
++#endif
++}
++
+ static void
+ ffts_free_1d_real(ffts_plan_t *p)
+ {
+@@ -459,12 +514,18 @@
+     }
+ #else
+     for (i = 0; i < N/2; i++) {
+-        out[2*i + 0] =
+-            buf[    2*i + 0] * A[2*i + 0] - buf[    2*i + 1] * A[2*i + 1] +
+-            buf[N - 2*i + 0] * B[2*i + 0] + buf[N - 2*i + 1] * B[2*i + 1];
+-        out[2*i + 1] =
+-            buf[    2*i + 1] * A[2*i + 0] + buf[    2*i + 0] * A[2*i + 1] +
+-            buf[N - 2*i + 0] * B[2*i + 1] - buf[N - 2*i + 1] * B[2*i + 0];
++        float re, im;
++
++        re = model_first(buf[2*i + 0], A[2*i + 0]);
++        re = model_next(re, -buf[2*i + 1], A[2*i + 1]);
++        re = model_next(re, buf[N - 2*i + 0], B[2*i + 0]);
++        re = model_next(re, buf[N - 2*i + 1], B[2*i + 1]);
++        im = model_first(buf[2*i + 1], A[2*i + 0]);
++        im = model_next(im, buf[2*i + 0], A[2*i + 1]);
++        im = model_next(im, buf[N - 2*i + 0], B[2*i + 1]);
++        im = model_next(im, -buf[N - 2*i + 1], B[2*i + 0]);
++        out[2*i + 0] = re;
++        out[2*i + 1] = im;
+     }
+ #endif
+
+@@ -720,12 +781,18 @@
+     }
+ #else
+     for (i = 0; i < N/2; i++) {
+-        buf[2*i + 0] =
+-            in[    2*i + 0] * A[2*i + 0] + in[    2*i + 1] * A[2*i + 1] +
+-            in[N - 2*i + 0] * B[2*i + 0] - in[N - 2*i + 1] * B[2*i + 1];
+-        buf[2*i + 1] =
+-            in[    2*i + 1] * A[2*i + 0] - in[    2*i + 0] * A[2*i + 1] -
+-            in[N - 2*i + 0] * B[2*i + 1] - in[N - 2*i + 1] * B[2*i + 0];
++        float re, im;
++
++        re = model_first(in[2*i + 0], A[2*i + 0]);
++        re = model_next(re, in[2*i + 1], A[2*i + 1]);
++        re = model_next(re, in[N - 2*i + 0], B[2*i + 0]);
++        re = model_next(re, -in[N - 2*i + 1], B[2*i + 1]);
++        im = model_first(in[2*i + 1], A[2*i + 0]);
++        im = model_next(im, -in[2*i + 0], A[2*i + 1]);
++        im = model_next(im, -in[N - 2*i + 0], B[2*i + 1]);
++        im = model_next(im, -in[N - 2*i + 1], B[2*i + 0]);
++        buf[2*i + 0] = re;
++        buf[2*i + 1] = im;
+     }
+ #endif
+

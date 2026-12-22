@@ -437,8 +437,9 @@ elseif(CMAKE_COMPILER_IS_GNUCC OR (FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID M
   endif(HAVE_PMMINTRIN_H)
 endif(MSVC)
 
-# Floating-point policy, AArch64 only: no contracted (fused) operation in any object, so results do
-# not depend on the compiler's default; AArch64 GCC folds the -0.0f sign masks of ffts.c away under
+# Floating-point policy, AArch64 only: the compiler contracts nothing, so results do not depend on
+# its default; the NEON build's fused multiply-adds are those that the assembly of the x kernels and
+# of ffts_real.c names. AArch64 GCC folds the -0.0f sign masks of ffts.c away under
 # -fno-signed-zeros (-ffast-math, -Ofast), which turns inverse transforms into forward ones.
 # x86 and ARM32 flags stay as upstream.
 if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")

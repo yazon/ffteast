@@ -14,8 +14,9 @@ Transform in the South, from commit `b22d839`, and ports its NEON code to AArch6
   two N2 ≥ 4.
 * SIMD code for x86 (SSE), 32-bit ARM (NEON) and AArch64 (NEON, Armv8.0-A, Linux and Android); portable C code
   elsewhere.
-* The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Complex
-  transforms give the same results as the 32-bit ARM NEON build, bit for bit.
+* The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Those of the
+  passes after the first use fused multiply-add, so the results differ from those of the 32-bit ARM NEON build in the
+  last bits.
 
 The library, its header and its pkg-config file keep the FFTS names: `libffts`, `ffts.h` and `ffts.pc`.
 
@@ -108,8 +109,9 @@ build is this many times faster than the portable C build of the same library (`
 | complex 1-D, N = 1000 and 4093 (Bluestein) | 5.2–5.5 | 6.2–6.5 | 5.7–5.9 |
 
 Method: one thread pinned to one core, single precision, the median of five rounds; static libraries in Release mode.
-Against 32-bit ARM: GCC 13 (32-bit: `-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm`); the complex results of the
-two builds are the same bit for bit. On Android: NDK r30 clang, API level 37.
+Against 32-bit ARM: GCC 13 (32-bit: `-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm`). On Android: NDK r30 clang,
+API level 37. The measurements were made with release 0.13.0, whose complex results are those of the 32-bit build bit
+for bit.
 
 
 Notes
@@ -122,6 +124,10 @@ Notes
   transforms are not tested in place.
 * The constructors of the real transforms return NULL for a size or rank that is not supported: 1-D sizes that are not
   a power of two N ≥ 4, a last 2-D size N2 that is not, and any rank but 2 in `ffts_init_nd_real`.
+* The AArch64 NEON build uses fused multiply-add in the twiddle products of every pass after the first and in the loop
+  that the real transforms add to a complex one. Its results are the same for every compiler, core and buffer
+  alignment. The portable C build and the 32-bit ARM NEON build round differently, so their results differ from these
+  in the last bits.
 * On AArch64 the library runs under the caller's FPCR and never changes it. In the default IEEE mode subnormals are
   kept, whereas the 32-bit ARM NEON code always flushes them to zero. A program linked by GCC with `-ffast-math` or
   `-Ofast` starts with flush-to-zero on.

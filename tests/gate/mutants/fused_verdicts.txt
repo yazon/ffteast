@@ -6,7 +6,7 @@
 # references of the fused form, and d in S4 and S5 is a difference to the fused model. Re-pin with "mutants.py judge
 # fused.txt fused_verdicts.txt <result dir> full --fused-ops 56 --actual", and review the diff of this file.
 # name C          S2           S3s                           S3b                                S4                     S5
-fx00    pass       pass         pass                          pass                               pass                   pass
+fused00 pass      pass         pass                          pass                               pass                   pass
 round01 red        pass         fail:x4=32,chain=5            fail:x4=1954,chain=11              fail:x4=101:d          fail:fzdn=7,dn0=7,rm=60
 round02 red        pass         fail:x8=35,chain=4            fail:x8=2861,chain=10              fail:x8=137:d          fail:fzdn=25,dn0=25,rm=52
 round03 red        pass         fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=165:d        fail:fzdn=31,dn0=30,rm=95
@@ -22,5 +22,7 @@ read02  red        pass         fail:x8=48,chain=4            fail:x8=3624,chain
 read03  red        pass         fail:x8_t=6,chain=6           fail:x8_t=12,chain=12              fail:x8_t=280:d        fail:fzdn=64,dn0=64,rm=108
 ulp01   red        red:scan     fail:x4=46,chain=5            fail:x4=2689,chain=11              fail:x4=375:d          fail:fzdn=66,dn0=67,rm=179
 ulp02   red        red:scan     fail:x8=43,chain=4            fail:x8=3268,chain=10              fail:x8=254:d          fail:fzdn=54,dn0=54,rm=105
+order01 red        pass         pass                          pass                               pass                   pass
+order02 red        pass         pass                          pass                               pass                   pass
 more01  red        red:scan+isa pass                          pass                               pass                   pass
 eqf1    pass       red:scan     pass                          pass                               pass                   pass

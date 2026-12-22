@@ -5,12 +5,12 @@
 
 Each variant is derived by deterministic edits from one of two bases, so it tracks the kernels: an edit that does not
 apply exactly (an anchor that matches no instruction or more than one, no store that can move) is an error, never a
-silent pass. run_gate.sh writes the 1:1 form and the variants into its work directory; none is committed and none is
-built into a library. The bases:
-  committed   the x kernel source src/neon64_static_x.S: x8 and x8_t in their own order, the two register pairs that the
-              A32 source spills into rows 1 and 3 kept in registers (in x8_f and x8_t_f, v7 and v5 for row 1, v20 and v21
-              for row 3; in the inverse kernels the same registers)
-  one_to_one  the same kernels as tools/neon64/gen_x48.py --one-to-one writes them: the A32 order with the spills
+silent pass. run_gate.sh writes the bases and the variants into its work directory; none is committed and none is built
+into a library. The bases, both with every product rounded (--form plain), so that the trace mode can judge them too:
+  plain       the plain form of the x kernels, tools/neon64/gen_x48.py --form plain: x8 and x8_t in their own order, the
+              two register pairs that the A32 source spills into rows 1 and 3 kept in registers (in x8_f and x8_t_f, v7
+              and v5 for row 1, v20 and v21 for row 3; in the inverse kernels the same registers)
+  one_to_one  the same kernels as gen_x48.py --one-to-one writes them: the A32 order with the spills
 
 usage:
   variants.py list                          one line "<name> fixture|plant <base>" per variant
@@ -22,21 +22,21 @@ order differs from the A32 source's):
   one_to_one          the 1:1 form itself
   one_to_one_reorder  x8 and x8_t of the 1:1 form with every post-indexed store of the loop body sunk as far down as its
                       registers allow (past loads and stores of other rows, so the order of independent accesses changes)
-  reorder             the same transformation of the committed x8 and x8_t
+  reorder             the same transformation of the plain x8 and x8_t
 Plants (NOT equivalent in the final-state mode, each with its own finding; anchors are exact instruction texts):
-  stale         committed, x8_f: a reader of the kept v7 reads the stale v16 instead
-  wrong_pair    committed, x8_t_f: that reader reads v20, the register of the other kept pair
+  stale         plain, x8_f: a reader of the kept v7 reads the stale v16 instead
+  wrong_pair    plain, x8_t_f: that reader reads v20, the register of the other kept pair
   early_reload  one_to_one, x8_f: the reload of row 3 made before the spill it must follow (kept in v24, v25 up to its
                 place), so it reads row 3's input
   alias         one_to_one, x8_f: the spill of row 1 stored into row 2, so the reload reads row 1's input instead
-  lost          committed, x8_t_f: a store replaced by the pointer increment alone (the words stay unwritten)
-  swap_fsub     committed, x8_t_i: the operands of an fsub that reads the kept v7 swapped
-  swap_fadd     committed, x8_i: the operands of an fadd that reads the kept v7 swapped (operand order decides the NaN
+  lost          plain, x8_t_f: a store replaced by the pointer increment alone (the words stay unwritten)
+  swap_fsub     plain, x8_t_i: the operands of an fsub that reads the kept v7 swapped
+  swap_fadd     plain, x8_i: the operands of an fadd that reads the kept v7 swapped (operand order decides the NaN
                 payload)
-  fadd_fsub     committed, x8_f: that fadd made an fsub
-  outside       committed, x8_f: one more store after the last one, 32 bytes past row 7's chunk (past data at the end)
-  undecided     committed, x8_i: a load through x9, which no precondition places
-  x4_swap       committed, x4_i: the operands of an fsub swapped (the kernel without a loop)
+  fadd_fsub     plain, x8_f: that fadd made an fsub
+  outside       plain, x8_f: one more store after the last one, 32 bytes past row 7's chunk (past data at the end)
+  undecided     plain, x8_i: a load through x9, which no precondition places
+  x4_swap       plain, x4_i: the operands of an fsub swapped (the kernel without a loop)
 Hidden plants (one_to_one, x8_f: the assembler sees other instructions than a reader of the lines; both modes refuse
 them by their statements):
   hide_if0      an fadd inside .if 0 ... .endif: it is not assembled
@@ -56,22 +56,22 @@ HIDE = 'fadd v1.4s, v19.4s, v18.4s'         # the fadd of the hidden plants, in 
 VARIANTS = {
     'one_to_one': ('fixture', 'one_to_one', []),
     'one_to_one_reorder': ('fixture', 'one_to_one', [('sink', X8)]),
-    'reorder': ('fixture', 'committed', [('sink', X8)]),
-    'stale': ('plant', 'committed', [('subst', 'neon_static_x8_f', KEPT, 'fadd v16.4s, v16.4s, v1.4s')]),
-    'wrong_pair': ('plant', 'committed', [('subst', 'neon_static_x8_t_f', KEPT, 'fadd v16.4s, v20.4s, v1.4s')]),
+    'reorder': ('fixture', 'plain', [('sink', X8)]),
+    'stale': ('plant', 'plain', [('subst', 'neon_static_x8_f', KEPT, 'fadd v16.4s, v16.4s, v1.4s')]),
+    'wrong_pair': ('plant', 'plain', [('subst', 'neon_static_x8_t_f', KEPT, 'fadd v16.4s, v20.4s, v1.4s')]),
     'early_reload': ('plant', 'one_to_one', [
         ('before', 'neon_static_x8_f', 'st1 {v6.4s, v7.4s}, [x5]', 'ld1 {v24.4s, v25.4s}, [x5]'),
         ('subst', 'neon_static_x8_f', 'ld1 {v18.4s, v19.4s}, [x5]', 'mov v18.16b, v24.16b;mov v19.16b, v25.16b')]),
     'alias': ('plant', 'one_to_one', [('subst', 'neon_static_x8_f', 'st1 {v4.4s, v5.4s}, [x3]', 'st1 {v4.4s, v5.4s}, [x4]')]),
-    'lost': ('plant', 'committed', [('subst', 'neon_static_x8_t_f', 'st2 {v2.4s, v3.4s}, [x7], #32', 'add x7, x7, #32')]),
-    'swap_fsub': ('plant', 'committed', [('subst', 'neon_static_x8_t_i', 'fsub v2.4s, v7.4s, v1.4s', 'fsub v2.4s, v1.4s, v7.4s')]),
-    'swap_fadd': ('plant', 'committed', [('subst', 'neon_static_x8_i', KEPT, 'fadd v16.4s, v1.4s, v7.4s')]),
-    'fadd_fsub': ('plant', 'committed', [('subst', 'neon_static_x8_f', KEPT, 'fsub v16.4s, v7.4s, v1.4s')]),
-    'outside': ('plant', 'committed', [('after', 'neon_static_x8_f', 'st1 {v18.4s, v19.4s}, [x12], #32',
+    'lost': ('plant', 'plain', [('subst', 'neon_static_x8_t_f', 'st2 {v2.4s, v3.4s}, [x7], #32', 'add x7, x7, #32')]),
+    'swap_fsub': ('plant', 'plain', [('subst', 'neon_static_x8_t_i', 'fsub v2.4s, v7.4s, v1.4s', 'fsub v2.4s, v1.4s, v7.4s')]),
+    'swap_fadd': ('plant', 'plain', [('subst', 'neon_static_x8_i', KEPT, 'fadd v16.4s, v1.4s, v7.4s')]),
+    'fadd_fsub': ('plant', 'plain', [('subst', 'neon_static_x8_f', KEPT, 'fsub v16.4s, v7.4s, v1.4s')]),
+    'outside': ('plant', 'plain', [('after', 'neon_static_x8_f', 'st1 {v18.4s, v19.4s}, [x12], #32',
                                         'st1 {v18.4s, v19.4s}, [x12]')]),
-    'undecided': ('plant', 'committed', [('subst', 'neon_static_x8_i', 'ld1 {v26.4s, v27.4s}, [x12]',
+    'undecided': ('plant', 'plain', [('subst', 'neon_static_x8_i', 'ld1 {v26.4s, v27.4s}, [x12]',
                                           'ld1 {v26.4s, v27.4s}, [x9]')]),
-    'x4_swap': ('plant', 'committed', [('subst', 'neon_static_x4_i', 'fsub v0.4s, v5.4s, v0.4s', 'fsub v0.4s, v0.4s, v5.4s')]),
+    'x4_swap': ('plant', 'plain', [('subst', 'neon_static_x4_i', 'fsub v0.4s, v5.4s, v0.4s', 'fsub v0.4s, v0.4s, v5.4s')]),
     'hide_if0': ('plant', 'one_to_one', [('subst', 'neon_static_x8_f', HIDE, '.if 0;' + HIDE + ';.endif')]),
     'hide_inst': ('plant', 'one_to_one', [('after', 'neon_static_x8_f', HIDE, '.inst 0x4eb2d661')]),
     'hide_ifdef': ('plant', 'one_to_one', [('subst', 'neon_static_x8_f', HIDE, '#ifdef __aarch64__;'

@@ -14,12 +14,12 @@ generator plus regeneration. The generated files are committed as `src/neon64_st
 | File | What it does |
 |---|---|
 | `gen_dsplit.py` | Generator of the e and o kernels (`--func e\|o`, `src/neon_static.s:36-420` and `:422-815`). "D-split" mapping: every A32 D register value lives in its own A64 V register, used as `.2s`; a Q operation becomes two `.2s` operations; `vswp`/`vorr` become renames; `vtrn.32` becomes `trn1`/`trn2`. The loops EE, OO and EE2 then run four leaves per iteration (below). Writes `<f>_dsplit.S` plus mapping rows, statistics and executed-instruction counts. An internal self-check compares the two-leaf code (the tails, seams, prologue and epilogue) with the A32 source symbolically. Its `--check-asm FILE` mode checks the two-leaf D-split form only (store streams, vector-load footprints, GPR effects, branch conditions and plan fields against the A32 source; `.2s` only, one loop per A32 loop): it refuses the committed four-leaf kernels, which `check_eo.py` proves. |
-| `gen_x48.py` | Generator of the x4, x8 and x8_t kernels (`src/neon_static.s:817-1224`). Every Q operation is one `.4s` operation with the same operand order; no callee-saved register, no frame. x4 keeps the A32 order and the register image `q0`–`q7` → `v0`–`v7`, `q8`–`q15` → `v16`–`v23`. The loop bodies of x8 and x8_t have an order, no spills and a register allocation of their own (below); `--one-to-one` writes them in the A32 form too. `--form fused` writes all six functions with fused multiply-adds (below); the default, `--form plain`, is the committed form. Writes `x48.S` plus mapping rows, counts and the list of A32 forms, and runs the checks of `check_x48.py` on it; `--check-asm FILE` runs only the checks. |
-| `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator). Default trace mode: memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. `--mode final-state`: the final content of every output word and the final ABI state, under stated preconditions (below). `--mode final-state --form fused` proves the fused form instead (below); without it every fused operation is refused. `--kernels x4,x8,x8_t` selects the kernels. The checks of the committed x kernels (`regen.sh`, gate stage S1) are the final-state mode on all six functions and the trace mode on x4, which keeps the A32 access order. |
+| `gen_x48.py` | Generator of the x4, x8 and x8_t kernels (`src/neon_static.s:817-1224`), in one of two forms (below). The default, `--form fused`, is the committed form: every twiddle product uses a fused multiply-add. `--form plain` keeps the A32 arithmetic: every Q operation is one `.4s` operation with the same operand order, so the results are those of the A32 source bit for bit; the gate generates this form and tests it. Neither form uses a callee-saved register or a frame. In the plain form x4 keeps the A32 order and the register image `q0`–`q7` → `v0`–`v7`, `q8`–`q15` → `v16`–`v23`; the loop bodies of x8 and x8_t have an order, no spills and a register allocation of their own, and `--one-to-one` writes them in the A32 form too. Writes `x48.S` plus mapping rows, counts and the list of A32 forms, and runs the checks of `check_x48.py` on it; `--check-asm FILE` runs only the checks. |
+| `check_x48.py` | Independent symbolic checker of the x kernels, with its own A32 and A64 front ends (it imports nothing from the generator). Default trace mode: memory trace word by word, branch conditions, final register image and GPRs, loops walked 1, 2 and 3 times plus an induction step; closed vocabulary, `.4s` only, no write to `v8`–`v15`, `x18`–`x30` or SP. `--mode final-state`: the final content of every output word and the final ABI state, under stated preconditions (below). `--mode final-state --form fused` proves the fused form (below); without `--form fused` every fused operation is refused. `--kernels x4,x8,x8_t` selects the kernels. The check of the committed x kernels (`regen.sh`, gate stage S1) is the final-state mode for the fused form on all six functions; those of the plain form are the final-state mode on the six functions and the trace mode on x4, which keeps the A32 access order there. |
 | `check_eo.py` | Independent final-state checker of the e and o kernels (`--func e\|o`), with its own A32 and A64 front ends (it imports nothing from `gen_dsplit.py`). It proves, for an enumeration of plans, that every output word ends with the A32 source's expression and that the ABI state is intact, under stated preconditions (below). It accepts other loop shapes, store orders and lane layouts (`.4s`, `.2d` element moves) than the D-split mapping, and it is the checker of the committed e and o kernels (`regen.sh`, gate stage S1). |
 | `static_check_eo.py` | Static scan of an assembled e/o object (`objdump -d --no-show-raw-insn` text): no fused FP op, no system-register access, no `x18`; the plan pointer `x0` neither written nor copied; callee-saved `d8`–`d15` saved before the first write, and the last write of each is its reload; SP adjusted in multiples of 16, or only by −N and +N (`sp=N`); the exact set of plan fields loaded by `ldr`/`ldp [x0, #imm]`, and no other access through `x0` (`expect=`); the four-leaf vocabulary (`fourleaf`): FP instructions on `.2s` or `.4s` vectors only (no scalar or by-element operand, no `.2d` or other arrangement), no permute other than `trn1`/`trn2`/`zip1`/`zip2` and `dup vN.2d, vM.d[i]`, and no other vector arrangement than `.2s` and `.4s`. With `obj=FILE` also the object: every global symbol `FUNC GLOBAL HIDDEN` with a size, `.note.GNU-stack` present, no relocations in `.text`, and a `bti c` landing pad as the first instruction of every function exactly when the object carries the BTI property note. |
-| `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only `v0`–`v7` and `v16`–`v23` (x4, its 1:1 image) or `v16`–`v31` (x8, x8_t), `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. `--form fused`: `fmla` and `fmls` are allowed too, and their number per function must be exact, two of each in x4 and six of each in x8 and x8_t. |
-| `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--fused] [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs the checkers on the written files (`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode on the six functions and its trace mode on x4). `--fused` also writes the x kernels in the fused form, as `<out-dir>/fused/neon64_static_x.S`, and checks them; the three files stay the same. The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
+| `static_check_x48.py` | Static scan of an assembled x object (objdump and readelf): allowed mnemonics, no fused op, no system register, GPRs written only `x0`–`x8`, `x12`, V registers only `v0`–`v7` and `v16`–`v23` (x4, its 1:1 image) or `v16`–`v31` (x8, x8_t), `.4s` only, one `ret` at the end, backward branches only; each symbol `FUNC GLOBAL HIDDEN` with a size and no other global symbol, `.note.GNU-stack` present. A `bti c` landing pad is accepted as the first instruction of a function only, and required there exactly when the object carries the BTI property note. `--form fused`, for the committed kernels: `fmla` and `fmls` are allowed too, and their number per function must be exact, two of each in x4 and six of each in x8 and x8_t. |
+| `regen.sh` | `bash tools/neon64/regen.sh <out-dir> [--plain] [--include-dir DIR] [--src FILE] [--cpp CMD]`: runs both generators and writes `<out-dir>/neon64_static_{e,o,x}.S`, then runs the checkers on the written files (`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode for the fused form). `--plain` also writes the x kernels in the plain form, as `<out-dir>/plain/neon64_static_x.S`, and checks them (the final-state mode on the six functions and the trace mode on x4); the three files stay the same. The other generator outputs go to `<out-dir>/aux/`. The include directory (default `src/`) must hold `neon64_asm.h` and `ffts_asm_offsets.h`. |
 
 All Python tools run with `python3` (standard library only); the checkers also need a C preprocessor driver
 (`--cpp`, default `gcc`), and the static scans need the AArch64 binutils (`aarch64-linux-gnu-objdump`, `-readelf`).
@@ -89,7 +89,9 @@ kernels'.
 
 ## The loop bodies of x8 and x8_t
 
-`gen_x48.py` lowers all six functions 1:1 first: the A32 order, the register image above. That is the final form of x4.
+This section describes the plain form; the next one derives the committed, fused form from it.
+
+`gen_x48.py` lowers all six functions 1:1 first: the A32 order, the register image above. That is the plain form of x4.
 A second stage then rewrites the loop bodies of x8 and x8_t; their prologue, `b.ne` and epilogue stay.
 
 * **No spills.** The A32 code has 16 Q registers. It stores two register pairs into rows 1 and 3 of its own output
@@ -114,9 +116,10 @@ mode still proves that form, and the gate checks that it does.
 
 ## The fused form of the x kernels
 
-`gen_x48.py --form fused` writes a second form of x4, x8 and x8_t, in which every twiddle product uses `fmla` or `fmls`.
-**It is not the committed form**: no library build uses it. The gate generates it in its work directory and tests it.
-The e and o kernels have no such form.
+`gen_x48.py --form fused`, the default, writes x4, x8 and x8_t with `fmla` or `fmls` in every twiddle product.
+**It is the committed form**: `src/neon64_static_x.S`, which every NEON build of the library uses. The gate also
+generates the plain form in its work directory, tests it bit for bit against the ARM32 build, and tests the committed
+form against a C model of the rule below. The e and o kernels have no fused form.
 
 * **The rule.** A component of a twiddle product is a sum of two products. `fmla` and `fmls` add a product to a register
   with one rounding `[A64 fmla_advsimd_vec.txt:87, fmls_advsimd_vec.txt:87]`, so one product of the sum is rounded by an
@@ -135,8 +138,9 @@ The e and o kernels have no such form.
   up to the sign of a zero, the conjugate symmetry of the transform of a real input, its counterpart for an imaginary
   input, the real output of a Hermitian input, the point symmetry of a real 2-D input, F(−x) = −F(x), and that the
   inverse is the conjugate of the forward of the conjugate. F(i·x) = i·F(x) holds exactly in the plain form and does
-  not in this one. The gate checks the symmetries on a library of this form (S6).
-* **Results.** They are not those of the A32 source: many output words differ in their last bits.
+  not in this one. The gate checks the symmetries on the library (S6).
+* **Results.** They are not those of the A32 source: many output words differ in their last bits. They do not depend on
+  the compiler, on the core or on the alignment of the buffers, because the operations are fixed in the assembly.
 * **Code.** Each sum is one instruction less: x4 has 32 instead of 36 instructions, the loop bodies of x8 and x8_t 80
   instead of 92. The stage works on the SSA form of the last section and finds the part of the data from the register of
   the `ld1` pair that a product reads; it refuses a product or a reader that does not fit the rule. All three kernels
@@ -183,8 +187,8 @@ written, and the final ABI state is intact.
   regions are the kernels' contract as `src/ffts_static.c` calls them; a kernel with another loop shape (more than one
   loop, accesses outside the iteration's chunks, memory accesses before or after the loop) is refused, not proven.
 
-The gate runs the mode on the committed x source (S1) and on fixtures and plants that `tests/gate/xfs/variants.py`
-derives from it (S8).
+The gate runs the mode on the committed x source (`--form fused`) and on the plain one (S1), and on fixtures and plants
+that `tests/gate/xfs/variants.py` derives from the plain one (S8).
 
 ## The final-state checker of the e and o kernels (check_eo.py)
 

@@ -5,15 +5,15 @@
 # One line per criterion: <ID> <count> <what it counts>; '-' would accept any count. The driver fails a criterion
 # that is listed here and did not run, one that ran with another count, and one that ran without being listed, so
 # coverage cannot shrink silently. A change that adds, removes or re-counts a criterion updates this file with it.
-# quick: H, S0, S1 (the committed kernels: regenerated, compared, checked, the x source also in the final state; .text
-# pins), S2 (the generic C builds, glibc
-# and NDK API 37, plan-layout asserts, the BTI stub, the kernel scans; the NEON builds, the default configure), S3 (the
-# kernel oracle on golden_n32-1024 and golden_big), S4 (the union harnesses at N, n <= 2^13, base offsets 64, 16 and
-# 4 B), S6 (glibc, static and shared, numeric bound, in-place kinds; the generic C build, -DENABLE_NEON=OFF, and the
-# library under test, the default configure: the NEON build of the committed kernels), S7 (NDK API 37 builds,
-# -DENABLE_NEON=OFF and default, NEON), R (with the default of ENABLE_NEON outside AArch64 Linux and Android), the cheap
-# S8 controls (the kernel gate's, the raw-form kernel object and the planted defaults of ENABLE_NEON among them), and the
-# fused form of the x kernels (the criteria fx, at the end).
+# quick: H, S0, S1 (the committed kernels and the plain form of the x kernels: regenerated, compared, checked, .text
+# pins), S2 (the generic C builds, glibc and NDK API 37, plan-layout asserts, the BTI stub, the kernel scans; the NEON
+# builds, the default configure, and their exact fused-operation counts), S3 (the kernel oracle on golden_n32-1024 and
+# golden_big, and on both recorded again for the committed x kernels), S4 (the union harnesses at N, n <= 2^13, base
+# offsets 64, 16 and 4 B, both forms of the x kernels), S6 (glibc, static and shared, numeric bound, in-place kinds; the
+# generic C build, -DENABLE_NEON=OFF, and the plain library against the ARM32 references; the library under test, the
+# default configure: the NEON build of the committed kernels, against its C model), S7 (NDK API 37 builds,
+# -DENABLE_NEON=OFF and default, NEON), R (with the default of ENABLE_NEON outside AArch64 Linux and Android), and the
+# cheap S8 controls (the kernel gate's, the raw-form kernel object and the planted defaults of ENABLE_NEON among them).
 H.range         9     rules hygiene.sh reports on b22d839..HEAD (H8 is INFO where the deny-list is absent)
 H.selftest      68    planted cases and clean controls of hygiene.sh --self-test, not counting the deny-list controls
 S0.gcc          2     cross compilers pinned to GCC 13.x (aarch64, armhf)
@@ -29,9 +29,13 @@ S0.oracle_ref   2     the oracle's C model of the kernels (oracle/ref.c, ref.h, 
 S1.regen        3     kernel sources (e, o, x) written by tools/neon64/regen.sh with the include directory src/, each EQUIVALENT by its checker and equal to its pinned sha256
 S1.committed    3     committed kernel sources src/neon64_static_{e,o,x}.S equal to the regenerated ones byte for byte (cmp)
 S1.committed_check 3  committed kernel sources EQUIVALENT by their symbolic checker (check_eo.py for e and o, check_x48.py for x)
-S1.final_state  1     committed x source EQUIVALENT by check_x48.py --mode final-state under exactly the pinned preconditions
+S1.final_state  1     committed x source EQUIVALENT by check_x48.py --mode final-state --form fused under exactly the pinned preconditions
+S1.fused_values 224   fused values that this check derives from the A32 source and finds in the committed one (four per instruction, one x8 iteration)
+S1.plain.source 2     the generated plain x source equal to its pinned sha256 and to the one regen.sh --plain writes
+S1.plain.check  2     modes of check_x48.py that prove it equivalent to the A32 source: the final state (--form plain) on the six functions, the trace on x4
+S1.plain.text   1     .text of the plain x object equal to its pinned size and sha256 (1940 bytes)
 S1.final_state_eo 2   committed e and o sources EQUIVALENT by check_eo.py (final state, 25 plans per function) under exactly the pinned preconditions
-S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (5720, 5760, 1940 bytes)
+S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (5720, 5760, 1716 bytes)
 S1.neon_static  1     src/neon_static.s, the generators' source, equal to its pinned sha256
 S2.fused        18    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the generic C builds (-DENABLE_NEON=OFF), glibc and NDK API 37
 S2.fpcr         18    the same objects without an FPCR/FPSR access
@@ -43,34 +47,41 @@ S2.asserts      9     plan-layout _Static_assert of src/ffts_static.c compiled f
 S2.bti_note     4     stub assemblies with src/neon64_asm.h (GCC and NDK clang, with and without -mbranch-protection=standard): property note BTI, PAC and bti c only with it
 S2.kern_plan    2     leaf kernels (e, o) whose plan fields lie at the pinned offsets of src/ffts_asm_offsets.h (e 0 24 32 56 64 80, o 0 16 32 56 64 80)
 S2.kern_eo      4     e and o objects (without and with -mbranch-protection=standard) clean by static_check_eo.py
-S2.kern_x       2     x objects (without and with -mbranch-protection=standard) clean by static_check_x48.py
-S2.kern_scan    6     kernel objects without a fused multiply-add, an FPCR/FPSR access or an x18 use
+S2.kern_x       2     x objects (without and with -mbranch-protection=standard) clean by static_check_x48.py --form fused
+S2.kern_scan    6     kernel objects without an FPCR/FPSR access or an x18 use, with 56 fused multiply-adds in the x objects and none in the e and o objects
 S2.kern_armv80  3     kernel sources that select only .arch armv8-a and assemble with -march=armv8-a
+S2.plain.kern   3     plain x objects scanned by static_check_x48.py --form plain (without and with branch protection, the one CMake built)
+S2.plain.fused  14   objects without a fused multiply-add and an FPCR/FPSR access: the plain x kernels and libffts.a and libffts.so of the plain library
+S2.plain.armv80 1     the plain source selects .arch armv8-a and assembles for it
+S2.model.fused  2     objects of the C model's libffts.a with fused multiply-adds: ref.c (the x kernels) and ffts_real.c (the real loops, one operation), no other
+S2.model.real_c 2     libraries whose real loops are C (the model: one scalar fused operation in ffts_real.c.o; plain: none) and whose preprocessed source does not contain the AdvSIMD loop
+S2.inline_asm   7     asm statements of the library under test (ffts_real.c 6, ffts_transpose.c 1) whose written registers are all clobbers and none of v8-v15, x18 or sp, with "memory" and read-write operands
 S2.neon_default 2     default AArch64 configures (glibc, NDK API 37) that build the NEON library of the committed kernels: no -DENABLE_NEON given, ENABLE_NEON ON, HAVE_NEON, the default FFTS_A64_NEON_SOURCES (no override), kernel objects compiled from src/
 S2.neon_nm      20    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the committed kernels (glibc, NDK API 37; 10 each), no ref.c or scaffold symbol
 S2.neon_kern    6     kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 37 clang; e, o, x) clean by the kernel scans
 S2.neon_text    6     the same kernel objects whose .text has the pinned size and sha256 of S1
-S2.neon_scan    24    objects of libffts.a and libffts.so of the NEON builds (glibc 12, NDK API 37 12) without fused multiply-add, FPCR/FPSR access and (NDK) x18 use
+S2.neon_scan    24    objects of libffts.a and libffts.so of the NEON builds (glibc 12, NDK API 37 12) without FPCR/FPSR access and (NDK) x18 use, with 104 fused multiply-adds per file
+S2.neon_fused   416   fused operations of the NEON builds (glibc, NDK API 37; libffts.a and libffts.so, 104 each): 56 in the x object, in their exact number per function, 48 in that of ffts_real.c, none in any other
 S2.neon_warn    14    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK API 37 clang 9)
 S2.neon_dynsym  2     shared libraries of the NEON builds (glibc, NDK API 37) that export exactly the 8 API functions, no kernel
 S2.neon_stack   4     libffts.so and ffts_test of the NEON builds with a non-executable stack (GNU_STACK RW)
 S3.golden       4     golden files regenerated from b22d839 (oracle/gen_golden.sh) equal to oracle/SHA256SUMS
-S3.small.port   234   records of golden_n32-1024 bit-exact with every kind port, iso and chain, canary clean
-S3.small.chain  12    transforms of golden_n32-1024 bit-exact in chain mode, every kind port
-S3.small.iso_e  6     e records of golden_n32-1024 bit-exact in iso mode with e alone port
-S3.small.iso_o  6     o records of golden_n32-1024 bit-exact in iso mode with o alone port
-S3.small.iso_x4 114   x4 records of golden_n32-1024 bit-exact in iso mode with x4 alone port
-S3.small.iso_x8 96    x8 records of golden_n32-1024 bit-exact in iso mode with x8 alone port
-S3.small.iso_x8_t 12  x8_t records of golden_n32-1024 bit-exact in iso mode with x8_t alone port
-S3.small.ref    234   records of golden_n32-1024 bit-exact with every kind ref (oracle/ref.c), iso and chain
-S3.big.port     14580 records of golden_big bit-exact with every kind port, iso and chain, canary clean
-S3.big.chain    24    transforms of golden_big bit-exact in chain mode, every kind port
-S3.big.iso_e    12    e records of golden_big bit-exact in iso mode with e alone port
-S3.big.iso_o    12    o records of golden_big bit-exact in iso mode with o alone port
-S3.big.iso_x4   7284  x4 records of golden_big bit-exact in iso mode with x4 alone port
-S3.big.iso_x8   7248  x8 records of golden_big bit-exact in iso mode with x8 alone port
-S3.big.iso_x8_t 24    x8_t records of golden_big bit-exact in iso mode with x8_t alone port
-S3.big.ref      14580 records of golden_big bit-exact with every kind ref (oracle/ref.c), iso and chain
+S3.plain.small.port   234   records of golden_n32-1024 bit-exact with every kind port, iso and chain, canary clean
+S3.plain.small.chain  12    transforms of golden_n32-1024 bit-exact in chain mode, every kind port
+S3.plain.small.iso_e  6     e records of golden_n32-1024 bit-exact in iso mode with e alone port
+S3.plain.small.iso_o  6     o records of golden_n32-1024 bit-exact in iso mode with o alone port
+S3.plain.small.iso_x4 114   x4 records of golden_n32-1024 bit-exact in iso mode with x4 alone port
+S3.plain.small.iso_x8 96    x8 records of golden_n32-1024 bit-exact in iso mode with x8 alone port
+S3.plain.small.iso_x8_t 12  x8_t records of golden_n32-1024 bit-exact in iso mode with x8_t alone port
+S3.plain.small.ref    234   records of golden_n32-1024 bit-exact with every kind ref (oracle/ref.c), iso and chain
+S3.plain.big.port     14580 records of golden_big bit-exact with every kind port, iso and chain, canary clean
+S3.plain.big.chain    24    transforms of golden_big bit-exact in chain mode, every kind port
+S3.plain.big.iso_e    12    e records of golden_big bit-exact in iso mode with e alone port
+S3.plain.big.iso_o    12    o records of golden_big bit-exact in iso mode with o alone port
+S3.plain.big.iso_x4   7284  x4 records of golden_big bit-exact in iso mode with x4 alone port
+S3.plain.big.iso_x8   7248  x8 records of golden_big bit-exact in iso mode with x8 alone port
+S3.plain.big.iso_x8_t 24    x8_t records of golden_big bit-exact in iso mode with x8_t alone port
+S3.plain.big.ref      14580 records of golden_big bit-exact with every kind ref (oracle/ref.c), iso and chain
 S3.e2e          36    transforms of golden_n32-1024 and golden_big where e3 end to end equals the last golden pass
 S4.o.a32        1440  o configurations written by the ARM32 reference run (240 real plans, N = 2^5...2^13, odd log2 N; 1200 of the parity grid), every check clean
 S4.o.off64      1440  o configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
@@ -81,9 +92,9 @@ S4.e.off64      1504  e configurations bit-exact with ARM32 and ref.c at base of
 S4.e.off16      1504  the same at base offset 16 B
 S4.e.off4       1504  the same at base offset 4 B
 S4.x.a32        5248  x configurations written by the ARM32 reference run (x4 4096, x8 and x8_t n = 2^5...2^13 576 each)
-S4.x.off64      5248  x configurations bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
-S4.x.off16      5248  the same at base offset 16 B
-S4.x.off4       5248  the same at base offset 4 B
+S4.plain.off64      5248  configurations of the plain x kernels bit-exact with ARM32 and ref.c at base offset 64 B, two layouts, canary and memory clean
+S4.plain.off16      5248  the same at base offset 16 B
+S4.plain.off4       5248  the same at base offset 4 B
 S6.build        2     libffts.a and libffts.so of the generic C build (-DENABLE_NEON=OFF)
 S6.configure    4     AArch64 configure with -DENABLE_NEON=OFF: generic C (ENABLE_NEON OFF, no HAVE_NEON, no NEON object), the dynamic-code warning alone, no codegen.c, -ffp-contract=off
 S6.runs         1196  runs of the eight out-of-place kinds on the generic C build, all checks clean
@@ -101,12 +112,26 @@ S6.ip_e3        784   in-place runs equal to out of place on the reference e3
 S6.kern.build   2     libffts.a and libffts.so of the library under test: the default configure, the NEON build of the committed kernels (the default FFTS_A64_NEON_SOURCES)
 S6.kern.configure 3   kernel objects of the default list in its libffts.a (no ARM32 assembly, no codegen.c, HAVE_NEON and -ffp-contract=off, the dynamic-code warning alone)
 S6.kern.runs    1196  runs of the eight out-of-place kinds on the library under test, all checks clean
-S6.kern.a32     812   complex runs of the library under test equal to a32
-S6.kern.a32n    252   real 1-D runs of the library under test equal to a32n
-S6.kern.e3      336   real 1-D and 2-D runs of the library under test equal to e3
+S6.kern.model   1932  runs of the library under test equal to its C model, every kind but the unsupported in-place pow2 N >= 32
 S6.kern.shared  1980  runs of the library under test's shared-library harness, byte-identical to its static one
 S6.kern.bound   156   pattern-0 out-of-place runs of the library under test within the numeric error bound
 S6.kern.ip      784   in-place runs of the library under test equal to out of place (the four kinds)
+S6.kern.differs 868   out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
+S6.kern.symmetry 4109520 comparisons of e2e/symmetry.c on the library under test, the six identities that the fused form keeps, none violated
+S6.plain.patch  1     patches/plain.patch (the generic C real loops) applies to the work tree with --fuzz=0
+S6.plain.build  2     libffts.a and libffts.so of the plain library: the committed e and o kernels, the generated plain x source and the generic C real loops
+S6.plain.configure 3  kernel objects in its libffts.a (no ARM32 assembly, no codegen.c, HAVE_NEON and -ffp-contract=off, the dynamic-code warning alone)
+S6.plain.runs   1196  runs of the eight out-of-place kinds on the plain library, all checks clean
+S6.plain.a32    812   complex runs of the plain library equal to a32
+S6.plain.a32n   252   real 1-D runs of the plain library equal to a32n
+S6.plain.e3     336   real 1-D and 2-D runs of the plain library equal to e3
+S6.plain.shared 1980  runs of the plain library's shared-library harness, byte-identical to its static one
+S6.plain.bound  156   pattern-0 out-of-place runs of the plain library within the numeric error bound
+S6.plain.ip     784   in-place runs of the plain library equal to out of place (the four kinds)
+S6.plain.symmetry 4895760 comparisons of e2e/symmetry.c on the plain library, its seven identities, none violated
+S6.model.patch  1     patches/model.patch (the generic C real loops with fmaf) applies on top of plain.patch with --fuzz=0
+S6.model.build  2     libffts.a and libffts.so of the C model of the library under test: scaffold/ref_kernels.c, oracle/ref.c with -DREF_FUSED and the patched real loops
+S6.model.configure 2  objects of the stand-ins in its libffts.a (no assembly; HAVE_NEON, -DREF_FUSED and -ffp-contract=off, the dynamic-code warning alone)
 S6.plans        1764  constructor calls of e2e/plan_args.c with the right answer (882 on the library under test, 882 on the generic C build)
 S7.configure    1     NDK r30 configure of the work tree with -DENABLE_NEON=OFF and the shared library, API 37, with only the AArch64 dynamic-code warning
 S7.build        3     NDK API 37 generic C build products (libffts.a without NEON objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
@@ -136,14 +161,17 @@ S8.default_elf  2     CMakeLists.txt without the Apple and Windows exclusions of
 S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning) in the logs of the default builds (glibc, NDK API 37)
+S8.model.real_c 6     numbers of S2.model.real_c over their pins without patches/plain.patch, so with the AdvSIMD loop: three of the model, three of the plain library
+S8.inline_asm   11    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: ten planted defects of its inline assembly (v8, v8 declared, v0-v7 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a missing statement) red, the unchanged copy clean
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)
 S8.golden       1     golden file with one changed byte: exit 3
 S8.kern_eo      15    planted defects of the e kernel, each reported by static_check_eo.py with its own violation
-S8.kern_x       11    planted defects of the x kernel, each reported by static_check_x48.py with its own violation
+S8.plain.kern_x 11    planted defects of the plain x kernels, each reported by static_check_x48.py --form plain with its own violation
+S8.kern_x       10    planted defects of the committed x kernels, each reported by static_check_x48.py --form fused with its own violation
 S8.kern_armv80  2     Armv8.1 instruction and Armv8.1 directive refused by the vocabulary check
-S8.text         1     changed kernel instruction seen by the .text pin
+S8.text         2     changed kernel instructions, one in the plain and one in the committed x source, seen by the .text pins
 S8.d9_canary    171   canary violations of an x4_f that writes d9 (every x4_f call, nothing else), data bit-exact
 S8.fz_canary    144   canary violations of an x8_f that sets FPCR.FZ (every x8_f call, nothing else), data bit-exact
 S8.fz_scan      2     static checks that see the FPCR.FZ kernel (static_check_x48.py, the instruction scan)
@@ -153,9 +181,9 @@ S8.oracle_data  57    x4 records of golden_n32-1024 that fail with one fadd of x
 S8.oracle_ref   1     copy of oracle/ref.c with one byte added: the S0 sha256 check fails
 S8.neon_static  1     copy of src/neon_static.s with one byte added: the S1 sha256 check fails
 S8.committed    1     copy of the committed kernel sources with one byte of the o source changed (a comment): the S1 comparison finds it
-S8.kern_order   5     order tables of the x8 and x8_t loop bodies given to gen_x48.py: the committed order gives the committed source, four broken tables are refused with their reason
-S8.xfs_fixture  3     fixtures (the 1:1 form of the x kernels, it and the committed source with reordered stores): EQUIVALENT in the final state, the first also in the trace mode, which refuses the others
-S8.xfs_plant    15    plants derived from the committed x source and its 1:1 form, each refused by the final-state mode with its pinned findings (walk at n = 32 and induction step; the four with hidden instructions by their statements, in both modes)
+S8.kern_order   10    order tables of the x8 and x8_t loop bodies given to gen_x48.py, five in each form: the order of the source gives that source, four broken tables are refused with their reason
+S8.xfs_fixture  3     fixtures (the 1:1 form of the x kernels, it and the plain source with reordered stores): EQUIVALENT in the final state, the first also in the trace mode, which refuses the others
+S8.xfs_plant    15    plants derived from the plain x source and its 1:1 form, each refused by the final-state mode with its pinned findings (walk at n = 32 and induction step; the four with hidden instructions by their statements, in both modes)
 S8.eofs_fixture 6     fixtures derived from the committed e and o sources (reordered stores, str q and element-insert forms, tails first): EQUIVALENT by check_eo.py, refused by gen_dsplit.py --check-asm
 S8.eofs_plant   17    plants derived from the committed e and o sources, each refused by check_eo.py at exactly its pinned plans with its pinned finding (the three with hidden instructions by their statements)
 S8.kern_plan    1     FFTS_PLAN_EO_WS changed by 8: the S2 plan-field cross-check fails
@@ -167,57 +195,46 @@ S8.s4_d9        3     union harnesses whose canary flags a kernel that writes d9
 S8.s4_guard     2     x4_f writing 16 B past its data: the guard page faults at base offset 64, the byte check fails it at 16
 S8.mut_o       3     mutants of the o kernel (the quick subset of mutants/mutants.txt), each with exactly its pinned verdicts in C, S2, S3 (small, big), S4 and S5
 S8.mut_e       6     mutants of the e kernel, each with exactly its pinned verdicts
-S8.mut_x       4     mutants of the x4, x8 and x8_t kernels, each with exactly its pinned verdicts
-S8.mut_lib     2     four more mutants of the x kernels, each with exactly its pinned verdicts
+S8.mut_x       4     mutants of the plain x4, x8 and x8_t kernels, each with exactly its pinned verdicts
+S8.mut_lib     2     two more mutants of the plain x kernels, each with exactly its pinned verdicts
 S8.mut_equiv   1     the equivalent rewrite of an x4_f load: passes C, S3, S4 and S5; refused by the static scan, as pinned
-S8.mut_null    3     the unmutated e, o and x kernels through the mutant driver: every stage passes
+S8.mut_null    3     the unmutated e, o and plain x kernels through the mutant driver: every stage passes
 S8.mut_anchor  3     mutant driver controls: an anchor matching no line and one matching two lines are refused; a refused mutant fails its pins
 S8.raw_obj      2     checks red on the x kernels in the raw form assembled with branch protection (no property note; not FUNC GLOBAL HIDDEN)
-# The exact symmetries of the library under test, and the fused form of the x kernels (gen_x48.py --form fused, never
-# part of the library): S1, S2, S3, S4 and S6 against the fused model of oracle/ref.c, and their S8 controls.
-S6.symmetry     4895760 comparisons of e2e/symmetry.c on the library under test, its seven identities, none violated
-S1.fx.source    2     the generated fused x source equal to its pinned sha256 and to the one regen.sh --fused writes
-S1.fx.check     224   fused values that check_x48.py --form fused derives from the A32 source and finds in the generated one (four per instruction, one x8 iteration)
-S1.fx.text      1     .text of the fused x object equal to its pinned size and sha256
-S2.fx.kern      3     fused x objects scanned by static_check_x48.py --form fused (plain, BTI, the one CMake built)
-S2.fx.count     224   fused operations in the two kernel objects, libffts.a and libffts.so of the fused library, 56 each, all in the x kernels, with their exact number per function
-S2.fx.armv80    1     the fused source selects .arch armv8-a and assembles for it
-S3.fx.refs      2     references of the fused form (golden_n32-1024 and golden_big recorded again with the fused model) equal to their pins
-S3.fx.small.port 234  records of the re-recorded golden_n32-1024, every kind port (fused x kernels), bit-exact in both modes
-S3.fx.small.chain 12  transforms of the re-recorded golden_n32-1024 in the composed schedule
-S3.fx.small.iso_x4 114 its x4 records, x4 alone port
-S3.fx.small.iso_x8 96 its x8 records, x8 alone port
-S3.fx.small.iso_x8_t 12 its x8_t records, x8_t alone port
-S3.fx.small.ref 234   its records with the fused model
-S3.fx.big.port  14580 records of the re-recorded golden_big, every kind port (fused x kernels), bit-exact in both modes
-S3.fx.big.chain 24    transforms of the re-recorded golden_big in the composed schedule
-S3.fx.big.iso_x4 7284 its x4 records, x4 alone port
-S3.fx.big.iso_x8 7248 its x8 records, x8 alone port
-S3.fx.big.iso_x8_t 24 its x8_t records, x8_t alone port
-S3.fx.big.ref   14580 its records with the fused model
-S4.fx.off64     5248  configurations of the x harness, fused kernels against the fused model, at base offset 64 B
-S4.fx.off16     5248  the same at base offset 16 B
-S4.fx.off4      5248  the same at base offset 4 B
-S6.fx.build     4     libffts.a and libffts.so of fx (the fused x source) and of fxm (its C model)
-S6.fx.configure 5     kernel objects in the two archives (3 and 2), with their definitions and flags
-S6.fx.runs      1196  runs of fx without a check flag (plan, guards, input unchanged, re-execute), eight kinds
-S6.fx.model     1932  runs of fx equal to fxm, every kind but the unsupported in-place pow2 N >= 32
-S6.fx.shared    1980  runs of fx with its libffts.so equal to the static ones, every kind
-S6.fx.bound     156   numeric error lines of fx within the bound
-S6.fx.ip        784   in-place runs of fx equal to out of place (the four kinds)
-S6.fx.differs   822   out-of-place runs of fx (of 1092) that differ from the library under test; complex 1-D N <= 16 does not
-S6.fx.symmetry  4109520 comparisons of e2e/symmetry.c on fx, its six identities, none violated
-S8.fx.mut_round 1     mutants of the fused x kernels (the quick subset of mutants/fused.txt): the wrong product rounded, each with exactly its pinned verdicts
-S8.fx.mut_swap  1     fmla and fmls exchanged
-S8.fx.mut_pair  1     one sum left unfused
-S8.fx.mut_read  1     one reader of a negated sum not changed
-S8.fx.mut_ulp   1     one lane one ulp larger
-S8.fx.mut_more  1     a fused operation more, whose result nothing reads: only C and S2 are red
-S8.fx.mut_equiv 1     the equivalent rewrite: refused by the static scan only
-S8.fx.mut_null  1     the unmutated fused kernels: every stage passes
-S8.fx.forms     6     checks of one form that refuse the kernels of the other (five), and the count that sees one fmla less
-S8.fx.pins      2     one byte changed in the fused source and in a re-recorded reference, each seen by its pin
-S8.fx.golden    426   x records (of 444) that fail with the fused kernels on the ARM32 golden_n32-1024 and with the committed ones on its re-recorded form; e and o pass
-S8.fx.model     512   configurations that agree with an unfused model and the committed kernels: only the count of differences to ARM32 is red
-S8.fx.symmetry  7     identities shown violated: real, imag, herm, conj and real2 by the mutant round01, neg under RMode = RM, rot by the fused form
-S8.fx.e2e       278   Bluestein and complex 2-D runs (of 476) of the fused library with the mutant round01 that differ from fxm; the numeric bound passes
+# The committed x kernels, the fused form, against the C model with the same fused operations (oracle/ref.c built with
+# -DREF_FUSED), and the S8 controls of that form.
+S3.kern.refs    2     references of the committed kernels (golden_n32-1024 and golden_big recorded again with the fused model) equal to their pins
+S3.kern.small.port 234 records of the re-recorded golden_n32-1024, every kind port (the committed kernels), bit-exact in both modes
+S3.kern.small.iso_e 6 its e records, e alone port
+S3.kern.small.iso_o 6 its o records, o alone port
+S3.kern.small.chain 12  transforms of the re-recorded golden_n32-1024 in the composed schedule
+S3.kern.small.iso_x4 114 its x4 records, x4 alone port
+S3.kern.small.iso_x8 96 its x8 records, x8 alone port
+S3.kern.small.iso_x8_t 12 its x8_t records, x8_t alone port
+S3.kern.small.ref 234   its records with the fused model
+S3.kern.big.port 14580 records of the re-recorded golden_big, every kind port (the committed kernels), bit-exact in both modes
+S3.kern.big.iso_e 12  its e records, e alone port
+S3.kern.big.iso_o 12  its o records, o alone port
+S3.kern.big.chain 24    transforms of the re-recorded golden_big in the composed schedule
+S3.kern.big.iso_x4 7284 its x4 records, x4 alone port
+S3.kern.big.iso_x8 7248 its x8 records, x8 alone port
+S3.kern.big.iso_x8_t 24 its x8_t records, x8_t alone port
+S3.kern.big.ref   14580 its records with the fused model
+S4.kern.off64   5248  configurations of the x harness, the committed x kernels against the fused model, at base offset 64 B
+S4.kern.off16     5248  the same at base offset 16 B
+S4.kern.off4      5248  the same at base offset 4 B
+S8.fused.mut_round 1  mutants of the committed x kernels (the quick subset of mutants/fused.txt): the wrong product rounded, each with exactly its pinned verdicts
+S8.fused.mut_swap  1     fmla and fmls exchanged
+S8.fused.mut_pair  1     one sum left unfused
+S8.fused.mut_read  1     one reader of a negated sum not changed
+S8.fused.mut_ulp   1     one lane one ulp larger
+S8.fused.mut_order 1     two operands of one instruction exchanged: only C is red
+S8.fused.mut_more  1     a fused operation more, whose result nothing reads: only C and S2 are red
+S8.fused.mut_equiv 1     the equivalent rewrite: refused by the static scan only
+S8.fused.mut_null 1   the unmutated committed x kernels: every stage passes
+S8.fused.forms  6     checks of one form that refuse the kernels of the other (five), and the count that sees one fmla less
+S8.fused.pins   2     one byte changed in the plain source and in a re-recorded reference, each seen by its pin
+S8.fused.golden 426   x records (of 444) that fail with the committed x kernels on the ARM32 golden_n32-1024 and with the plain ones on its re-recorded form; e and o pass
+S8.fused.model  512   configurations that agree with an unfused model and the plain kernels: only the count of differences to ARM32 is red
+S8.fused.symmetry 7   identities shown violated: real, imag, herm, conj and real2 by the mutant round01, neg under RMode = RM, rot by the library under test itself
+S8.fused.e2e    278   Bluestein and complex 2-D runs (of 476) of the library under test with the mutant round01 that differ from the C model; the numeric bound passes

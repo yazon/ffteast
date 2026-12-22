@@ -261,15 +261,15 @@ plan_plus8() {
          { print }'
 }
 
-# text_diff <objdump> <build dir A> <build dir B>: compares the .text section (disassembly with relocations) of every
-# object file under CMakeFiles/ of two build trees, matched by path; prints "<objects compared> <names of the objects
-# that differ or exist in one tree only, comma-separated, or ->"
+# text_diff <objdump> <build dir A> <build dir B>: compares the code sections (.text and, in an NDK build, one
+# .text.<function> each; disassembly with relocations) of every object file under CMakeFiles/ of two build trees, matched
+# by path; prints "<objects compared> <names of the objects that differ or exist in one tree only, comma-separated, or ->"
 text_diff() {
     local od=$1 a=$2 b=$3 f n=0 diffs=
     while IFS= read -r f; do
         n=$((n + 1))
         if [ ! -f "$a/$f" ] || [ ! -f "$b/$f" ] ||
-           ! cmp -s <("$od" -dr -j .text "$a/$f" 2>&1 | grep -v 'file format') <("$od" -dr -j .text "$b/$f" 2>&1 | grep -v 'file format'); then
+           ! cmp -s <("$od" -dr "$a/$f" 2>&1 | grep -v 'file format') <("$od" -dr "$b/$f" 2>&1 | grep -v 'file format'); then
             diffs="$diffs,$(basename "$f" .o)"
         fi
     done < <( { (cd "$a" && find CMakeFiles -name '*.o'); (cd "$b" && find CMakeFiles -name '*.o'); } 2>/dev/null | sort -u)
@@ -356,7 +356,7 @@ ab_cmp() {
          { n++; k = $1 " " $2 " " $3 " " $4 " " $5 " " $6
            if (!(k in ref)) miss++; else if (ref[k] != $0) { d++; dp[$6]++ } else same++ }
          END { printf "%d lines: %d identical, %d differing, %d without a reference line", n, same, d, miss
-               np = split("p0 p1 p2 p3 p4 p5 p6 s0 s1 s2 s3 s4 s5 s6 n0 n1 pairs uni exact sparse sub inf nan groups allpairs words *", P, " "); s = ""
+               np = split("p0 p1 p2 p3 p4 p5 p6 s0 s1 s2 s3 s4 s5 s6 n0 n1 pairs uni exact sparse sub inf nan groups allpairs tables words *", P, " "); s = ""
                for (i = 1; i <= np; i++) if (P[i] in dp) s = s " " P[i] "=" dp[P[i]]
                if (s != "") printf "; differing by pattern:%s", s
                print "" }' "$1" "$2"
@@ -496,9 +496,9 @@ kplant() {
         END { exit !done }' "$1" > "$2"
 }
 
-# fx_ops <x kernel object>: the fmla and fmls of each kernel function, in the order of the object, "<x4_f>:<fmla>+<fmls>
+# fused_ops <x kernel object>: the fmla and fmls of each kernel function, in the order of the object, "<x4_f>:<fmla>+<fmls>
 # ..." (the fused form of the x kernels, S2)
-fx_ops() {
+fused_ops() {
     { aarch64-linux-gnu-objdump -d --no-show-raw-insn "$1" 2> /dev/null || true; } | awk -F'\t' '
         /^[0-9a-f]+ <neon_static_[a-z0-9_]+>:$/ { if (f != "") print f ":" a + 0 "+" s + 0; f = $0; sub(/.*<neon_static_/, "", f); sub(/>:$/, "", f); a = s = 0; next }
         /^[[:space:]]*[0-9a-f]+:\t/ { if ($2 == "fmla") a++; else if ($2 == "fmls") s++ }
@@ -511,6 +511,38 @@ fused_in() {
         / file format / { m = $1; sub(/:[[:space:]]+file format .*/, "", m); sub(/.*\//, "", m); next }
         /^[[:space:]]*[0-9a-f]+:\t/ && $2 ~ /^(fmla|fmls|fmadd|fmsub|fnmadd|fnmsub|fmlal2?|fmlsl2?|fcmla|fcadd)$/ { if (!(m in n)) o[++k] = m; n[m]++ }
         END { for (i = 1; i <= k; i++) printf "%s%s:%d", (i > 1 ? " " : ""), o[i], n[o[i]] }'
+}
+# real_loop_c <libffts.a> <src/ffts_real.c of its tree> <C flags...>: "<n> <v> <l>", 0 0 0 for generic C real loops:
+# the fused multiply-adds in the library's ffts_real.c.o (as fused_in), the vector ones among them (fmla, fmls and the
+# like), and the lines of the source, preprocessed with the flags of its build, that name the AdvSIMD loop
+# ffts_real_loop_a64. The compiler inlines that function, so a missing symbol would prove nothing. "-" for a missing
+# object or a failed preprocessor (S2, S8)
+real_loop_c() {
+    local a=$1 s=$2 r l=-
+    shift 2
+    r=$({ aarch64-linux-gnu-objdump -d --no-show-raw-insn "$a" 2> /dev/null || true; } | awk -F'\t' '
+        / file format / { m = ($0 ~ /(^|\/)ffts_real\.c\.o:/); s += m; next }
+        m && /^[[:space:]]*[0-9a-f]+:\t/ { if ($2 ~ /^(fmla|fmls|fmlal2?|fmlsl2?|fcmla|fcadd)$/) v++
+                                           else if ($2 ~ /^(fmadd|fmsub|fnmadd|fnmsub)$/) n++ }
+        END { if (s == 1) print n + v, v + 0; else print "- -" }')
+    if aarch64-linux-gnu-gcc "$@" -E -P "$s" > "$WORK/log/real_loop_c.i" 2> /dev/null; then
+        l=$(grep -c 'ffts_real_loop_a64' "$WORK/log/real_loop_c.i" || true)
+    fi
+    echo "$r $l"
+}
+# asm_check <C source> <log> <C flags...>: elf/inline_asm.py on the source, preprocessed with these flags for AArch64:
+# the registers of its inline assembly against the operands and the clobbers. Returns the script's status, or 2 (S2, S8)
+asm_check() {
+    local s=$1 log=$2
+    shift 2
+    aarch64-linux-gnu-gcc "$@" -E "$s" -o "$log.i" > "$log" 2>&1 || return 2
+    python3 -I -B "$HERE/elf/inline_asm.py" "$log.i" "$s" > "$log" 2>&1
+}
+# asm_sum <log of asm_check>: "<asm statements>:<fmla and fmls>", or "0:-" when the log has no summary
+asm_sum() {
+    local r
+    r=$(sed -nE '1s/^inline_asm: ([0-9]+) statements, [0-9]+ instructions, ([0-9]+) fmla\/fmls;.*/\1:\2/p' "$1" 2> /dev/null || true)
+    echo "${r:-0:-}"
 }
 
 # plan_offsets <compiler> <include dir>: "<field> <offset>" lines of the FFTS_PLAN_* values of ffts_asm_offsets.h
