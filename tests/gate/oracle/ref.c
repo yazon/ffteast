@@ -43,9 +43,14 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  * Data layout conventions:
  *   input of e/o : interleaved complex  in[2n]=re, in[2n+1]=im
  *   "split block": 8 floats = 4 complex: [re0 re1 re2 re3 im0 im1 im2 im3]
- * PM(a,b): forward a-b, inverse a+b.     MP(a,b): forward a+b, inverse a-b.  */
+ * PM(a,b): forward a-b, inverse a+b.     MP(a,b): forward a+b, inverse a-b.
+ * With -DREF_FUSED, ref_static_x4 and ref_static_x8 (and nothing else) are the bit-exact model of the fused form of
+ * the x kernels (tools/neon64/gen_x48.py --form fused) instead of src/neon_static.s; see x_mul below.  */
 #include <stddef.h>
 #include <stdint.h>
+#ifdef REF_FUSED
+#include <math.h>
+#endif
 #include "ref.h"
 
 typedef struct { float re, im; } cpx;
@@ -57,6 +62,24 @@ static inline cpx sub(cpx a, cpx b){ cpx r={a.re-b.re, a.im-b.im}; return r; }
 static inline cpx tw_mul (cpx a, float w0, float w1){ cpx r; r.re = a.re*w0 - a.im*w1; r.im = a.im*w0 + a.re*w1; return r; }
 /* a*conj(w0 + i*w1), asm order: re = im*w1 + re*w0 ; im = im*w0 - re*w1 */
 static inline cpx tw_mulc(cpx a, float w0, float w1){ cpx r; r.re = a.im*w1 + a.re*w0; r.im = a.im*w0 - a.re*w1; return r; }
+/* The twiddle products of x4 and x8, x = x_mul(..), y = x_mulc(..), and the sums that read them, x_add(x,y) and
+ * x_sub(x,y). By default those of the leaves. REF_FUSED: of the two products of a sum, the one with the REAL part of
+ * the data is rounded and the one with the imaginary part is fused (one rounding, fmaf; fmaf(-n,m,a) is FMLS):
+ *   x.re = fl(a.re*w0) - a.im*w1    x.im = fl(a.re*w1) + a.im*w0
+ *   y.re = fl(a.re*w0) + a.im*w1    y.im = fl(a.re*w1) - a.im*w0 = MINUS the imaginary part of a*conj(w)
+ * so x_add and x_sub take y.im with the opposite sign. Writing y.im as a.im*w0 - fl(a.re*w1) instead would give the
+ * other sign to an exact zero, and another value when the rounding mode is not symmetric (RM, RP). */
+#ifdef REF_FUSED
+static inline cpx x_mul (cpx a, float w0, float w1){ cpx r; r.re = fmaf(-a.im, w1, a.re*w0); r.im = fmaf( a.im, w0, a.re*w1); return r; }
+static inline cpx x_mulc(cpx a, float w0, float w1){ cpx r; r.re = fmaf( a.im, w1, a.re*w0); r.im = fmaf(-a.im, w0, a.re*w1); return r; }
+static inline cpx x_add(cpx x, cpx y){ cpx r={x.re+y.re, x.im-y.im}; return r; }
+static inline cpx x_sub(cpx x, cpx y){ cpx r={x.re-y.re, x.im+y.im}; return r; }
+#else
+#define x_mul  tw_mul
+#define x_mulc tw_mulc
+#define x_add  add
+#define x_sub  sub
+#endif
 static inline cpx ldc(const float *p){ cpx r={p[0],p[1]}; return r; }
 static void st_split4(float *d, cpx a, cpx b, cpx c, cpx e){
   d[0]=a.re; d[1]=b.re; d[2]=c.re; d[3]=e.re; d[4]=a.im; d[5]=b.im; d[6]=c.im; d[7]=e.im; }
@@ -199,8 +222,8 @@ void ref_static_x4(float *data, const float *ws, int inv){
   for (int j=0;j<4;j++){
     float wr = ws[j], wi = ws[4+j];
     cpx z0={data[j],data[4+j]}, z1={data[8+j],data[12+j]}, z2={data[16+j],data[20+j]}, z3={data[24+j],data[28+j]};
-    cpx a = tw_mul(z2,wr,wi), b = tw_mulc(z3,wr,wi);
-    cpx s = add(a,b), d = sub(a,b);
+    cpx a = x_mul(z2,wr,wi), b = x_mulc(z3,wr,wi);
+    cpx s = x_add(a,b), d = x_sub(a,b);
     cpx y0 = add(z0,s), y2 = sub(z0,s), y1, y3;
     y1.re = MP(z1.re, d.im); y1.im = PM(z1.im, d.re);
     y3.re = PM(z1.re, d.im); y3.im = MP(z1.im, d.re);
@@ -218,19 +241,19 @@ void ref_static_x8(float *data, size_t N, const float *ws, int inv, int transpos
     for (int j=0;j<4;j++){
       float wr1=ws[j], wi1=ws[4+j], wr2=ws[8+j], wi2=ws[12+j], wr3=ws[16+j], wi3=ws[20+j];
       cpx z[8]; for (int m=0;m<8;m++){ z[m].re = r[m][j]; z[m].im = r[m][4+j]; }
-      cpx a = tw_mul(z[2],wr1,wi1), b = tw_mulc(z[3],wr1,wi1);
-      cpx dab = sub(a,b), sab = add(a,b);
+      cpx a = x_mul(z[2],wr1,wi1), b = x_mulc(z[3],wr1,wi1);
+      cpx dab = x_sub(a,b), sab = x_add(a,b);
       cpx v1, v3;
       v1.re = MP(z[1].re, dab.im); v1.im = PM(z[1].im, dab.re);
       v3.re = PM(z[1].re, dab.im); v3.im = MP(z[1].im, dab.re);
-      cpx c = tw_mul(z[4],wr2,wi2), d = tw_mulc(z[6],wr2,wi2);
+      cpx c = x_mul(z[4],wr2,wi2), d = x_mulc(z[6],wr2,wi2);
       cpx u0 = add(z[0],sab), u2 = sub(z[0],sab);
-      cpx scd = add(c,d), dcd = sub(c,d);
+      cpx scd = x_add(c,d), dcd = x_sub(c,d);
       cpx y0 = add(u0,scd), y4 = sub(u0,scd), y2, y6;
       y2.re = MP(u2.re, dcd.im); y2.im = PM(u2.im, dcd.re);
       y6.re = PM(u2.re, dcd.im); y6.im = MP(u2.im, dcd.re);
-      cpx e = tw_mul(z[5],wr3,wi3), f = tw_mulc(z[7],wr3,wi3);
-      cpx sef = add(e,f), def = sub(e,f);
+      cpx e = x_mul(z[5],wr3,wi3), f = x_mulc(z[7],wr3,wi3);
+      cpx sef = x_add(e,f), def = x_sub(e,f);
       cpx y1 = add(v1,sef), y5 = sub(v1,sef), y3, y7;
       y3.re = MP(v3.re, def.im); y3.im = PM(v3.im, def.re);
       y7.re = PM(v3.re, def.im); y7.im = MP(v3.im, def.re);

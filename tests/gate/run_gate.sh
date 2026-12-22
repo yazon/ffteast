@@ -397,7 +397,7 @@ TEXT_SHA="5720 51d31f3780ca2deb2ada822029c3b90690976535d517a6a22bfb59b39670a59d 
 # the generators' source (S1)
 NEON_STATIC_SHA=e3bac5836413772fa2d6124e6401c78515aa199f20be0d8b29cde7feed9bb738
 # the oracle's C model of the kernels, with its licence header (S0)
-REF_SHA="4b3acaf9709e096026bc6e12ea6f5a280d412a8c7c796b18494827b12dbb502a  ref.c
+REF_SHA="ff6390f60e73bc1c5eaad0be1f47726a7b2bf1ea3371011bef780a95e3dbb960  ref.c
 a92300e8c41f8182b3081996697ea33ef79311ae6df2e4b2e6cfd400fd7d1f37  ref.h"
 # the per-pass oracle (S3): the golden files and their records per kind (e o x4 x8 x8_t) and transforms
 declare -A S3_GOLDEN=([small]=golden_n32-1024.g1v [big]=golden_big.g1v [huge]=golden_huge.g1v)
