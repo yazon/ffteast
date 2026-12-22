@@ -82,7 +82,8 @@ Performance
 The AArch64 NEON build against the 32-bit ARM NEON code of FFTS (`b22d839`), both run natively on the same CPU. Each
 figure is how many times more transforms per second the AArch64 build computes (above 1: faster), against the faster
 of the two 32-bit builds: the static NEON code and the default build, which generates its code at run time. Ranges
-over the sizes shown, forward and backward transforms, out of place.
+over the sizes shown, out of place: the real 1-D and the power-of-two complex 1-D transforms in both directions, the
+2-D and Bluestein ones forward only.
 
 | Transform | Cortex-A76 (Raspberry Pi 5) | Neoverse-N1 |
 |---|---|---|
