@@ -40,6 +40,11 @@
  *              against layout bit for bit), P4/P5/P7 under RMode = RM against ref.c; the FPCR it set must be in force at
  *              every kernel call and after every ref.c call. -DXH_PLANT_FPCR0 and -DXH_PLANT_RAW build the gate's
  *              negative controls, as in xh_o.c.
+ *   the fused form (gen_x48.py --form fused): this file and ref.c compiled with -DREF_FUSED. The words of ARM32 cannot be
+ *              the reference then. In every configuration the output of the fused model, ref.c run under the FPCR that A32
+ *              NEON always uses (FZ|DN, round to nearest), takes the place of ARM32's words, and everything else stays:
+ *              "ARM32" in the lines below then names those words. An extra SUMMARY line counts the configurations in
+ *              which they differ from the dump, per kernel; a model that is not fused gives 0 there.
  * The kernels work in place, so a word they leave unwritten keeps its input and shows as a difference to ARM32.
  * usage: ARM32 xh_x48 <dump-out> [maxlg_x8=17] [maxlg_x8t=18] [x4_reps=64]
  *        AArch64 xh_x48 <dump-in> [base offset 64|16|4 [s5]]   (default 64; the other arguments come from the dump;
@@ -331,6 +336,9 @@ int main(int argc, char **argv)
     size_t cfg[3] = { 0 }, fails[3] = { 0 }, words[3] = { 0 }, dw[3] = { 0 }, db[3] = { 0 }, refd[3] = { 0 }, runs[3] = { 0 };
     size_t abi[3] = { 0 }, img[3] = { 0 }, mem_bad[3] = { 0 }, sum_m0 = 0, sum_nan = 0;
     int printed[3] = { 0 }, printed5[3][NCK] = { { 0 } };
+#ifdef REF_FUSED
+    size_t nform[3] = { 0 }, fdiff[3] = { 0 };         /* configurations, and those where the model differs from the dump */
+#endif
 #endif
     for (int k = 0; k < 3; k++) {
         int lo = k == 0 ? 4 : 5, hi = k == 0 ? 4 : k == 1 ? maxlg8 : maxlgt;
@@ -374,7 +382,15 @@ int main(int argc, char **argv)
                 fwrite(d[0], 4, nw, DF);
 #else
                 xread(o32, 4, nw);
-                int ck[2], nck = 0;                    /* the checks of this configuration */
+#ifdef REF_FUSED
+                memcpy(ref, in, 4 * nw);               /* the reference of the fused form, in the place of ARM32's words */
+                set_fpcr(0x03000000u);
+                if (k == 0) ref_static_x4((float *) ref, (const float *) wc, inv); else ref_static_x8((float *) ref, n, (const float *) wc, inv, k == 2);
+                set_fpcr(0);
+                nform[k]++; fdiff[k] += memcmp(ref, o32, 4 * nw) != 0;
+                memcpy(o32, ref, 4 * nw);
+#endif
+                int ck[2], nck = 0;                   /* the checks of this configuration */
                 if (!s5) ck[nck++] = special ? CK_FZDN : CK_S4;
                 else if (special) { ck[nck++] = CK_FZDN; ck[nck++] = CK_DN0; }
                 else if (pat == 4 || pat == 5 || pat == 7) ck[nck++] = CK_RM;
@@ -470,6 +486,10 @@ int main(int argc, char **argv)
 #else
     { int extra = fgetc(DF); if (extra != EOF) { printf("the dump of the ARM32 side has trailing data\n"); return 4; } }
     fclose(DF);
+#ifdef REF_FUSED
+    printf("SUMMARY fused form: the model differs from ARM32 in x4 %zu of %zu, x8 %zu of %zu, x8_t %zu of %zu configs\n",
+           fdiff[0], nform[0], fdiff[1], nform[1], fdiff[2], nform[2]);
+#endif
     if (s5) {
         size_t sf = 0;
         for (int c = CK_FZDN; c < NCK; c++) {
