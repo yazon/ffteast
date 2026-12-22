@@ -155,6 +155,7 @@ S6.kern.lut     62917056 bytes of the library under test's plan-table dump, equa
 S6.kern.lutspec 6290848 words of p->ws of the library under test's plans equal to the layout-A scalar spec
 S6.kern.g1gen   4     files of oracle/SHA256SUMS that g1_gen with ld --wrap reproduces through the library under test, no footprint violation
 S6.kern.g1e2e   28    transforms of golden_big (24) and golden_huge (4) where the library under test equals the last golden pass
+S6.plans        1764  constructor calls of e2e/plan_args.c with the right answer (882 on the library under test, 882 on the generic C build)
 S7.configure    2     NDK r30 configures of the work tree with -DENABLE_NEON=OFF and the shared library, API 21 and 37, with only the AArch64 dynamic-code warning
 S7.build        6     NDK API 21 and 37 generic C build products (libffts.a without NEON objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against the bionic API 21 generic C build, equal to the glibc generic C build, no aligned_alloc failure
@@ -163,6 +164,7 @@ S7.neon_configure 2   NDK r30 configures of the work tree, default options (NEON
 S7.neon_build   6     NDK API 21 and 37 default build products (libffts.a with the three kernel objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.neon_bionic21 1196 runs of the eight out-of-place kinds, harness static against the bionic API 21 default build (NEON), equal to the glibc library under test
 S7.neon_bionic37 1196 runs of the eight out-of-place kinds, harness static against the bionic API 37 default build (NEON), equal to the glibc library under test
+S7.plans        882   constructor calls of e2e/plan_args.c with the right answer, bionic API 37 default (NEON) build
 S7.bti_build    6     products of the BTI builds (API 37, the default configure; branch protection on C and ASM; on C only, copied to ASM, linked with -z force-bti)
 S7.bti_note     12    files with the property BTI, PAC (3 kernel objects, libffts.so, ffts_test of each BTI build; the BTI harness; bti_ind)
 S7.bti_pad      20    kernel entries that start with bti c (10 in each BTI build)
@@ -177,22 +179,23 @@ AB.ndk_fpcr0    8184  A/B harness lines under FPCR = 0 of the NDK API 37 builds 
 AB.plant_null   788   lines of the self-test subset (complex 1-D N <= 4096 and the complex NaN-pair sweep, FPCR = 0) on cand with its x kernel object assembled again: equal to base
 AB.plant_ulp    128   lines of the self-test subset that differ from base with lane 0 of one x4_f sum one ulp larger
 AB.plant_swap   9     lines of the self-test subset that differ from base with mutant lib02 (x4_f: the operands of one fadd swapped)
-AB.loops_fpcr0  8692  loop harness ab/ab_loops.c under FPCR = 0: the real loops (2232 lines: N = 4...4096 and ten other even N, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps) and the transposes (6460 lines): cand byte-identical to base, no line flagged
-AB.loops_fzdn   2232  loop harness lines of the real loops under FPCR = FZ|DN: cand byte-identical to base, no line flagged
-AB.loops_rm     2232  loop harness lines of the real loops under RMode = RM: cand byte-identical to base, no line flagged
-AB.loops_ndk_fpcr0 8692 loop harness lines under FPCR = 0 of the NDK API 37 builds (the harness static against bionic): cand byte-identical to base, no line flagged
+AB.loops_fpcr0  7508  loop harness ab/ab_loops.c under FPCR = 0: the real loops (1048 lines: N = 4...4096, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps) and the transposes (6460 lines): cand byte-identical to base, no line flagged
+AB.loops_fzdn   1048  loop harness lines of the real loops under FPCR = FZ|DN: cand byte-identical to base, no line flagged
+AB.loops_rm     1048  loop harness lines of the real loops under RMode = RM: cand byte-identical to base, no line flagged
+AB.loops_ndk_fpcr0 7508 loop harness lines under FPCR = 0 of the NDK API 37 builds (the harness static against bionic): cand byte-identical to base, no line flagged
 AB.loops_tr_self 25840 transposes of the loop harness equal to their definition, input and surrounding bytes unchanged (6460 lines in each of base, cand, NDK base, NDK cand)
-AB.cplant_null  2232  loop harness lines of the real loops (FPCR = 0) on cand with ffts_real.c.o compiled again from an unchanged copy (cand's .text): equal to base
-AB.cplant_swap  336   loop harness lines of the real loops that differ from base with the operands of the forward's second addition of re swapped
-AB.cplant_tail2 640   loop harness lines of the real loops that differ from base with the two-lane block (n = N/2, n mod 4 >= 2) without the reversal of c
+AB.cplant_null  1048  loop harness lines of the real loops (FPCR = 0) on cand with ffts_real.c.o compiled again from an unchanged copy (cand's .text): equal to base
+AB.cplant_swap  144   loop harness lines of the real loops that differ from base with the operands of the forward's second addition of re swapped
+AB.cplant_tail2 96    loop harness lines of the real loops that differ from base with the two-lane block (N = 4) without the reversal of c
 AB.cplant_tr_null 6460 loop harness lines of the transposes on cand with ffts_transpose.c.o compiled again from an unchanged copy (cand's .text): equal to base, every definition check passed
 AB.cplant_tr_col 2820 loop harness lines of the transposes that differ from base (and fail the definition check) with the last h mod 8 rows without the last column of an odd w
 AB.cplant_tr_zip 5196 loop harness lines of the transposes that differ from base (and fail the definition check) with one stp of the 8 x 2 block storing a zip2 result for a zip1 result
-R.allowed       25    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.allowed       26    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        7     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.r2d           1     ARM32 real 2-D fault signature equal to a32
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
+R.plans         1764  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A and x86-64 default builds of the work tree (882 each)
 R.default_off   4     default configures of the work tree outside AArch64 Linux and Android (ARM32, the toolchain file alone; x86-64; AArch64 as an Apple and as a Windows target, configure only) with ENABLE_NEON OFF and no HAVE_NEON, as b22d839
 R.a32_text      11    ARM32 config A objects compared by .text (libffts.a 10, ffts_test 1); exactly the six that inline the allocator differ
 R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)
@@ -202,6 +205,7 @@ R.x86_haswell   1112  runs of the x86-64 -march=haswell build of the work tree e
 S8.refdrift     1     reference hash file with one changed byte: exit 3
 S8.expect       2     planted expect errors (a wrong count, a criterion that never runs)
 S8.halfrun      28    runs printed by a harness that stops cleanly after half of the 56 c1d_small runs
+S8.plans        198   plans that b22d839, without the constructor checks, makes for sizes and ranks it computes wrongly, each seen by e2e/plan_args.c
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
 S8.layout       3     planted defects of the twiddle-table layout selector, each red in exactly its pinned configurations of R.layout

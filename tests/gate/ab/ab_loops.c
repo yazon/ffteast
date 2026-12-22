@@ -7,9 +7,8 @@
  *
  * The stage links this program statically against base and cand, as ab/ab_hash.c, runs both with the same arguments
  * and compares the two outputs byte for byte. ab_hash.c reaches these loops only through whole transforms, whose other
- * passes mask most operand orders of NaNs and whose shapes miss some paths of the loops (real transforms of N = 4 and
- * of N that is not a power of two; a transpose of an odd width with a height that is not a multiple of 8). Here each
- * loop sees chosen inputs directly:
+ * passes mask most operand orders of NaNs and whose shapes miss some paths of the loops (a real transform of N = 4; a
+ * transpose of an odd width with a height that is not a multiple of 8). Here each loop sees chosen inputs directly:
  *   real  ffts_init_1d_real(N, sign) with the inner complex transform (plans[0]->transform) replaced by a copy, so
  *         ffts_execute applies exactly the post-processing loop of the forward transform (sign -1) or the
  *         pre-processing loop of the inverse (sign +1) to the input.
@@ -47,12 +46,8 @@
  * input buffer changed (out of place), or a byte of its mapping; T a table (A, B) or a byte of its mapping changed;
  * F the FPCR differs after the call from the mode set; W (tr) an output word differs from its definition; "-" none.
  *
- * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 1024, 4096 and, with a Bluestein inner transform (ffts_init_1d_real
- * makes plans for every even N >= 4), N = 6, 10, 12, 14, 18, 20, 26, 44, 100, 1000. With n = N/2, the loops run a
- * four-lane block for each of the first floor(n/4) groups of four outputs, a two-lane block when n mod 4 >= 2 and a
- * scalar expression when n is odd: N = 4 runs the two-lane block alone, 6 the two-lane block and the scalar, 10, 18
- * and 26 the four-lane blocks and the scalar, 14 all three, 12, 20, 44 and 100 the four-lane and two-lane blocks, the
- * others the four-lane blocks alone. Both signs, the four placements, out of place and in place (one buffer of
+ * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 1024 and 4096. N = 4 runs the loops' two-lane block, the others
+ * N/8 four-lane blocks. Both signs, the four placements, out of place and in place (one buffer of
  * N + 2 floats; a forward input leaves its last two words +0), with the input patterns
  *   uni     uniform [-1, 1)
  *   exact   {+-0, +-0.5, +-1, +-1.5, +-2} (exact cancellations, zero signs)
@@ -356,9 +351,7 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
 
 static void real_all(int mx)
 {
-    /* the powers of two, and even N whose inner transform is Bluestein's: n = N/2 odd with n mod 4 = 3 (6, 14) and = 1
-     * (10, 18, 26), n mod 4 = 2 after at least one four-lane iteration (12, 20, 44, 100), and 1000 */
-    static const int Ns[] = { 4, 6, 8, 10, 12, 14, 16, 18, 20, 26, 32, 44, 64, 100, 128, 256, 1000, 1024, 4096 };
+    static const int Ns[] = { 4, 8, 16, 32, 64, 128, 256, 1024, 4096 };
     size_t a;
     int s;
     for (a = 0; a < sizeof Ns / sizeof Ns[0]; a++) for (s = -1; s <= 1; s += 2) {

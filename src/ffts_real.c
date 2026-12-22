@@ -100,7 +100,7 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
 /* the pointer steps of a four-lane group: b, a, w and out ascend by 32 bytes in the post-index form of their ld2 and
  * st2, whose immediate can only be the transfer size; c descends, by a sub after its load. This is the form of the
  * loop that compilers emit for the generic C; separate pointer additions after each group were slower on some cores.
- * The two-lane block is the last group and steps nothing. */
+ * The two-lane block is a loop of its own (N = 4) and steps nothing. */
 #define FFTS_REAL_POST4 ", #32"
 #define FFTS_REAL_CSTEP4 "sub   %[xc], %[xc], #32\n\t"
 /* one group of lanes of arrangement T (4s or 2s), the pointer steps POST and CSTEP, the additions RE1 ... IM3 of one
@@ -137,20 +137,27 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
 
 /* out[2i], out[2i + 1] for i = 0 ... N/2 - 1, from x[0 ... N + 1], A[0 ... N - 1] and B[0 ... N - 1]; nothing else is
  * read or written. x is buf in the forward transform (buf[N] and buf[N + 1] set to buf[0] and buf[1]) and the
- * user's input, N/2 + 1 complex, in the inverse. ffts_init_1d_real makes plans for every even N >= 4 (its inner
- * transform of N/2 points is Bluestein's when N/2 is not a power of two), so n = N/2 is any number >= 2: the four-lane
- * loop covers the first 4*floor(n/4) outputs, the two-lane block the next two when n mod 4 >= 2, and the generic C
- * expression the last one when n is odd. */
+ * user's input, N/2 + 1 complex, in the inverse. N is a power of two >= 4, as ffts_init_1d_real requires: N = 4 is one
+ * two-lane block, every other N is N/8 four-lane groups. */
 static void
 ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, int N, int inv)
 {
-    const int n = N / 2;
-    const float *xb = x, *xc = n >= 4 ? x + N - 6 : x, *pa = A, *pb = B;
+    const float *xb = x, *xc, *pa = A, *pb = B;
     float *po = out;
-    int i = 0;
 
-    if (n >= 4) {
-        size_t k = (size_t) (n >> 2);
+    if (N == 4) {
+        /* the complex outputs 0 and 1, c the elements 1 and 2 */
+        xc = x + 2;
+        if (!inv) {
+            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_FWD("2s"))
+                                  : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
+        } else {
+            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_INV("2s"))
+                                  : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
+        }
+    } else {
+        size_t k = (size_t) (N >> 3);
+        xc = x + N - 6;
         if (!inv) {
             do {
                 __asm__ __volatile__ (FFTS_REAL_BLOCK("4s", FFTS_REAL_POST4, FFTS_REAL_CSTEP4, FFTS_REAL_REV4,
@@ -163,36 +170,6 @@ ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, i
                                                       FFTS_REAL_INV("4s"))
                                       : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
             } while (--k);
-        }
-        i = n & ~3;
-    }
-
-    if (i + 2 <= n) {
-        /* n mod 4 >= 2 (alone for n = 2, 3, after the four-lane loop for n >= 6): the two lanes are the complex
-         * outputs i and i + 1, c the elements n - i - 1 and n - i */
-        xc = x + N - 2*i - 2;
-        if (!inv) {
-            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_FWD("2s"))
-                                  : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
-        } else {
-            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_INV("2s"))
-                                  : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
-        }
-        i += 2;
-    }
-
-    /* n odd (N = 6, 10, 14, ...): the last output, i = n - 1, in the generic C expression */
-    for (; i < n; i++) {
-        if (!inv) {
-            out[2*i + 0] = x[2*i + 0] * A[2*i + 0] - x[2*i + 1] * A[2*i + 1] +
-                           x[N - 2*i + 0] * B[2*i + 0] + x[N - 2*i + 1] * B[2*i + 1];
-            out[2*i + 1] = x[2*i + 1] * A[2*i + 0] + x[2*i + 0] * A[2*i + 1] +
-                           x[N - 2*i + 0] * B[2*i + 1] - x[N - 2*i + 1] * B[2*i + 0];
-        } else {
-            out[2*i + 0] = x[2*i + 0] * A[2*i + 0] + x[2*i + 1] * A[2*i + 1] +
-                           x[N - 2*i + 0] * B[2*i + 0] - x[N - 2*i + 1] * B[2*i + 1];
-            out[2*i + 1] = x[2*i + 1] * A[2*i + 0] - x[2*i + 0] * A[2*i + 1] -
-                           x[N - 2*i + 0] * B[2*i + 1] - x[N - 2*i + 1] * B[2*i + 0];
         }
     }
 }
@@ -750,6 +727,12 @@ FFTS_API ffts_plan_t*
 ffts_init_1d_real(size_t N, int sign)
 {
     ffts_plan_t *p;
+
+    /* the tables of ffts_generate_table_1d_real_32f exist for powers of two only, and N/2 must be at least 2 */
+    if (N < 4 || (N & (N - 1))) {
+        LOG("real FFT size must be a power of two, 4 or greater");
+        return NULL;
+    }
 
     p = (ffts_plan_t*) calloc(1, sizeof(*p) + sizeof(*p->plans));
     if (!p) {

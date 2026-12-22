@@ -316,13 +316,9 @@ links it statically (`ffts_transpose` is hidden). It runs under `qemu-aarch64 -c
 
 * **The real 1-D loops.** `ffts_init_1d_real` with the inner complex transform replaced by a copy, so that
   `ffts_execute` applies exactly the post-processing loop of the forward transform or the pre-processing loop of the
-  inverse to the input. `ffts_init_1d_real` makes plans for every even N ≥ 4, with a Bluestein inner transform when
-  N/2 is not a power of two. With n = N/2, the loops run a four-lane block for each of the first ⌊n/4⌋ groups of
-  four outputs, a two-lane block when n mod 4 ≥ 2 and the scalar generic C expression when n is odd. The corpus has the
-  powers of two N = 4…4096 and N = 6, 10, 12, 14, 18, 20, 26, 44, 100 and 1000, which reach every combination: the
-  two-lane block alone (N = 4) or after the four-lane blocks (n mod 4 = 2: N = 12, 20, 44, 100), the scalar after the
-  two-lane block (N = 6, 14) or after the four-lane blocks (n mod 4 = 1: N = 10, 18, 26). No shape of `ab_hash.c`
-  reaches the two-lane block or the scalar. Both directions, out of place and in place, six ordinary patterns
+  inverse to the input. The corpus has the powers of two N = 4…4096 except 512 and 2048. N = 4 runs the loops'
+  two-lane block, which no shape of `ab_hash.c` reaches, the others N/8 four-lane blocks. Both directions, out of
+  place and in place, six ordinary patterns
   (uniform, exact small values with signed zeros, sparse ±0, subnormals, infinities, all NaNs with their own payloads)
   and two NaN-pair sweeps: `groups` puts, in 18 executions, a pair of NaNs with their own payloads, quiet or
   signalling, on every pair of the four input words of every output word, so that every addition of every output
@@ -350,11 +346,20 @@ The self-test plants defects in copies of `src/ffts_real.c` and `src/ffts_transp
 `ffts_static` target and put into a copy of cand's `libffts.a` in place of its object. Each runs its part of the
 harness under FPCR = 0. The real loops: the unchanged copy must give cand's `.text` and base's lines
 (`AB.cplant_null`); the operands of the forward's second addition of re swapped (`AB.cplant_swap`, a NaN-payload-only
-defect) and the two-lane block without the reversal of c (`AB.cplant_tail2`, which only the shapes with n mod 4 ≥ 2
-run) must differ. The transposes: the unchanged copy must give cand's `.text`, base's lines and no failed definition
+defect) and the two-lane block without the reversal of c (`AB.cplant_tail2`, which only N = 4 runs) must differ. The transposes: the unchanged copy must give cand's `.text`, base's lines and no failed definition
 check (`AB.cplant_tr_null`); the last h mod 8 rows without the last column of an odd w (`AB.cplant_tr_col`) and one
 `stp` of the 8 × 2 block that stores a `zip2` result in the place of a `zip1` result (`AB.cplant_tr_zip`) must differ
 from base and fail the definition check. The shipped sources have no plant switch.
+
+## The constructor checks
+
+`e2e/plan_args.c` calls the constructors of the real transforms through the public API with 441 combinations of sizes
+and rank in both directions. A plan must exist exactly for a 1-D power of two N ≥ 4 and for rank 2 with N1 ≥ 2 of any
+size and a power of two N2 ≥ 4; every other call must return NULL. Each plan of up to 64 × 1024 points runs once and is
+compared with a double-precision DFT. It runs on the library under test and the generic C build (`S6.plans`), on the
+NDK build at API 37 (`S7.plans`) and on the ARM32 and x86-64 builds (`R.plans`), whose real 2-D plans are made but not
+executed, because upstream's real 2-D code crashes there. The control `S8.plans` runs it on `b22d839`, which has no
+checks: it must see every plan that `b22d839` makes for a size or rank it computes wrongly.
 
 ## Stage H and the deny-list
 
