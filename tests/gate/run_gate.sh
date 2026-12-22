@@ -433,7 +433,7 @@ GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-co
 # form, whose twiddle products use fmla and fmls
 REGEN_SHA="8b5087dcfdaac26e0228bee2c29414f339948ea339f3f67d7e8e1b453a6fbc9e  neon64_static_e.S
 375c3bde6f635c2ca8f5e50ba4698a89095d18a0708ab771b252556bf4acf3ed  neon64_static_o.S
-e8898d99e5c2e2ceb3aa7b93ace673e43844c0fd897fa96e67da62c174408ce4  neon64_static_x.S"
+ee87a2e8f110347deb389949ab138acac2760e92fc90765c7b372b06fecd8c87  neon64_static_x.S"
 # the plain form of the x kernels (gen_x48.py --form plain, regen.sh --plain: the A32 operations, each product rounded):
 # the sha256 of its source, which the gate generates in its work directory and never commits; it is the committed x
 # source of the release v0.13.0
@@ -453,7 +453,7 @@ FUSED_REAL=48
 # -j .text" of the source assembled by aarch64-linux-gnu-gcc -c without branch protection
 TEXT_SHA="5720 51d31f3780ca2deb2ada822029c3b90690976535d517a6a22bfb59b39670a59d e
 5760 dacd3c61c3c2f28b12470c6ce200c58a3f010fc6cb2110d42dca0f5569f3b39c o
-1716 235274bb705012d11f2d3b17ccfa74ed43f7e1b9e77318e87da7b4cb892c06db x
+1716 1afeee2b865f505370b39c9351acba7c64b3cde5459110b89fa4a7b83346db91 x
 1940 42633fb02c9e92f889430429dc8121f709ee4eb93e956074f1ff78a1fad6f7c2 px"
 # the generators' source (S1)
 NEON_STATIC_SHA=e3bac5836413772fa2d6124e6401c78515aa199f20be0d8b29cde7feed9bb738
@@ -3076,7 +3076,7 @@ if on S8; then
         s1=0; r1=$(text_ok "$WORK/s8/x_text_kern.o" x) || s1=1
     fi
     st=0; { [ $s = 1 ] && [[ $r == '1940 B, sha256 '* ]] && [ $s1 = 1 ] && [[ $r1 == '1716 B, sha256 '* ]]; } || st=1
-    verdict S8.text 2 "$st" "one fadd of x4_f changed to fsub: the .text check of S1 exits $s on the plain x kernels ($r; pinned 1940 B, sha256 42633fb02c9e92f8) and $s1 on the committed ones ($r1; pinned 1716 B, sha256 235274bb705012d1)"
+    verdict S8.text 2 "$st" "one fadd of x4_f changed to fsub: the .text check of S1 exits $s on the plain x kernels ($r; pinned 1940 B, sha256 42633fb02c9e92f8) and $s1 on the committed ones ($r1; pinned 1716 B, sha256 1afeee2b865f5053)"
     f=$WORK/res/s3/s8.data.txt
     rc=$(cat "$WORK/res/s3/s8.data.rc" 2> /dev/null || echo missing)
     sum=$(grep '^SUMMARY ' "$f" 2> /dev/null || true)

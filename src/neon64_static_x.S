@@ -177,86 +177,86 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 	// 1017: vmul.f32 q13, q13, q2 -- no A64 code: fused in the sum of line 1022
 	// 1020: vld1.32 {q8, q9}, [r3, :128] -- no A64 code: its readers use the pair of line 959, kept in registers
 	// 1027: vld1.32 {q10, q11}, [r5, :128] -- no A64 code: its readers use the pair of line 963, kept in registers
-	ld1 {v0.4s, v1.4s}, [x4]                    // 928: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v0.4s, v1.4s}, [x2], #32               // 924: vld1.32 {q2, q3}, [r2, :128]!
 	ld1 {v2.4s, v3.4s}, [x5]                    // 926: vld1.32 {q14, q15}, [r5, :128]
-	ld1 {v4.4s, v5.4s}, [x2], #32               // 924: vld1.32 {q2, q3}, [r2, :128]!
-	fmul v6.4s, v2.4s, v5.4s                    // 929: vmul.f32 q8, q14, q3
-	fmul v7.4s, v2.4s, v4.4s                    // 930: vmul.f32 q13, q14, q2
-	ld1 {v16.4s, v17.4s}, [x8]                  // 955: vld1.32 {q14, q15}, [r8, :128]
-	fmul v18.4s, v0.4s, v4.4s                   // 932: vmul.f32 q1, q10, q2
-	fmul v19.4s, v0.4s, v5.4s                   // 931: vmul.f32 q9, q10, q3
-	ld1 {v20.4s, v21.4s}, [x6]                  // 956: vld1.32 {q12, q13}, [r6, :128]
-	ld1 {v22.4s, v23.4s}, [x2], #32             // 937: vld1.32 {q2, q3}, [r2, :128]!
-	fmla v7.4s, v3.4s, v5.4s                    // 939: vadd.f32 q8, q15, q13; 935: vmul.f32 q15, q15, q3
-	fmla v19.4s, v1.4s, v4.4s                   // 938: vadd.f32 q11, q0, q9; 933: vmul.f32 q0, q11, q2
-	fmls v6.4s, v3.4s, v4.4s                    // 936: vsub.f32 q10, q12, q8 (negated); 927: vmul.f32 q12, q15, q2
-	fmls v18.4s, v1.4s, v5.4s                   // 940: vsub.f32 q9, q1, q14; 934: vmul.f32 q14, q11, q3
-	fmul v0.4s, v16.4s, v23.4s                  // 958: vmul.f32 q0, q14, q3
-	fmul v1.4s, v20.4s, v22.4s                  // 966: vmul.f32 q12, q12, q2
-	ld1 {v2.4s, v3.4s}, [x3]                    // 941: vld1.32 {q12, q13}, [r3, :128]
-	fmul v4.4s, v16.4s, v22.4s                  // 957: vmul.f32 q1, q14, q2
-	fmul v5.4s, v20.4s, v23.4s                  // 964: vmul.f32 q8, q12, q3
-	ld1 {v24.4s, v25.4s}, [x12]                 // 994: vld1.32 {q14, q15}, [r12, :128]
+	ld1 {v4.4s, v5.4s}, [x4]                    // 928: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v6.4s, v7.4s}, [x2], #32               // 937: vld1.32 {q2, q3}, [r2, :128]!
+	fmul v16.4s, v2.4s, v1.4s                   // 929: vmul.f32 q8, q14, q3
+	fmul v17.4s, v4.4s, v0.4s                   // 932: vmul.f32 q1, q10, q2
+	ld1 {v18.4s, v19.4s}, [x8]                  // 955: vld1.32 {q14, q15}, [r8, :128]
+	fmul v20.4s, v4.4s, v1.4s                   // 931: vmul.f32 q9, q10, q3
+	ld1 {v22.4s, v23.4s}, [x6]                  // 956: vld1.32 {q12, q13}, [r6, :128]
+	fmul v21.4s, v2.4s, v0.4s                   // 930: vmul.f32 q13, q14, q2
+	ld1 {v24.4s, v25.4s}, [x3]                  // 941: vld1.32 {q12, q13}, [r3, :128]
+	fmul v26.4s, v18.4s, v6.4s                  // 957: vmul.f32 q1, q14, q2
+	ld1 {v28.4s, v29.4s}, [x12]                 // 994: vld1.32 {q14, q15}, [r12, :128]
+	fmul v27.4s, v18.4s, v7.4s                  // 958: vmul.f32 q0, q14, q3
+	ld1 {v30.4s, v31.4s}, [x7]                  // 1000: vld1.32 {q12, q13}, [r7, :128]
 	subs x1, x1, #32                            // 925: subs r1, r1, #32
-	ld1 {v26.4s, v27.4s}, [x2], #32             // 1002: vld1.32 {q2, q3}, [r2, :128]!
-	fsub v28.4s, v18.4s, v7.4s                  // 943: vsub.f32 q14, q9, q8
-	fadd v29.4s, v19.4s, v6.4s                  // 942: vsub.f32 q15, q11, q10 (q10 negated)
-	fmla v5.4s, v21.4s, v22.4s                  // 970: vadd.f32 q0, q9, q8; 967: vmul.f32 q9, q13, q2
-	fmla v4.4s, v17.4s, v23.4s                  // 968: vadd.f32 q14, q14, q1; 960: vmul.f32 q14, q15, q3
-	fmls v1.4s, v21.4s, v23.4s                  // 973: vsub.f32 q12, q12, q5; 965: vmul.f32 q5, q13, q3
-	fmls v0.4s, v17.4s, v22.4s                  // 969: vsub.f32 q13, q4, q0 (negated); 961: vmul.f32 q4, q15, q2
-	fsub v6.4s, v19.4s, v6.4s                   // 972: vadd.f32 q1, q11, q10 (q10 negated)
-	fmul v19.4s, v24.4s, v26.4s                 // 1008: vmul.f32 q8, q14, q2
-	ld1 {v16.4s, v17.4s}, [x7]                  // 1000: vld1.32 {q12, q13}, [r7, :128]
-	fmul v20.4s, v24.4s, v27.4s                 // 1013: vmul.f32 q14, q14, q3
-	fadd v21.4s, v3.4s, v28.4s                  // 948: vadd.f32 q7, q13, q14
-	ld1 {v22.4s, v23.4s}, [x0]                  // 971: vld1.32 {q8, q9}, [r0, :128]
-	fsub v30.4s, v2.4s, v29.4s                  // 946: vsub.f32 q6, q12, q15
-	fadd v7.4s, v18.4s, v7.4s                   // 962: vadd.f32 q15, q9, q8
-	fsub v18.4s, v5.4s, v0.4s                   // 978: vadd.f32 q15, q0, q13 (q13 negated)
-	fadd v0.4s, v5.4s, v0.4s                    // 977: vsub.f32 q10, q0, q13 (q13 negated)
-	fmul v5.4s, v16.4s, v26.4s                  // 1012: vmul.f32 q11, q12, q2
-	fsub v31.4s, v1.4s, v4.4s                   // 981: vsub.f32 q12, q12, q14
-	fadd v1.4s, v1.4s, v4.4s                    // 976: vadd.f32 q2, q12, q14
-	fsub v4.4s, v3.4s, v28.4s                   // 947: vsub.f32 q5, q13, q14
-	fmul v28.4s, v16.4s, v27.4s                 // 1016: vmul.f32 q12, q12, q3
-	fadd v29.4s, v2.4s, v29.4s                  // 945: vadd.f32 q4, q12, q15
-	fsub v2.4s, v22.4s, v7.4s                   // 975: vsub.f32 q8, q8, q15
-	fsub v3.4s, v23.4s, v6.4s                   // 980: vsub.f32 q9, q9, q1
-	fadd v7.4s, v22.4s, v7.4s                   // 974: vadd.f32 q11, q8, q15
-	fadd v6.4s, v23.4s, v6.4s                   // 979: vadd.f32 q13, q9, q1
-	fmla v19.4s, v25.4s, v27.4s                 // 1018: vadd.f32 q10, q10, q8; 1010: vmul.f32 q10, q15, q3
-	fmls v5.4s, v17.4s, v27.4s                  // 1019: vsub.f32 q11, q11, q9; 1011: vmul.f32 q9, q13, q3
-	fmla v28.4s, v17.4s, v26.4s                 // 1022: vadd.f32 q15, q13, q12; 1017: vmul.f32 q13, q13, q2
-	fmls v20.4s, v25.4s, v26.4s                 // 1021: vsub.f32 q14, q15, q14 (negated); 1015: vmul.f32 q15, q15, q2
-	fadd v16.4s, v2.4s, v0.4s                   // 986: vadd.f32 q2, q8, q10
-	fsub v17.4s, v3.4s, v31.4s                  // 987: vsub.f32 q3, q9, q12
-	fadd v22.4s, v7.4s, v1.4s                   // 982: vadd.f32 q0, q11, q2
-	fsub v24.4s, v2.4s, v0.4s                   // 1004: vsub.f32 q6, q8, q10
-	fsub v27.4s, v6.4s, v18.4s                  // 993: vsub.f32 q5, q13, q15
-	fadd v23.4s, v6.4s, v18.4s                  // 983: vadd.f32 q1, q13, q15
-	fsub v26.4s, v7.4s, v1.4s                   // 984: vsub.f32 q4, q11, q2
-	fadd v2.4s, v28.4s, v20.4s                  // 1025: vsub.f32 q15, q15, q14 (q14 negated)
-	fadd v18.4s, v5.4s, v19.4s                  // 1023: vadd.f32 q13, q11, q10
-	st1 {v16.4s, v17.4s}, [x4], #32             // 1001: vst1.32 {q2, q3}, [r4, :128]!
-	fsub v5.4s, v5.4s, v19.4s                   // 1026: vsub.f32 q14, q11, q10
-	fadd v25.4s, v3.4s, v31.4s                  // 996: vadd.f32 q7, q9, q12
-	fsub v3.4s, v28.4s, v20.4s                  // 1024: vadd.f32 q12, q15, q14 (q14 negated)
-	st1 {v26.4s, v27.4s}, [x6], #32             // 1009: vst1.32 {q4, q5}, [r6, :128]!
-	st1 {v22.4s, v23.4s}, [x0], #32             // 992: vst1.32 {q0, q1}, [r0, :128]!
-	fsub v0.4s, v29.4s, v18.4s                  // 1037: vsub.f32 q4, q8, q13
-	fadd v7.4s, v21.4s, v5.4s                   // 1047: vadd.f32 q7, q11, q14
-	fsub v1.4s, v4.4s, v3.4s                    // 1039: vsub.f32 q5, q9, q12
-	st1 {v24.4s, v25.4s}, [x8], #32             // 1014: vst1.32 {q6, q7}, [r8, :128]!
-	fsub v17.4s, v21.4s, v5.4s                  // 1032: vsub.f32 q3, q11, q14
-	fadd v16.4s, v30.4s, v2.4s                  // 1031: vadd.f32 q2, q10, q15
-	fadd v18.4s, v29.4s, v18.4s                 // 1028: vadd.f32 q0, q8, q13
-	fadd v19.4s, v4.4s, v3.4s                   // 1029: vadd.f32 q1, q9, q12
-	fsub v6.4s, v30.4s, v2.4s                   // 1041: vsub.f32 q6, q10, q15
-	st1 {v0.4s, v1.4s}, [x7], #32               // 1051: vst1.32 {q4, q5}, [r7, :128]!
-	st1 {v16.4s, v17.4s}, [x5], #32             // 1045: vst1.32 {q2, q3}, [r5, :128]!
-	st1 {v18.4s, v19.4s}, [x3], #32             // 1038: vst1.32 {q0, q1}, [r3, :128]!
-	st1 {v6.4s, v7.4s}, [x12], #32              // 1052: vst1.32 {q6, q7}, [r12, :128]!
+	fmls v16.4s, v3.4s, v0.4s                   // 936: vsub.f32 q10, q12, q8 (negated); 927: vmul.f32 q12, q15, q2
+	fmls v17.4s, v5.4s, v1.4s                   // 940: vsub.f32 q9, q1, q14; 934: vmul.f32 q14, q11, q3
+	fmla v20.4s, v5.4s, v0.4s                   // 938: vadd.f32 q11, q0, q9; 933: vmul.f32 q0, q11, q2
+	ld1 {v4.4s, v5.4s}, [x2], #32               // 1002: vld1.32 {q2, q3}, [r2, :128]!
+	fmla v21.4s, v3.4s, v1.4s                   // 939: vadd.f32 q8, q15, q13; 935: vmul.f32 q15, q15, q3
+	fmla v26.4s, v19.4s, v7.4s                  // 968: vadd.f32 q14, q14, q1; 960: vmul.f32 q14, q15, q3
+	ld1 {v0.4s, v1.4s}, [x0]                    // 971: vld1.32 {q8, q9}, [r0, :128]
+	fmul v2.4s, v22.4s, v6.4s                   // 966: vmul.f32 q12, q12, q2
+	fmul v3.4s, v22.4s, v7.4s                   // 964: vmul.f32 q8, q12, q3
+	fmls v27.4s, v19.4s, v6.4s                  // 969: vsub.f32 q13, q4, q0 (negated); 961: vmul.f32 q4, q15, q2
+	fadd v18.4s, v20.4s, v16.4s                 // 942: vsub.f32 q15, q11, q10 (q10 negated)
+	fsub v16.4s, v20.4s, v16.4s                 // 972: vadd.f32 q1, q11, q10 (q10 negated)
+	fsub v19.4s, v17.4s, v21.4s                 // 943: vsub.f32 q14, q9, q8
+	fadd v17.4s, v17.4s, v21.4s                 // 962: vadd.f32 q15, q9, q8
+	fmls v2.4s, v23.4s, v7.4s                   // 973: vsub.f32 q12, q12, q5; 965: vmul.f32 q5, q13, q3
+	fmla v3.4s, v23.4s, v6.4s                   // 970: vadd.f32 q0, q9, q8; 967: vmul.f32 q9, q13, q2
+	fsub v6.4s, v24.4s, v18.4s                  // 946: vsub.f32 q6, q12, q15
+	fsub v7.4s, v25.4s, v19.4s                  // 947: vsub.f32 q5, q13, q14
+	fadd v19.4s, v25.4s, v19.4s                 // 948: vadd.f32 q7, q13, q14
+	fadd v18.4s, v24.4s, v18.4s                 // 945: vadd.f32 q4, q12, q15
+	fmul v20.4s, v28.4s, v4.4s                  // 1008: vmul.f32 q8, q14, q2
+	fmul v21.4s, v30.4s, v4.4s                  // 1012: vmul.f32 q11, q12, q2
+	fmul v22.4s, v28.4s, v5.4s                  // 1013: vmul.f32 q14, q14, q3
+	fmul v23.4s, v30.4s, v5.4s                  // 1016: vmul.f32 q12, q12, q3
+	fadd v24.4s, v0.4s, v17.4s                  // 974: vadd.f32 q11, q8, q15
+	fsub v17.4s, v0.4s, v17.4s                  // 975: vsub.f32 q8, q8, q15
+	fadd v25.4s, v2.4s, v26.4s                  // 976: vadd.f32 q2, q12, q14
+	fsub v2.4s, v2.4s, v26.4s                   // 981: vsub.f32 q12, q12, q14
+	fadd v26.4s, v3.4s, v27.4s                  // 977: vsub.f32 q10, q0, q13 (q13 negated)
+	fsub v3.4s, v3.4s, v27.4s                   // 978: vadd.f32 q15, q0, q13 (q13 negated)
+	fadd v27.4s, v1.4s, v16.4s                  // 979: vadd.f32 q13, q9, q1
+	fsub v16.4s, v1.4s, v16.4s                  // 980: vsub.f32 q9, q9, q1
+	fmla v20.4s, v29.4s, v5.4s                  // 1018: vadd.f32 q10, q10, q8; 1010: vmul.f32 q10, q15, q3
+	fmls v21.4s, v31.4s, v5.4s                  // 1019: vsub.f32 q11, q11, q9; 1011: vmul.f32 q9, q13, q3
+	fmls v22.4s, v29.4s, v4.4s                  // 1021: vsub.f32 q14, q15, q14 (negated); 1015: vmul.f32 q15, q15, q2
+	fmla v23.4s, v31.4s, v4.4s                  // 1022: vadd.f32 q15, q13, q12; 1017: vmul.f32 q13, q13, q2
+	fadd v0.4s, v24.4s, v25.4s                  // 982: vadd.f32 q0, q11, q2
+	fadd v1.4s, v27.4s, v3.4s                   // 983: vadd.f32 q1, q13, q15
+	fsub v4.4s, v24.4s, v25.4s                  // 984: vsub.f32 q4, q11, q2
+	fadd v24.4s, v17.4s, v26.4s                 // 986: vadd.f32 q2, q8, q10
+	fsub v25.4s, v16.4s, v2.4s                  // 987: vsub.f32 q3, q9, q12
+	fsub v5.4s, v27.4s, v3.4s                   // 993: vsub.f32 q5, q13, q15
+	fadd v3.4s, v16.4s, v2.4s                   // 996: vadd.f32 q7, q9, q12
+	st1 {v0.4s, v1.4s}, [x0], #32               // 992: vst1.32 {q0, q1}, [r0, :128]!
+	fadd v16.4s, v21.4s, v20.4s                 // 1023: vadd.f32 q13, q11, q10
+	fsub v27.4s, v23.4s, v22.4s                 // 1024: vadd.f32 q12, q15, q14 (q14 negated)
+	fadd v0.4s, v23.4s, v22.4s                  // 1025: vsub.f32 q15, q15, q14 (q14 negated)
+	st1 {v24.4s, v25.4s}, [x4], #32             // 1001: vst1.32 {q2, q3}, [r4, :128]!
+	fsub v2.4s, v17.4s, v26.4s                  // 1004: vsub.f32 q6, q8, q10
+	st1 {v4.4s, v5.4s}, [x6], #32               // 1009: vst1.32 {q4, q5}, [r6, :128]!
+	fsub v1.4s, v21.4s, v20.4s                  // 1026: vsub.f32 q14, q11, q10
+	fadd v4.4s, v18.4s, v16.4s                  // 1028: vadd.f32 q0, q8, q13
+	fadd v5.4s, v7.4s, v27.4s                   // 1029: vadd.f32 q1, q9, q12
+	fadd v20.4s, v6.4s, v0.4s                   // 1031: vadd.f32 q2, q10, q15
+	fsub v16.4s, v18.4s, v16.4s                 // 1037: vsub.f32 q4, q8, q13
+	st1 {v2.4s, v3.4s}, [x8], #32               // 1014: vst1.32 {q6, q7}, [r8, :128]!
+	fsub v21.4s, v19.4s, v1.4s                  // 1032: vsub.f32 q3, q11, q14
+	fsub v17.4s, v7.4s, v27.4s                  // 1039: vsub.f32 q5, q9, q12
+	fsub v2.4s, v6.4s, v0.4s                    // 1041: vsub.f32 q6, q10, q15
+	st1 {v4.4s, v5.4s}, [x3], #32               // 1038: vst1.32 {q0, q1}, [r3, :128]!
+	fadd v3.4s, v19.4s, v1.4s                   // 1047: vadd.f32 q7, q11, q14
+	st1 {v20.4s, v21.4s}, [x5], #32             // 1045: vst1.32 {q2, q3}, [r5, :128]!
+	st1 {v16.4s, v17.4s}, [x7], #32             // 1051: vst1.32 {q4, q5}, [r7, :128]!
+	st1 {v2.4s, v3.4s}, [x12], #32              // 1052: vst1.32 {q6, q7}, [r12, :128]!
 	b.ne 1b                                     // 1053: bne 1b
 	// 1055: vpop {q4-q7} -- no A64 code: nothing was saved
 	ret                                         // 1056: pop {r4-r8, pc}
@@ -293,86 +293,86 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 	// 1017: vmul.f32 q13, q13, q2 -- no A64 code: fused in the sum of line 1022
 	// 1020: vld1.32 {q8, q9}, [r3, :128] -- no A64 code: its readers use the pair of line 959, kept in registers
 	// 1027: vld1.32 {q10, q11}, [r5, :128] -- no A64 code: its readers use the pair of line 963, kept in registers
-	ld1 {v0.4s, v1.4s}, [x4]                    // 928: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v0.4s, v1.4s}, [x2], #32               // 924: vld1.32 {q2, q3}, [r2, :128]!
 	ld1 {v2.4s, v3.4s}, [x5]                    // 926: vld1.32 {q14, q15}, [r5, :128]
-	ld1 {v4.4s, v5.4s}, [x2], #32               // 924: vld1.32 {q2, q3}, [r2, :128]!
-	fmul v6.4s, v2.4s, v5.4s                    // 929: vmul.f32 q8, q14, q3
-	fmul v7.4s, v2.4s, v4.4s                    // 930: vmul.f32 q13, q14, q2
-	ld1 {v16.4s, v17.4s}, [x8]                  // 955: vld1.32 {q14, q15}, [r8, :128]
-	fmul v18.4s, v0.4s, v4.4s                   // 932: vmul.f32 q1, q10, q2
-	fmul v19.4s, v0.4s, v5.4s                   // 931: vmul.f32 q9, q10, q3
-	ld1 {v20.4s, v21.4s}, [x6]                  // 956: vld1.32 {q12, q13}, [r6, :128]
-	ld1 {v22.4s, v23.4s}, [x2], #32             // 937: vld1.32 {q2, q3}, [r2, :128]!
-	fmla v7.4s, v3.4s, v5.4s                    // 939: vadd.f32 q8, q15, q13; 935: vmul.f32 q15, q15, q3
-	fmla v19.4s, v1.4s, v4.4s                   // 938: vadd.f32 q11, q0, q9; 933: vmul.f32 q0, q11, q2
-	fmls v6.4s, v3.4s, v4.4s                    // 936: vsub.f32 q10, q12, q8 (negated); 927: vmul.f32 q12, q15, q2
-	fmls v18.4s, v1.4s, v5.4s                   // 940: vsub.f32 q9, q1, q14; 934: vmul.f32 q14, q11, q3
-	fmul v0.4s, v16.4s, v23.4s                  // 958: vmul.f32 q0, q14, q3
-	fmul v1.4s, v20.4s, v22.4s                  // 966: vmul.f32 q12, q12, q2
-	ld1 {v2.4s, v3.4s}, [x3]                    // 941: vld1.32 {q12, q13}, [r3, :128]
-	fmul v4.4s, v16.4s, v22.4s                  // 957: vmul.f32 q1, q14, q2
-	fmul v5.4s, v20.4s, v23.4s                  // 964: vmul.f32 q8, q12, q3
-	ld1 {v24.4s, v25.4s}, [x12]                 // 994: vld1.32 {q14, q15}, [r12, :128]
+	ld1 {v4.4s, v5.4s}, [x4]                    // 928: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v6.4s, v7.4s}, [x2], #32               // 937: vld1.32 {q2, q3}, [r2, :128]!
+	fmul v16.4s, v2.4s, v1.4s                   // 929: vmul.f32 q8, q14, q3
+	fmul v17.4s, v4.4s, v0.4s                   // 932: vmul.f32 q1, q10, q2
+	ld1 {v18.4s, v19.4s}, [x8]                  // 955: vld1.32 {q14, q15}, [r8, :128]
+	fmul v20.4s, v4.4s, v1.4s                   // 931: vmul.f32 q9, q10, q3
+	ld1 {v22.4s, v23.4s}, [x6]                  // 956: vld1.32 {q12, q13}, [r6, :128]
+	fmul v21.4s, v2.4s, v0.4s                   // 930: vmul.f32 q13, q14, q2
+	ld1 {v24.4s, v25.4s}, [x3]                  // 941: vld1.32 {q12, q13}, [r3, :128]
+	fmul v26.4s, v18.4s, v6.4s                  // 957: vmul.f32 q1, q14, q2
+	ld1 {v28.4s, v29.4s}, [x12]                 // 994: vld1.32 {q14, q15}, [r12, :128]
+	fmul v27.4s, v18.4s, v7.4s                  // 958: vmul.f32 q0, q14, q3
+	ld1 {v30.4s, v31.4s}, [x7]                  // 1000: vld1.32 {q12, q13}, [r7, :128]
 	subs x1, x1, #32                            // 925: subs r1, r1, #32
-	ld1 {v26.4s, v27.4s}, [x2], #32             // 1002: vld1.32 {q2, q3}, [r2, :128]!
-	fsub v28.4s, v18.4s, v7.4s                  // 943: vsub.f32 q14, q9, q8
-	fadd v29.4s, v19.4s, v6.4s                  // 942: vsub.f32 q15, q11, q10 (q10 negated)
-	fmla v5.4s, v21.4s, v22.4s                  // 970: vadd.f32 q0, q9, q8; 967: vmul.f32 q9, q13, q2
-	fmla v4.4s, v17.4s, v23.4s                  // 968: vadd.f32 q14, q14, q1; 960: vmul.f32 q14, q15, q3
-	fmls v1.4s, v21.4s, v23.4s                  // 973: vsub.f32 q12, q12, q5; 965: vmul.f32 q5, q13, q3
-	fmls v0.4s, v17.4s, v22.4s                  // 969: vsub.f32 q13, q4, q0 (negated); 961: vmul.f32 q4, q15, q2
-	fsub v6.4s, v19.4s, v6.4s                   // 972: vadd.f32 q1, q11, q10 (q10 negated)
-	fmul v19.4s, v24.4s, v26.4s                 // 1008: vmul.f32 q8, q14, q2
-	ld1 {v16.4s, v17.4s}, [x7]                  // 1000: vld1.32 {q12, q13}, [r7, :128]
-	fmul v20.4s, v24.4s, v27.4s                 // 1013: vmul.f32 q14, q14, q3
-	fsub v21.4s, v3.4s, v28.4s                  // 953: vsub.f32 q7, q13, q14
-	ld1 {v22.4s, v23.4s}, [x0]                  // 971: vld1.32 {q8, q9}, [r0, :128]
-	fadd v30.4s, v2.4s, v29.4s                  // 951: vadd.f32 q6, q12, q15
-	fadd v7.4s, v18.4s, v7.4s                   // 962: vadd.f32 q15, q9, q8
-	fsub v18.4s, v5.4s, v0.4s                   // 978: vadd.f32 q15, q0, q13 (q13 negated)
-	fadd v0.4s, v5.4s, v0.4s                    // 977: vsub.f32 q10, q0, q13 (q13 negated)
-	fmul v5.4s, v16.4s, v26.4s                  // 1012: vmul.f32 q11, q12, q2
-	fsub v31.4s, v1.4s, v4.4s                   // 981: vsub.f32 q12, q12, q14
-	fadd v1.4s, v1.4s, v4.4s                    // 976: vadd.f32 q2, q12, q14
-	fadd v4.4s, v3.4s, v28.4s                   // 952: vadd.f32 q5, q13, q14
-	fmul v28.4s, v16.4s, v27.4s                 // 1016: vmul.f32 q12, q12, q3
-	fsub v29.4s, v2.4s, v29.4s                  // 950: vsub.f32 q4, q12, q15
-	fsub v2.4s, v22.4s, v7.4s                   // 975: vsub.f32 q8, q8, q15
-	fsub v3.4s, v23.4s, v6.4s                   // 980: vsub.f32 q9, q9, q1
-	fadd v7.4s, v22.4s, v7.4s                   // 974: vadd.f32 q11, q8, q15
-	fadd v6.4s, v23.4s, v6.4s                   // 979: vadd.f32 q13, q9, q1
-	fmla v19.4s, v25.4s, v27.4s                 // 1018: vadd.f32 q10, q10, q8; 1010: vmul.f32 q10, q15, q3
-	fmls v5.4s, v17.4s, v27.4s                  // 1019: vsub.f32 q11, q11, q9; 1011: vmul.f32 q9, q13, q3
-	fmla v28.4s, v17.4s, v26.4s                 // 1022: vadd.f32 q15, q13, q12; 1017: vmul.f32 q13, q13, q2
-	fmls v20.4s, v25.4s, v26.4s                 // 1021: vsub.f32 q14, q15, q14 (negated); 1015: vmul.f32 q15, q15, q2
-	fsub v16.4s, v2.4s, v0.4s                   // 989: vsub.f32 q2, q8, q10
-	fadd v17.4s, v3.4s, v31.4s                  // 990: vadd.f32 q3, q9, q12
-	fadd v22.4s, v7.4s, v1.4s                   // 982: vadd.f32 q0, q11, q2
-	fadd v24.4s, v2.4s, v0.4s                   // 1006: vadd.f32 q6, q8, q10
-	fsub v27.4s, v6.4s, v18.4s                  // 993: vsub.f32 q5, q13, q15
-	fadd v23.4s, v6.4s, v18.4s                  // 983: vadd.f32 q1, q13, q15
-	fsub v26.4s, v7.4s, v1.4s                   // 984: vsub.f32 q4, q11, q2
-	fadd v2.4s, v28.4s, v20.4s                  // 1025: vsub.f32 q15, q15, q14 (q14 negated)
-	fadd v18.4s, v5.4s, v19.4s                  // 1023: vadd.f32 q13, q11, q10
-	st1 {v16.4s, v17.4s}, [x4], #32             // 1001: vst1.32 {q2, q3}, [r4, :128]!
-	fsub v5.4s, v5.4s, v19.4s                   // 1026: vsub.f32 q14, q11, q10
-	fsub v25.4s, v3.4s, v31.4s                  // 998: vsub.f32 q7, q9, q12
-	fsub v3.4s, v28.4s, v20.4s                  // 1024: vadd.f32 q12, q15, q14 (q14 negated)
-	st1 {v26.4s, v27.4s}, [x6], #32             // 1009: vst1.32 {q4, q5}, [r6, :128]!
-	st1 {v22.4s, v23.4s}, [x0], #32             // 992: vst1.32 {q0, q1}, [r0, :128]!
-	fsub v0.4s, v29.4s, v18.4s                  // 1037: vsub.f32 q4, q8, q13
-	fsub v7.4s, v21.4s, v5.4s                   // 1049: vsub.f32 q7, q11, q14
-	fsub v1.4s, v4.4s, v3.4s                    // 1039: vsub.f32 q5, q9, q12
-	st1 {v24.4s, v25.4s}, [x8], #32             // 1014: vst1.32 {q6, q7}, [r8, :128]!
-	fadd v17.4s, v21.4s, v5.4s                  // 1035: vadd.f32 q3, q11, q14
-	fsub v16.4s, v30.4s, v2.4s                  // 1034: vsub.f32 q2, q10, q15
-	fadd v18.4s, v29.4s, v18.4s                 // 1028: vadd.f32 q0, q8, q13
-	fadd v19.4s, v4.4s, v3.4s                   // 1029: vadd.f32 q1, q9, q12
-	fadd v6.4s, v30.4s, v2.4s                   // 1043: vadd.f32 q6, q10, q15
-	st1 {v0.4s, v1.4s}, [x7], #32               // 1051: vst1.32 {q4, q5}, [r7, :128]!
-	st1 {v16.4s, v17.4s}, [x5], #32             // 1045: vst1.32 {q2, q3}, [r5, :128]!
-	st1 {v18.4s, v19.4s}, [x3], #32             // 1038: vst1.32 {q0, q1}, [r3, :128]!
-	st1 {v6.4s, v7.4s}, [x12], #32              // 1052: vst1.32 {q6, q7}, [r12, :128]!
+	fmls v16.4s, v3.4s, v0.4s                   // 936: vsub.f32 q10, q12, q8 (negated); 927: vmul.f32 q12, q15, q2
+	fmls v17.4s, v5.4s, v1.4s                   // 940: vsub.f32 q9, q1, q14; 934: vmul.f32 q14, q11, q3
+	fmla v20.4s, v5.4s, v0.4s                   // 938: vadd.f32 q11, q0, q9; 933: vmul.f32 q0, q11, q2
+	ld1 {v4.4s, v5.4s}, [x2], #32               // 1002: vld1.32 {q2, q3}, [r2, :128]!
+	fmla v21.4s, v3.4s, v1.4s                   // 939: vadd.f32 q8, q15, q13; 935: vmul.f32 q15, q15, q3
+	fmla v26.4s, v19.4s, v7.4s                  // 968: vadd.f32 q14, q14, q1; 960: vmul.f32 q14, q15, q3
+	ld1 {v0.4s, v1.4s}, [x0]                    // 971: vld1.32 {q8, q9}, [r0, :128]
+	fmul v2.4s, v22.4s, v6.4s                   // 966: vmul.f32 q12, q12, q2
+	fmul v3.4s, v22.4s, v7.4s                   // 964: vmul.f32 q8, q12, q3
+	fmls v27.4s, v19.4s, v6.4s                  // 969: vsub.f32 q13, q4, q0 (negated); 961: vmul.f32 q4, q15, q2
+	fadd v18.4s, v20.4s, v16.4s                 // 942: vsub.f32 q15, q11, q10 (q10 negated)
+	fsub v16.4s, v20.4s, v16.4s                 // 972: vadd.f32 q1, q11, q10 (q10 negated)
+	fsub v19.4s, v17.4s, v21.4s                 // 943: vsub.f32 q14, q9, q8
+	fadd v17.4s, v17.4s, v21.4s                 // 962: vadd.f32 q15, q9, q8
+	fmls v2.4s, v23.4s, v7.4s                   // 973: vsub.f32 q12, q12, q5; 965: vmul.f32 q5, q13, q3
+	fmla v3.4s, v23.4s, v6.4s                   // 970: vadd.f32 q0, q9, q8; 967: vmul.f32 q9, q13, q2
+	fadd v6.4s, v24.4s, v18.4s                  // 951: vadd.f32 q6, q12, q15
+	fadd v7.4s, v25.4s, v19.4s                  // 952: vadd.f32 q5, q13, q14
+	fsub v19.4s, v25.4s, v19.4s                 // 953: vsub.f32 q7, q13, q14
+	fsub v18.4s, v24.4s, v18.4s                 // 950: vsub.f32 q4, q12, q15
+	fmul v20.4s, v28.4s, v4.4s                  // 1008: vmul.f32 q8, q14, q2
+	fmul v21.4s, v30.4s, v4.4s                  // 1012: vmul.f32 q11, q12, q2
+	fmul v22.4s, v28.4s, v5.4s                  // 1013: vmul.f32 q14, q14, q3
+	fmul v23.4s, v30.4s, v5.4s                  // 1016: vmul.f32 q12, q12, q3
+	fadd v24.4s, v0.4s, v17.4s                  // 974: vadd.f32 q11, q8, q15
+	fsub v17.4s, v0.4s, v17.4s                  // 975: vsub.f32 q8, q8, q15
+	fadd v25.4s, v2.4s, v26.4s                  // 976: vadd.f32 q2, q12, q14
+	fsub v2.4s, v2.4s, v26.4s                   // 981: vsub.f32 q12, q12, q14
+	fadd v26.4s, v3.4s, v27.4s                  // 977: vsub.f32 q10, q0, q13 (q13 negated)
+	fsub v3.4s, v3.4s, v27.4s                   // 978: vadd.f32 q15, q0, q13 (q13 negated)
+	fadd v27.4s, v1.4s, v16.4s                  // 979: vadd.f32 q13, q9, q1
+	fsub v16.4s, v1.4s, v16.4s                  // 980: vsub.f32 q9, q9, q1
+	fmla v20.4s, v29.4s, v5.4s                  // 1018: vadd.f32 q10, q10, q8; 1010: vmul.f32 q10, q15, q3
+	fmls v21.4s, v31.4s, v5.4s                  // 1019: vsub.f32 q11, q11, q9; 1011: vmul.f32 q9, q13, q3
+	fmls v22.4s, v29.4s, v4.4s                  // 1021: vsub.f32 q14, q15, q14 (negated); 1015: vmul.f32 q15, q15, q2
+	fmla v23.4s, v31.4s, v4.4s                  // 1022: vadd.f32 q15, q13, q12; 1017: vmul.f32 q13, q13, q2
+	fadd v0.4s, v24.4s, v25.4s                  // 982: vadd.f32 q0, q11, q2
+	fadd v1.4s, v27.4s, v3.4s                   // 983: vadd.f32 q1, q13, q15
+	fsub v4.4s, v24.4s, v25.4s                  // 984: vsub.f32 q4, q11, q2
+	fsub v24.4s, v17.4s, v26.4s                 // 989: vsub.f32 q2, q8, q10
+	fadd v25.4s, v16.4s, v2.4s                  // 990: vadd.f32 q3, q9, q12
+	fsub v5.4s, v27.4s, v3.4s                   // 993: vsub.f32 q5, q13, q15
+	fsub v3.4s, v16.4s, v2.4s                   // 998: vsub.f32 q7, q9, q12
+	st1 {v0.4s, v1.4s}, [x0], #32               // 992: vst1.32 {q0, q1}, [r0, :128]!
+	fadd v16.4s, v21.4s, v20.4s                 // 1023: vadd.f32 q13, q11, q10
+	fsub v27.4s, v23.4s, v22.4s                 // 1024: vadd.f32 q12, q15, q14 (q14 negated)
+	fadd v0.4s, v23.4s, v22.4s                  // 1025: vsub.f32 q15, q15, q14 (q14 negated)
+	st1 {v24.4s, v25.4s}, [x4], #32             // 1001: vst1.32 {q2, q3}, [r4, :128]!
+	fadd v2.4s, v17.4s, v26.4s                  // 1006: vadd.f32 q6, q8, q10
+	st1 {v4.4s, v5.4s}, [x6], #32               // 1009: vst1.32 {q4, q5}, [r6, :128]!
+	fsub v1.4s, v21.4s, v20.4s                  // 1026: vsub.f32 q14, q11, q10
+	fadd v4.4s, v18.4s, v16.4s                  // 1028: vadd.f32 q0, q8, q13
+	fadd v5.4s, v7.4s, v27.4s                   // 1029: vadd.f32 q1, q9, q12
+	fsub v20.4s, v6.4s, v0.4s                   // 1034: vsub.f32 q2, q10, q15
+	fsub v16.4s, v18.4s, v16.4s                 // 1037: vsub.f32 q4, q8, q13
+	st1 {v2.4s, v3.4s}, [x8], #32               // 1014: vst1.32 {q6, q7}, [r8, :128]!
+	fadd v21.4s, v19.4s, v1.4s                  // 1035: vadd.f32 q3, q11, q14
+	fsub v17.4s, v7.4s, v27.4s                  // 1039: vsub.f32 q5, q9, q12
+	fadd v2.4s, v6.4s, v0.4s                    // 1043: vadd.f32 q6, q10, q15
+	st1 {v4.4s, v5.4s}, [x3], #32               // 1038: vst1.32 {q0, q1}, [r3, :128]!
+	fsub v3.4s, v19.4s, v1.4s                   // 1049: vsub.f32 q7, q11, q14
+	st1 {v20.4s, v21.4s}, [x5], #32             // 1045: vst1.32 {q2, q3}, [r5, :128]!
+	st1 {v16.4s, v17.4s}, [x7], #32             // 1051: vst1.32 {q4, q5}, [r7, :128]!
+	st1 {v2.4s, v3.4s}, [x12], #32              // 1052: vst1.32 {q6, q7}, [r12, :128]!
 	b.ne 1b                                     // 1053: bne 1b
 	// 1055: vpop {q4-q7} -- no A64 code: nothing was saved
 	ret                                         // 1056: pop {r4-r8, pc}
@@ -409,86 +409,86 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 	// 1184: vmul.f32 q13, q13, q2 -- no A64 code: fused in the sum of line 1189
 	// 1187: vld1.32 {q8, q9}, [r3, :128] -- no A64 code: its readers use the pair of line 1126, kept in registers
 	// 1194: vld1.32 {q10, q11}, [r5, :128] -- no A64 code: its readers use the pair of line 1130, kept in registers
-	ld1 {v0.4s, v1.4s}, [x4]                    // 1095: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v0.4s, v1.4s}, [x2], #32               // 1091: vld1.32 {q2, q3}, [r2, :128]!
 	ld1 {v2.4s, v3.4s}, [x5]                    // 1093: vld1.32 {q14, q15}, [r5, :128]
-	ld1 {v4.4s, v5.4s}, [x2], #32               // 1091: vld1.32 {q2, q3}, [r2, :128]!
-	fmul v6.4s, v2.4s, v5.4s                    // 1096: vmul.f32 q8, q14, q3
-	fmul v7.4s, v2.4s, v4.4s                    // 1097: vmul.f32 q13, q14, q2
-	ld1 {v16.4s, v17.4s}, [x8]                  // 1122: vld1.32 {q14, q15}, [r8, :128]
-	fmul v18.4s, v0.4s, v4.4s                   // 1099: vmul.f32 q1, q10, q2
-	fmul v19.4s, v0.4s, v5.4s                   // 1098: vmul.f32 q9, q10, q3
-	ld1 {v20.4s, v21.4s}, [x6]                  // 1123: vld1.32 {q12, q13}, [r6, :128]
-	ld1 {v22.4s, v23.4s}, [x2], #32             // 1104: vld1.32 {q2, q3}, [r2, :128]!
-	fmla v7.4s, v3.4s, v5.4s                    // 1106: vadd.f32 q8, q15, q13; 1102: vmul.f32 q15, q15, q3
-	fmla v19.4s, v1.4s, v4.4s                   // 1105: vadd.f32 q11, q0, q9; 1100: vmul.f32 q0, q11, q2
-	fmls v6.4s, v3.4s, v4.4s                    // 1103: vsub.f32 q10, q12, q8 (negated); 1094: vmul.f32 q12, q15, q2
-	fmls v18.4s, v1.4s, v5.4s                   // 1107: vsub.f32 q9, q1, q14; 1101: vmul.f32 q14, q11, q3
-	fmul v0.4s, v16.4s, v23.4s                  // 1125: vmul.f32 q0, q14, q3
-	fmul v1.4s, v20.4s, v22.4s                  // 1133: vmul.f32 q12, q12, q2
-	ld1 {v2.4s, v3.4s}, [x3]                    // 1108: vld1.32 {q12, q13}, [r3, :128]
-	fmul v4.4s, v16.4s, v22.4s                  // 1124: vmul.f32 q1, q14, q2
-	fmul v5.4s, v20.4s, v23.4s                  // 1131: vmul.f32 q8, q12, q3
-	ld1 {v24.4s, v25.4s}, [x12]                 // 1161: vld1.32 {q14, q15}, [r12, :128]
+	ld1 {v4.4s, v5.4s}, [x4]                    // 1095: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v6.4s, v7.4s}, [x2], #32               // 1104: vld1.32 {q2, q3}, [r2, :128]!
+	fmul v16.4s, v2.4s, v1.4s                   // 1096: vmul.f32 q8, q14, q3
+	fmul v17.4s, v4.4s, v0.4s                   // 1099: vmul.f32 q1, q10, q2
+	ld1 {v18.4s, v19.4s}, [x8]                  // 1122: vld1.32 {q14, q15}, [r8, :128]
+	fmul v20.4s, v4.4s, v1.4s                   // 1098: vmul.f32 q9, q10, q3
+	ld1 {v22.4s, v23.4s}, [x6]                  // 1123: vld1.32 {q12, q13}, [r6, :128]
+	fmul v21.4s, v2.4s, v0.4s                   // 1097: vmul.f32 q13, q14, q2
+	ld1 {v24.4s, v25.4s}, [x3]                  // 1108: vld1.32 {q12, q13}, [r3, :128]
+	fmul v26.4s, v18.4s, v6.4s                  // 1124: vmul.f32 q1, q14, q2
+	ld1 {v28.4s, v29.4s}, [x12]                 // 1161: vld1.32 {q14, q15}, [r12, :128]
+	fmul v27.4s, v18.4s, v7.4s                  // 1125: vmul.f32 q0, q14, q3
+	ld1 {v30.4s, v31.4s}, [x7]                  // 1167: vld1.32 {q12, q13}, [r7, :128]
 	subs x1, x1, #32                            // 1092: subs r1, r1, #32
-	ld1 {v26.4s, v27.4s}, [x2], #32             // 1169: vld1.32 {q2, q3}, [r2, :128]!
-	fsub v28.4s, v18.4s, v7.4s                  // 1110: vsub.f32 q14, q9, q8
-	fadd v29.4s, v19.4s, v6.4s                  // 1109: vsub.f32 q15, q11, q10 (q10 negated)
-	fmla v5.4s, v21.4s, v22.4s                  // 1137: vadd.f32 q0, q9, q8; 1134: vmul.f32 q9, q13, q2
-	fmla v4.4s, v17.4s, v23.4s                  // 1135: vadd.f32 q14, q14, q1; 1127: vmul.f32 q14, q15, q3
-	fmls v1.4s, v21.4s, v23.4s                  // 1140: vsub.f32 q12, q12, q5; 1132: vmul.f32 q5, q13, q3
-	fmls v0.4s, v17.4s, v22.4s                  // 1136: vsub.f32 q13, q4, q0 (negated); 1128: vmul.f32 q4, q15, q2
-	fsub v6.4s, v19.4s, v6.4s                   // 1139: vadd.f32 q1, q11, q10 (q10 negated)
-	fmul v19.4s, v24.4s, v26.4s                 // 1175: vmul.f32 q8, q14, q2
-	ld1 {v16.4s, v17.4s}, [x7]                  // 1167: vld1.32 {q12, q13}, [r7, :128]
-	fmul v20.4s, v24.4s, v27.4s                 // 1180: vmul.f32 q14, q14, q3
-	fadd v21.4s, v3.4s, v28.4s                  // 1115: vadd.f32 q7, q13, q14
-	ld1 {v22.4s, v23.4s}, [x0]                  // 1138: vld1.32 {q8, q9}, [r0, :128]
-	fsub v30.4s, v2.4s, v29.4s                  // 1113: vsub.f32 q6, q12, q15
-	fadd v7.4s, v18.4s, v7.4s                   // 1129: vadd.f32 q15, q9, q8
-	fsub v18.4s, v5.4s, v0.4s                   // 1145: vadd.f32 q15, q0, q13 (q13 negated)
-	fadd v0.4s, v5.4s, v0.4s                    // 1144: vsub.f32 q10, q0, q13 (q13 negated)
-	fmul v5.4s, v16.4s, v26.4s                  // 1179: vmul.f32 q11, q12, q2
-	fsub v31.4s, v1.4s, v4.4s                   // 1148: vsub.f32 q12, q12, q14
-	fadd v1.4s, v1.4s, v4.4s                    // 1143: vadd.f32 q2, q12, q14
-	fsub v4.4s, v3.4s, v28.4s                   // 1114: vsub.f32 q5, q13, q14
-	fmul v28.4s, v16.4s, v27.4s                 // 1183: vmul.f32 q12, q12, q3
-	fadd v29.4s, v2.4s, v29.4s                  // 1112: vadd.f32 q4, q12, q15
-	fsub v2.4s, v22.4s, v7.4s                   // 1142: vsub.f32 q8, q8, q15
-	fsub v3.4s, v23.4s, v6.4s                   // 1147: vsub.f32 q9, q9, q1
-	fadd v7.4s, v22.4s, v7.4s                   // 1141: vadd.f32 q11, q8, q15
-	fadd v6.4s, v23.4s, v6.4s                   // 1146: vadd.f32 q13, q9, q1
-	fmla v19.4s, v25.4s, v27.4s                 // 1185: vadd.f32 q10, q10, q8; 1177: vmul.f32 q10, q15, q3
-	fmls v5.4s, v17.4s, v27.4s                  // 1186: vsub.f32 q11, q11, q9; 1178: vmul.f32 q9, q13, q3
-	fmla v28.4s, v17.4s, v26.4s                 // 1189: vadd.f32 q15, q13, q12; 1184: vmul.f32 q13, q13, q2
-	fmls v20.4s, v25.4s, v26.4s                 // 1188: vsub.f32 q14, q15, q14 (negated); 1182: vmul.f32 q15, q15, q2
-	fadd v16.4s, v2.4s, v0.4s                   // 1153: vadd.f32 q2, q8, q10
-	fsub v17.4s, v3.4s, v31.4s                  // 1154: vsub.f32 q3, q9, q12
-	fadd v22.4s, v7.4s, v1.4s                   // 1149: vadd.f32 q0, q11, q2
-	fsub v24.4s, v2.4s, v0.4s                   // 1171: vsub.f32 q6, q8, q10
-	fsub v27.4s, v6.4s, v18.4s                  // 1160: vsub.f32 q5, q13, q15
-	fadd v23.4s, v6.4s, v18.4s                  // 1150: vadd.f32 q1, q13, q15
-	fsub v26.4s, v7.4s, v1.4s                   // 1151: vsub.f32 q4, q11, q2
-	fadd v2.4s, v28.4s, v20.4s                  // 1192: vsub.f32 q15, q15, q14 (q14 negated)
-	fadd v18.4s, v5.4s, v19.4s                  // 1190: vadd.f32 q13, q11, q10
-	st2 {v16.4s, v17.4s}, [x4], #32             // 1168: vst2.32 {q2, q3}, [r4, :128]!
-	fsub v5.4s, v5.4s, v19.4s                   // 1193: vsub.f32 q14, q11, q10
-	fadd v25.4s, v3.4s, v31.4s                  // 1163: vadd.f32 q7, q9, q12
-	fsub v3.4s, v28.4s, v20.4s                  // 1191: vadd.f32 q12, q15, q14 (q14 negated)
-	st2 {v26.4s, v27.4s}, [x6], #32             // 1176: vst2.32 {q4, q5}, [r6, :128]!
-	st2 {v22.4s, v23.4s}, [x0], #32             // 1159: vst2.32 {q0, q1}, [r0, :128]!
-	fsub v0.4s, v29.4s, v18.4s                  // 1204: vsub.f32 q4, q8, q13
-	fadd v7.4s, v21.4s, v5.4s                   // 1214: vadd.f32 q7, q11, q14
-	fsub v1.4s, v4.4s, v3.4s                    // 1206: vsub.f32 q5, q9, q12
-	st2 {v24.4s, v25.4s}, [x8], #32             // 1181: vst2.32 {q6, q7}, [r8, :128]!
-	fsub v17.4s, v21.4s, v5.4s                  // 1199: vsub.f32 q3, q11, q14
-	fadd v16.4s, v30.4s, v2.4s                  // 1198: vadd.f32 q2, q10, q15
-	fadd v18.4s, v29.4s, v18.4s                 // 1195: vadd.f32 q0, q8, q13
-	fadd v19.4s, v4.4s, v3.4s                   // 1196: vadd.f32 q1, q9, q12
-	fsub v6.4s, v30.4s, v2.4s                   // 1208: vsub.f32 q6, q10, q15
-	st2 {v0.4s, v1.4s}, [x7], #32               // 1218: vst2.32 {q4, q5}, [r7, :128]!
-	st2 {v16.4s, v17.4s}, [x5], #32             // 1212: vst2.32 {q2, q3}, [r5, :128]!
-	st2 {v18.4s, v19.4s}, [x3], #32             // 1205: vst2.32 {q0, q1}, [r3, :128]!
-	st2 {v6.4s, v7.4s}, [x12], #32              // 1219: vst2.32 {q6, q7}, [r12, :128]!
+	fmls v16.4s, v3.4s, v0.4s                   // 1103: vsub.f32 q10, q12, q8 (negated); 1094: vmul.f32 q12, q15, q2
+	fmls v17.4s, v5.4s, v1.4s                   // 1107: vsub.f32 q9, q1, q14; 1101: vmul.f32 q14, q11, q3
+	fmla v20.4s, v5.4s, v0.4s                   // 1105: vadd.f32 q11, q0, q9; 1100: vmul.f32 q0, q11, q2
+	ld1 {v4.4s, v5.4s}, [x2], #32               // 1169: vld1.32 {q2, q3}, [r2, :128]!
+	fmla v21.4s, v3.4s, v1.4s                   // 1106: vadd.f32 q8, q15, q13; 1102: vmul.f32 q15, q15, q3
+	fmla v26.4s, v19.4s, v7.4s                  // 1135: vadd.f32 q14, q14, q1; 1127: vmul.f32 q14, q15, q3
+	ld1 {v0.4s, v1.4s}, [x0]                    // 1138: vld1.32 {q8, q9}, [r0, :128]
+	fmul v2.4s, v22.4s, v6.4s                   // 1133: vmul.f32 q12, q12, q2
+	fmul v3.4s, v22.4s, v7.4s                   // 1131: vmul.f32 q8, q12, q3
+	fmls v27.4s, v19.4s, v6.4s                  // 1136: vsub.f32 q13, q4, q0 (negated); 1128: vmul.f32 q4, q15, q2
+	fadd v18.4s, v20.4s, v16.4s                 // 1109: vsub.f32 q15, q11, q10 (q10 negated)
+	fsub v16.4s, v20.4s, v16.4s                 // 1139: vadd.f32 q1, q11, q10 (q10 negated)
+	fsub v19.4s, v17.4s, v21.4s                 // 1110: vsub.f32 q14, q9, q8
+	fadd v17.4s, v17.4s, v21.4s                 // 1129: vadd.f32 q15, q9, q8
+	fmls v2.4s, v23.4s, v7.4s                   // 1140: vsub.f32 q12, q12, q5; 1132: vmul.f32 q5, q13, q3
+	fmla v3.4s, v23.4s, v6.4s                   // 1137: vadd.f32 q0, q9, q8; 1134: vmul.f32 q9, q13, q2
+	fsub v6.4s, v24.4s, v18.4s                  // 1113: vsub.f32 q6, q12, q15
+	fsub v7.4s, v25.4s, v19.4s                  // 1114: vsub.f32 q5, q13, q14
+	fadd v19.4s, v25.4s, v19.4s                 // 1115: vadd.f32 q7, q13, q14
+	fadd v18.4s, v24.4s, v18.4s                 // 1112: vadd.f32 q4, q12, q15
+	fmul v20.4s, v28.4s, v4.4s                  // 1175: vmul.f32 q8, q14, q2
+	fmul v21.4s, v30.4s, v4.4s                  // 1179: vmul.f32 q11, q12, q2
+	fmul v22.4s, v28.4s, v5.4s                  // 1180: vmul.f32 q14, q14, q3
+	fmul v23.4s, v30.4s, v5.4s                  // 1183: vmul.f32 q12, q12, q3
+	fadd v24.4s, v0.4s, v17.4s                  // 1141: vadd.f32 q11, q8, q15
+	fsub v17.4s, v0.4s, v17.4s                  // 1142: vsub.f32 q8, q8, q15
+	fadd v25.4s, v2.4s, v26.4s                  // 1143: vadd.f32 q2, q12, q14
+	fsub v2.4s, v2.4s, v26.4s                   // 1148: vsub.f32 q12, q12, q14
+	fadd v26.4s, v3.4s, v27.4s                  // 1144: vsub.f32 q10, q0, q13 (q13 negated)
+	fsub v3.4s, v3.4s, v27.4s                   // 1145: vadd.f32 q15, q0, q13 (q13 negated)
+	fadd v27.4s, v1.4s, v16.4s                  // 1146: vadd.f32 q13, q9, q1
+	fsub v16.4s, v1.4s, v16.4s                  // 1147: vsub.f32 q9, q9, q1
+	fmla v20.4s, v29.4s, v5.4s                  // 1185: vadd.f32 q10, q10, q8; 1177: vmul.f32 q10, q15, q3
+	fmls v21.4s, v31.4s, v5.4s                  // 1186: vsub.f32 q11, q11, q9; 1178: vmul.f32 q9, q13, q3
+	fmls v22.4s, v29.4s, v4.4s                  // 1188: vsub.f32 q14, q15, q14 (negated); 1182: vmul.f32 q15, q15, q2
+	fmla v23.4s, v31.4s, v4.4s                  // 1189: vadd.f32 q15, q13, q12; 1184: vmul.f32 q13, q13, q2
+	fadd v0.4s, v24.4s, v25.4s                  // 1149: vadd.f32 q0, q11, q2
+	fadd v1.4s, v27.4s, v3.4s                   // 1150: vadd.f32 q1, q13, q15
+	fsub v4.4s, v24.4s, v25.4s                  // 1151: vsub.f32 q4, q11, q2
+	fadd v24.4s, v17.4s, v26.4s                 // 1153: vadd.f32 q2, q8, q10
+	fsub v25.4s, v16.4s, v2.4s                  // 1154: vsub.f32 q3, q9, q12
+	fsub v5.4s, v27.4s, v3.4s                   // 1160: vsub.f32 q5, q13, q15
+	fadd v3.4s, v16.4s, v2.4s                   // 1163: vadd.f32 q7, q9, q12
+	st2 {v0.4s, v1.4s}, [x0], #32               // 1159: vst2.32 {q0, q1}, [r0, :128]!
+	fadd v16.4s, v21.4s, v20.4s                 // 1190: vadd.f32 q13, q11, q10
+	fsub v27.4s, v23.4s, v22.4s                 // 1191: vadd.f32 q12, q15, q14 (q14 negated)
+	fadd v0.4s, v23.4s, v22.4s                  // 1192: vsub.f32 q15, q15, q14 (q14 negated)
+	st2 {v24.4s, v25.4s}, [x4], #32             // 1168: vst2.32 {q2, q3}, [r4, :128]!
+	fsub v2.4s, v17.4s, v26.4s                  // 1171: vsub.f32 q6, q8, q10
+	st2 {v4.4s, v5.4s}, [x6], #32               // 1176: vst2.32 {q4, q5}, [r6, :128]!
+	fsub v1.4s, v21.4s, v20.4s                  // 1193: vsub.f32 q14, q11, q10
+	fadd v4.4s, v18.4s, v16.4s                  // 1195: vadd.f32 q0, q8, q13
+	fadd v5.4s, v7.4s, v27.4s                   // 1196: vadd.f32 q1, q9, q12
+	fadd v20.4s, v6.4s, v0.4s                   // 1198: vadd.f32 q2, q10, q15
+	fsub v16.4s, v18.4s, v16.4s                 // 1204: vsub.f32 q4, q8, q13
+	st2 {v2.4s, v3.4s}, [x8], #32               // 1181: vst2.32 {q6, q7}, [r8, :128]!
+	fsub v21.4s, v19.4s, v1.4s                  // 1199: vsub.f32 q3, q11, q14
+	fsub v17.4s, v7.4s, v27.4s                  // 1206: vsub.f32 q5, q9, q12
+	fsub v2.4s, v6.4s, v0.4s                    // 1208: vsub.f32 q6, q10, q15
+	st2 {v4.4s, v5.4s}, [x3], #32               // 1205: vst2.32 {q0, q1}, [r3, :128]!
+	fadd v3.4s, v19.4s, v1.4s                   // 1214: vadd.f32 q7, q11, q14
+	st2 {v20.4s, v21.4s}, [x5], #32             // 1212: vst2.32 {q2, q3}, [r5, :128]!
+	st2 {v16.4s, v17.4s}, [x7], #32             // 1218: vst2.32 {q4, q5}, [r7, :128]!
+	st2 {v2.4s, v3.4s}, [x12], #32              // 1219: vst2.32 {q6, q7}, [r12, :128]!
 	b.ne 1b                                     // 1220: bne 1b
 	// 1222: vpop {q4-q7} -- no A64 code: nothing was saved
 	ret                                         // 1223: pop {r4-r8, pc}
@@ -525,86 +525,86 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 	// 1184: vmul.f32 q13, q13, q2 -- no A64 code: fused in the sum of line 1189
 	// 1187: vld1.32 {q8, q9}, [r3, :128] -- no A64 code: its readers use the pair of line 1126, kept in registers
 	// 1194: vld1.32 {q10, q11}, [r5, :128] -- no A64 code: its readers use the pair of line 1130, kept in registers
-	ld1 {v0.4s, v1.4s}, [x4]                    // 1095: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v0.4s, v1.4s}, [x2], #32               // 1091: vld1.32 {q2, q3}, [r2, :128]!
 	ld1 {v2.4s, v3.4s}, [x5]                    // 1093: vld1.32 {q14, q15}, [r5, :128]
-	ld1 {v4.4s, v5.4s}, [x2], #32               // 1091: vld1.32 {q2, q3}, [r2, :128]!
-	fmul v6.4s, v2.4s, v5.4s                    // 1096: vmul.f32 q8, q14, q3
-	fmul v7.4s, v2.4s, v4.4s                    // 1097: vmul.f32 q13, q14, q2
-	ld1 {v16.4s, v17.4s}, [x8]                  // 1122: vld1.32 {q14, q15}, [r8, :128]
-	fmul v18.4s, v0.4s, v4.4s                   // 1099: vmul.f32 q1, q10, q2
-	fmul v19.4s, v0.4s, v5.4s                   // 1098: vmul.f32 q9, q10, q3
-	ld1 {v20.4s, v21.4s}, [x6]                  // 1123: vld1.32 {q12, q13}, [r6, :128]
-	ld1 {v22.4s, v23.4s}, [x2], #32             // 1104: vld1.32 {q2, q3}, [r2, :128]!
-	fmla v7.4s, v3.4s, v5.4s                    // 1106: vadd.f32 q8, q15, q13; 1102: vmul.f32 q15, q15, q3
-	fmla v19.4s, v1.4s, v4.4s                   // 1105: vadd.f32 q11, q0, q9; 1100: vmul.f32 q0, q11, q2
-	fmls v6.4s, v3.4s, v4.4s                    // 1103: vsub.f32 q10, q12, q8 (negated); 1094: vmul.f32 q12, q15, q2
-	fmls v18.4s, v1.4s, v5.4s                   // 1107: vsub.f32 q9, q1, q14; 1101: vmul.f32 q14, q11, q3
-	fmul v0.4s, v16.4s, v23.4s                  // 1125: vmul.f32 q0, q14, q3
-	fmul v1.4s, v20.4s, v22.4s                  // 1133: vmul.f32 q12, q12, q2
-	ld1 {v2.4s, v3.4s}, [x3]                    // 1108: vld1.32 {q12, q13}, [r3, :128]
-	fmul v4.4s, v16.4s, v22.4s                  // 1124: vmul.f32 q1, q14, q2
-	fmul v5.4s, v20.4s, v23.4s                  // 1131: vmul.f32 q8, q12, q3
-	ld1 {v24.4s, v25.4s}, [x12]                 // 1161: vld1.32 {q14, q15}, [r12, :128]
+	ld1 {v4.4s, v5.4s}, [x4]                    // 1095: vld1.32 {q10, q11}, [r4, :128]
+	ld1 {v6.4s, v7.4s}, [x2], #32               // 1104: vld1.32 {q2, q3}, [r2, :128]!
+	fmul v16.4s, v2.4s, v1.4s                   // 1096: vmul.f32 q8, q14, q3
+	fmul v17.4s, v4.4s, v0.4s                   // 1099: vmul.f32 q1, q10, q2
+	ld1 {v18.4s, v19.4s}, [x8]                  // 1122: vld1.32 {q14, q15}, [r8, :128]
+	fmul v20.4s, v4.4s, v1.4s                   // 1098: vmul.f32 q9, q10, q3
+	ld1 {v22.4s, v23.4s}, [x6]                  // 1123: vld1.32 {q12, q13}, [r6, :128]
+	fmul v21.4s, v2.4s, v0.4s                   // 1097: vmul.f32 q13, q14, q2
+	ld1 {v24.4s, v25.4s}, [x3]                  // 1108: vld1.32 {q12, q13}, [r3, :128]
+	fmul v26.4s, v18.4s, v6.4s                  // 1124: vmul.f32 q1, q14, q2
+	ld1 {v28.4s, v29.4s}, [x12]                 // 1161: vld1.32 {q14, q15}, [r12, :128]
+	fmul v27.4s, v18.4s, v7.4s                  // 1125: vmul.f32 q0, q14, q3
+	ld1 {v30.4s, v31.4s}, [x7]                  // 1167: vld1.32 {q12, q13}, [r7, :128]
 	subs x1, x1, #32                            // 1092: subs r1, r1, #32
-	ld1 {v26.4s, v27.4s}, [x2], #32             // 1169: vld1.32 {q2, q3}, [r2, :128]!
-	fsub v28.4s, v18.4s, v7.4s                  // 1110: vsub.f32 q14, q9, q8
-	fadd v29.4s, v19.4s, v6.4s                  // 1109: vsub.f32 q15, q11, q10 (q10 negated)
-	fmla v5.4s, v21.4s, v22.4s                  // 1137: vadd.f32 q0, q9, q8; 1134: vmul.f32 q9, q13, q2
-	fmla v4.4s, v17.4s, v23.4s                  // 1135: vadd.f32 q14, q14, q1; 1127: vmul.f32 q14, q15, q3
-	fmls v1.4s, v21.4s, v23.4s                  // 1140: vsub.f32 q12, q12, q5; 1132: vmul.f32 q5, q13, q3
-	fmls v0.4s, v17.4s, v22.4s                  // 1136: vsub.f32 q13, q4, q0 (negated); 1128: vmul.f32 q4, q15, q2
-	fsub v6.4s, v19.4s, v6.4s                   // 1139: vadd.f32 q1, q11, q10 (q10 negated)
-	fmul v19.4s, v24.4s, v26.4s                 // 1175: vmul.f32 q8, q14, q2
-	ld1 {v16.4s, v17.4s}, [x7]                  // 1167: vld1.32 {q12, q13}, [r7, :128]
-	fmul v20.4s, v24.4s, v27.4s                 // 1180: vmul.f32 q14, q14, q3
-	fsub v21.4s, v3.4s, v28.4s                  // 1120: vsub.f32 q7, q13, q14
-	ld1 {v22.4s, v23.4s}, [x0]                  // 1138: vld1.32 {q8, q9}, [r0, :128]
-	fadd v30.4s, v2.4s, v29.4s                  // 1118: vadd.f32 q6, q12, q15
-	fadd v7.4s, v18.4s, v7.4s                   // 1129: vadd.f32 q15, q9, q8
-	fsub v18.4s, v5.4s, v0.4s                   // 1145: vadd.f32 q15, q0, q13 (q13 negated)
-	fadd v0.4s, v5.4s, v0.4s                    // 1144: vsub.f32 q10, q0, q13 (q13 negated)
-	fmul v5.4s, v16.4s, v26.4s                  // 1179: vmul.f32 q11, q12, q2
-	fsub v31.4s, v1.4s, v4.4s                   // 1148: vsub.f32 q12, q12, q14
-	fadd v1.4s, v1.4s, v4.4s                    // 1143: vadd.f32 q2, q12, q14
-	fadd v4.4s, v3.4s, v28.4s                   // 1119: vadd.f32 q5, q13, q14
-	fmul v28.4s, v16.4s, v27.4s                 // 1183: vmul.f32 q12, q12, q3
-	fsub v29.4s, v2.4s, v29.4s                  // 1117: vsub.f32 q4, q12, q15
-	fsub v2.4s, v22.4s, v7.4s                   // 1142: vsub.f32 q8, q8, q15
-	fsub v3.4s, v23.4s, v6.4s                   // 1147: vsub.f32 q9, q9, q1
-	fadd v7.4s, v22.4s, v7.4s                   // 1141: vadd.f32 q11, q8, q15
-	fadd v6.4s, v23.4s, v6.4s                   // 1146: vadd.f32 q13, q9, q1
-	fmla v19.4s, v25.4s, v27.4s                 // 1185: vadd.f32 q10, q10, q8; 1177: vmul.f32 q10, q15, q3
-	fmls v5.4s, v17.4s, v27.4s                  // 1186: vsub.f32 q11, q11, q9; 1178: vmul.f32 q9, q13, q3
-	fmla v28.4s, v17.4s, v26.4s                 // 1189: vadd.f32 q15, q13, q12; 1184: vmul.f32 q13, q13, q2
-	fmls v20.4s, v25.4s, v26.4s                 // 1188: vsub.f32 q14, q15, q14 (negated); 1182: vmul.f32 q15, q15, q2
-	fsub v16.4s, v2.4s, v0.4s                   // 1156: vsub.f32 q2, q8, q10
-	fadd v17.4s, v3.4s, v31.4s                  // 1157: vadd.f32 q3, q9, q12
-	fadd v22.4s, v7.4s, v1.4s                   // 1149: vadd.f32 q0, q11, q2
-	fadd v24.4s, v2.4s, v0.4s                   // 1173: vadd.f32 q6, q8, q10
-	fsub v27.4s, v6.4s, v18.4s                  // 1160: vsub.f32 q5, q13, q15
-	fadd v23.4s, v6.4s, v18.4s                  // 1150: vadd.f32 q1, q13, q15
-	fsub v26.4s, v7.4s, v1.4s                   // 1151: vsub.f32 q4, q11, q2
-	fadd v2.4s, v28.4s, v20.4s                  // 1192: vsub.f32 q15, q15, q14 (q14 negated)
-	fadd v18.4s, v5.4s, v19.4s                  // 1190: vadd.f32 q13, q11, q10
-	st2 {v16.4s, v17.4s}, [x4], #32             // 1168: vst2.32 {q2, q3}, [r4, :128]!
-	fsub v5.4s, v5.4s, v19.4s                   // 1193: vsub.f32 q14, q11, q10
-	fsub v25.4s, v3.4s, v31.4s                  // 1165: vsub.f32 q7, q9, q12
-	fsub v3.4s, v28.4s, v20.4s                  // 1191: vadd.f32 q12, q15, q14 (q14 negated)
-	st2 {v26.4s, v27.4s}, [x6], #32             // 1176: vst2.32 {q4, q5}, [r6, :128]!
-	st2 {v22.4s, v23.4s}, [x0], #32             // 1159: vst2.32 {q0, q1}, [r0, :128]!
-	fsub v0.4s, v29.4s, v18.4s                  // 1204: vsub.f32 q4, q8, q13
-	fsub v7.4s, v21.4s, v5.4s                   // 1216: vsub.f32 q7, q11, q14
-	fsub v1.4s, v4.4s, v3.4s                    // 1206: vsub.f32 q5, q9, q12
-	st2 {v24.4s, v25.4s}, [x8], #32             // 1181: vst2.32 {q6, q7}, [r8, :128]!
-	fadd v17.4s, v21.4s, v5.4s                  // 1202: vadd.f32 q3, q11, q14
-	fsub v16.4s, v30.4s, v2.4s                  // 1201: vsub.f32 q2, q10, q15
-	fadd v18.4s, v29.4s, v18.4s                 // 1195: vadd.f32 q0, q8, q13
-	fadd v19.4s, v4.4s, v3.4s                   // 1196: vadd.f32 q1, q9, q12
-	fadd v6.4s, v30.4s, v2.4s                   // 1210: vadd.f32 q6, q10, q15
-	st2 {v0.4s, v1.4s}, [x7], #32               // 1218: vst2.32 {q4, q5}, [r7, :128]!
-	st2 {v16.4s, v17.4s}, [x5], #32             // 1212: vst2.32 {q2, q3}, [r5, :128]!
-	st2 {v18.4s, v19.4s}, [x3], #32             // 1205: vst2.32 {q0, q1}, [r3, :128]!
-	st2 {v6.4s, v7.4s}, [x12], #32              // 1219: vst2.32 {q6, q7}, [r12, :128]!
+	fmls v16.4s, v3.4s, v0.4s                   // 1103: vsub.f32 q10, q12, q8 (negated); 1094: vmul.f32 q12, q15, q2
+	fmls v17.4s, v5.4s, v1.4s                   // 1107: vsub.f32 q9, q1, q14; 1101: vmul.f32 q14, q11, q3
+	fmla v20.4s, v5.4s, v0.4s                   // 1105: vadd.f32 q11, q0, q9; 1100: vmul.f32 q0, q11, q2
+	ld1 {v4.4s, v5.4s}, [x2], #32               // 1169: vld1.32 {q2, q3}, [r2, :128]!
+	fmla v21.4s, v3.4s, v1.4s                   // 1106: vadd.f32 q8, q15, q13; 1102: vmul.f32 q15, q15, q3
+	fmla v26.4s, v19.4s, v7.4s                  // 1135: vadd.f32 q14, q14, q1; 1127: vmul.f32 q14, q15, q3
+	ld1 {v0.4s, v1.4s}, [x0]                    // 1138: vld1.32 {q8, q9}, [r0, :128]
+	fmul v2.4s, v22.4s, v6.4s                   // 1133: vmul.f32 q12, q12, q2
+	fmul v3.4s, v22.4s, v7.4s                   // 1131: vmul.f32 q8, q12, q3
+	fmls v27.4s, v19.4s, v6.4s                  // 1136: vsub.f32 q13, q4, q0 (negated); 1128: vmul.f32 q4, q15, q2
+	fadd v18.4s, v20.4s, v16.4s                 // 1109: vsub.f32 q15, q11, q10 (q10 negated)
+	fsub v16.4s, v20.4s, v16.4s                 // 1139: vadd.f32 q1, q11, q10 (q10 negated)
+	fsub v19.4s, v17.4s, v21.4s                 // 1110: vsub.f32 q14, q9, q8
+	fadd v17.4s, v17.4s, v21.4s                 // 1129: vadd.f32 q15, q9, q8
+	fmls v2.4s, v23.4s, v7.4s                   // 1140: vsub.f32 q12, q12, q5; 1132: vmul.f32 q5, q13, q3
+	fmla v3.4s, v23.4s, v6.4s                   // 1137: vadd.f32 q0, q9, q8; 1134: vmul.f32 q9, q13, q2
+	fadd v6.4s, v24.4s, v18.4s                  // 1118: vadd.f32 q6, q12, q15
+	fadd v7.4s, v25.4s, v19.4s                  // 1119: vadd.f32 q5, q13, q14
+	fsub v19.4s, v25.4s, v19.4s                 // 1120: vsub.f32 q7, q13, q14
+	fsub v18.4s, v24.4s, v18.4s                 // 1117: vsub.f32 q4, q12, q15
+	fmul v20.4s, v28.4s, v4.4s                  // 1175: vmul.f32 q8, q14, q2
+	fmul v21.4s, v30.4s, v4.4s                  // 1179: vmul.f32 q11, q12, q2
+	fmul v22.4s, v28.4s, v5.4s                  // 1180: vmul.f32 q14, q14, q3
+	fmul v23.4s, v30.4s, v5.4s                  // 1183: vmul.f32 q12, q12, q3
+	fadd v24.4s, v0.4s, v17.4s                  // 1141: vadd.f32 q11, q8, q15
+	fsub v17.4s, v0.4s, v17.4s                  // 1142: vsub.f32 q8, q8, q15
+	fadd v25.4s, v2.4s, v26.4s                  // 1143: vadd.f32 q2, q12, q14
+	fsub v2.4s, v2.4s, v26.4s                   // 1148: vsub.f32 q12, q12, q14
+	fadd v26.4s, v3.4s, v27.4s                  // 1144: vsub.f32 q10, q0, q13 (q13 negated)
+	fsub v3.4s, v3.4s, v27.4s                   // 1145: vadd.f32 q15, q0, q13 (q13 negated)
+	fadd v27.4s, v1.4s, v16.4s                  // 1146: vadd.f32 q13, q9, q1
+	fsub v16.4s, v1.4s, v16.4s                  // 1147: vsub.f32 q9, q9, q1
+	fmla v20.4s, v29.4s, v5.4s                  // 1185: vadd.f32 q10, q10, q8; 1177: vmul.f32 q10, q15, q3
+	fmls v21.4s, v31.4s, v5.4s                  // 1186: vsub.f32 q11, q11, q9; 1178: vmul.f32 q9, q13, q3
+	fmls v22.4s, v29.4s, v4.4s                  // 1188: vsub.f32 q14, q15, q14 (negated); 1182: vmul.f32 q15, q15, q2
+	fmla v23.4s, v31.4s, v4.4s                  // 1189: vadd.f32 q15, q13, q12; 1184: vmul.f32 q13, q13, q2
+	fadd v0.4s, v24.4s, v25.4s                  // 1149: vadd.f32 q0, q11, q2
+	fadd v1.4s, v27.4s, v3.4s                   // 1150: vadd.f32 q1, q13, q15
+	fsub v4.4s, v24.4s, v25.4s                  // 1151: vsub.f32 q4, q11, q2
+	fsub v24.4s, v17.4s, v26.4s                 // 1156: vsub.f32 q2, q8, q10
+	fadd v25.4s, v16.4s, v2.4s                  // 1157: vadd.f32 q3, q9, q12
+	fsub v5.4s, v27.4s, v3.4s                   // 1160: vsub.f32 q5, q13, q15
+	fsub v3.4s, v16.4s, v2.4s                   // 1165: vsub.f32 q7, q9, q12
+	st2 {v0.4s, v1.4s}, [x0], #32               // 1159: vst2.32 {q0, q1}, [r0, :128]!
+	fadd v16.4s, v21.4s, v20.4s                 // 1190: vadd.f32 q13, q11, q10
+	fsub v27.4s, v23.4s, v22.4s                 // 1191: vadd.f32 q12, q15, q14 (q14 negated)
+	fadd v0.4s, v23.4s, v22.4s                  // 1192: vsub.f32 q15, q15, q14 (q14 negated)
+	st2 {v24.4s, v25.4s}, [x4], #32             // 1168: vst2.32 {q2, q3}, [r4, :128]!
+	fadd v2.4s, v17.4s, v26.4s                  // 1173: vadd.f32 q6, q8, q10
+	st2 {v4.4s, v5.4s}, [x6], #32               // 1176: vst2.32 {q4, q5}, [r6, :128]!
+	fsub v1.4s, v21.4s, v20.4s                  // 1193: vsub.f32 q14, q11, q10
+	fadd v4.4s, v18.4s, v16.4s                  // 1195: vadd.f32 q0, q8, q13
+	fadd v5.4s, v7.4s, v27.4s                   // 1196: vadd.f32 q1, q9, q12
+	fsub v20.4s, v6.4s, v0.4s                   // 1201: vsub.f32 q2, q10, q15
+	fsub v16.4s, v18.4s, v16.4s                 // 1204: vsub.f32 q4, q8, q13
+	st2 {v2.4s, v3.4s}, [x8], #32               // 1181: vst2.32 {q6, q7}, [r8, :128]!
+	fadd v21.4s, v19.4s, v1.4s                  // 1202: vadd.f32 q3, q11, q14
+	fsub v17.4s, v7.4s, v27.4s                  // 1206: vsub.f32 q5, q9, q12
+	fadd v2.4s, v6.4s, v0.4s                    // 1210: vadd.f32 q6, q10, q15
+	st2 {v4.4s, v5.4s}, [x3], #32               // 1205: vst2.32 {q0, q1}, [r3, :128]!
+	fsub v3.4s, v19.4s, v1.4s                   // 1216: vsub.f32 q7, q11, q14
+	st2 {v20.4s, v21.4s}, [x5], #32             // 1212: vst2.32 {q2, q3}, [r5, :128]!
+	st2 {v16.4s, v17.4s}, [x7], #32             // 1218: vst2.32 {q4, q5}, [r7, :128]!
+	st2 {v2.4s, v3.4s}, [x12], #32              // 1219: vst2.32 {q6, q7}, [r12, :128]!
 	b.ne 1b                                     // 1220: bne 1b
 	// 1222: vpop {q4-q7} -- no A64 code: nothing was saved
 	ret                                         // 1223: pop {r4-r8, pc}
