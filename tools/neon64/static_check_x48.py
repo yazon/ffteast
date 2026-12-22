@@ -106,7 +106,7 @@ def main():
             if hist['ret'] != 1 or ins[-1][1] != 'ret':
                 viol.append('S7 %s: %d ret, last instruction %s' % (name, hist['ret'], ins[-1][1]))
             rep.append('%-22s %3d instructions%s; GPRs written %s; V registers %s; arrangements %s' % (
-                name, len(ins), ' + bti c' if bti else '', ','.join(sorted(wr, key=lambda r: int(r[1:]))),
+                name, len(ins), ' + bti c' if bti else '', ','.join(sorted(wr, key=lambda r: (len(r), r))),
                 'v' + ','.join(map(str, sorted(vregs))), ','.join('.%s %d' % kv for kv in arr.items())))
     # ELF hygiene
     syms = subprocess.run([a.readelf, '-sW', a.obj], capture_output=True, text=True, check=True).stdout
