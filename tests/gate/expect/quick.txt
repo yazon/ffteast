@@ -224,6 +224,7 @@ S8.fused.mut_swap  1     fmla and fmls exchanged
 S8.fused.mut_pair  1     one sum left unfused
 S8.fused.mut_read  1     one reader of a negated sum not changed
 S8.fused.mut_ulp   1     one lane one ulp larger
+S8.fused.mut_order 1     two operands of one instruction exchanged: only C is red
 S8.fused.mut_more  1     a fused operation more, whose result nothing reads: only C and S2 are red
 S8.fused.mut_equiv 1     the equivalent rewrite: refused by the static scan only
 S8.fused.mut_null 1   the unmutated committed x kernels: every stage passes

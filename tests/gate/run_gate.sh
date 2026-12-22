@@ -3416,7 +3416,8 @@ base|breaks a dependency: line 937 before line 924, which it depends on (x2)"
     grep -v '^FAMILY ' "$WORK/log/s8_fused_mutants.txt" | sed 's/^MUT //' | indent
     for c in "round:the wrong product of a sum rounded" "swap:an fmla made an fmls, or the reverse" \
              "pair:one sum left with two rounded products" "read:one reader of a negated sum with the fadd or fsub of the A32 source" \
-             "ulp:one lane one unit in the last place larger" "more:a fused operation more, whose result nothing reads" \
+             "ulp:one lane one unit in the last place larger" "order:the operands of one instruction in another order (only C sees it)" \
+             "more:a fused operation more, whose result nothing reads" \
              "equiv:the equivalent rewrite (every semantic check passes; the static scan refuses the form)" \
              "null:the unmutated committed x kernels through the same driver (every stage passes)"; do
         fam=${c%%:*}

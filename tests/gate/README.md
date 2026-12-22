@@ -357,9 +357,10 @@ of the data in every sum; it does not keep `rot`, and the criterion reports how 
 **The controls (S8).** `mutants/fused.txt` has the mutants of the committed x source, judged
 like the others (C with `--form fused`, S2 with exactly 56 fused operations, S3 on the re-recorded references) against
 `mutants/fused_verdicts.txt`: the wrong product rounded, `fmla` and `fmls` exchanged, one pair left unfused, one reader
-of a negated sum not changed, one lane one ulp larger, a fused operation too many, an equivalent rewrite and the null
-control. The wrong product and the unchanged reader pass the static scan, because the counts stay the same (`round04`
-does not, because of its `fneg`): the symbolic checker and the comparisons see them. Further controls:
+of a negated sum not changed, one lane one ulp larger, two operands exchanged, a fused operation too many, an equivalent
+rewrite and the null control. The wrong product and the unchanged reader pass the static scan, because the counts stay
+the same (`round04` does not, because of its `fneg`): the symbolic checker and the comparisons see them. Only the
+symbolic checker sees the exchanged operands, which can change nothing but a NaN payload. Further controls:
 
 * `S8.fused.forms`: the checks of each form refuse the kernels of the other;
 * `S8.fused.pins`: one byte changed in the plain source and in a re-recorded file;

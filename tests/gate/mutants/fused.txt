@@ -59,6 +59,12 @@ ulp01 | neon_static_x4_f | 858 | fadd v2.4s, v21.4s, v20.4s | fadd v2.4s, v21.4s
 ulp02 | x | full | mutant | x8_i: lane 0 of one difference one ulp larger in magnitude
 ulp02 | neon_static_x8_i | 1026 | fsub v5.4s, v5.4s, v19.4s | fsub v5.4s, v5.4s, v19.4s;mov w9, #1;fmov s19, w9;add v5.4s, v5.4s, v19.4s
 
+# --- the operands in another order (only a NaN payload under FPCR.DN = 0 can differ, which no comparison sees) -------
+order01 | x | quick | mutant | x4_f: the operands of one fadd exchanged
+order01 | neon_static_x4_f | 858 | fadd v2.4s, v21.4s, v20.4s | fadd v2.4s, v20.4s, v21.4s
+order02 | x | full | mutant | x8_f: the factors of the fmla of re(z*conj w) of the second twiddle exchanged
+order02 | neon_static_x8_f | 968 | fmla v4.4s, v17.4s, v23.4s | fmla v4.4s, v23.4s, v17.4s
+
 # --- a fused operation that the rule does not give ----------------------------------------------------------------
 more01 | x | quick | mutant | x4_f: a fifth fused operation, into a register that nothing reads (the results are the same)
 more01 | neon_static_x4_f | 845 | fmul v21.4s, v0.4s, v2.4s | fmul v21.4s, v0.4s, v2.4s;fmla v22.4s, v0.4s, v2.4s
