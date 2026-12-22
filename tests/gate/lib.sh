@@ -109,7 +109,7 @@ check_expect() {
 # and the build-system deletions of the cleanup (src/Makefile.am, src/Makefile.in, src/arch/**/Makefile.am).
 # Everything else (in particular src/macros*.h, src/patterns.h, src/neon.s, src/neon_static.s, src/vfp.s,
 # src/codegen*, include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
-ALLOWED_MODIFY="src/ffts.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_real.c src/neon.h src/ffts_trig.c tests/test.c"
+ALLOWED_MODIFY="src/ffts.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_real.c src/ffts_real_nd.c src/neon.h src/ffts_trig.c tests/test.c"
 ALLOWED_ADD="src/ffts_asm_offsets.h src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
 allowed_diff() {
     awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" '
@@ -360,6 +360,22 @@ ab_cmp() {
                for (i = 1; i <= np; i++) if (P[i] in dp) s = s " " P[i] "=" dp[P[i]]
                if (s != "") printf "; differing by pattern:%s", s
                print "" }' "$1" "$2"
+}
+
+# plans_eval <build...>: the runs plans_<build> of e2e/plan_args.c; prints "<calls with the right answer> <a summary per
+# build>"; status 1 if a run is incomplete or a call is flagged
+plans_eval() {
+    local b f n=0 a x st=0 d=""
+    for b in "$@"; do
+        f=$WORK/res/x/plans_$b.txt
+        a=$(grep -c ' chk=-$' "$f" 2> /dev/null || true); a=${a:-0}
+        ab_done "$f" plan_args > /dev/null && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f")" ] || st=1
+        x=$(grep -m 1 ' chk=[^-]' "$f" 2> /dev/null || true)
+        n=$((n + a))
+        d="$d; $b: $(tail -n 1 "$f" 2> /dev/null || echo missing), $(grep -c ' got=plan ' "$f" 2> /dev/null || true) plans, $(grep -c ' res=ok ' "$f" 2> /dev/null || true) equal to the DFT${x:+, first: $x}"
+    done
+    echo "$n ${d#; }"
+    return $st
 }
 
 # hash_file <name> <kind...>: concatenate the per-kind outputs of <name>, in the given order, to $WORK/res/<name>.txt

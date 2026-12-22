@@ -10,7 +10,8 @@ ffteast is a C library for fast Fourier transforms in single precision. It conti
 Transform in the South, from commit `b22d839`, and ports its NEON code to AArch64.
 
 * Complex transforms of any size N ≥ 2, in one, two or more dimensions.
-* Real transforms of power-of-two sizes, in one or two dimensions.
+* Real transforms in one dimension, of a power-of-two size N ≥ 4, and in two, N1 × N2 with any N1 ≥ 2 and a power of
+  two N2 ≥ 4.
 * SIMD code for x86 (SSE), 32-bit ARM (NEON) and AArch64 (NEON, Armv8.0-A, Linux and Android); portable C code
   elsewhere.
 * The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Complex
@@ -81,7 +82,8 @@ Performance
 The AArch64 NEON build against the 32-bit ARM NEON code of FFTS (`b22d839`), both run natively on the same CPU. Each
 figure is how many times more transforms per second the AArch64 build computes (above 1: faster), against the faster
 of the two 32-bit builds: the static NEON code and the default build, which generates its code at run time. Ranges
-over the sizes shown, forward and backward transforms, out of place.
+over the sizes shown, out of place: the real 1-D and the power-of-two complex 1-D transforms in both directions, the
+2-D and Bluestein ones forward only.
 
 | Transform | Cortex-A76 (Raspberry Pi 5) | Neoverse-N1 |
 |---|---|---|
@@ -118,6 +120,8 @@ Notes
 * In place, `ffts_execute(p, buf, buf)` gives the out-of-place result for complex 1-D, real 1-D (`buf` holds N + 2
   floats) and complex 2-D transforms, except complex 1-D of a power-of-two N ≥ 32, which gives wrong results. Other
   transforms are not tested in place.
+* The constructors of the real transforms return NULL for a size or rank that is not supported: 1-D sizes that are not
+  a power of two N ≥ 4, a last 2-D size N2 that is not, and any rank but 2 in `ffts_init_nd_real`.
 * On AArch64 the library runs under the caller's FPCR and never changes it. In the default IEEE mode subnormals are
   kept, whereas the 32-bit ARM NEON code always flushes them to zero. A program linked by GCC with `-ffast-math` or
   `-Ofast` starts with flush-to-zero on.
@@ -127,11 +131,8 @@ Notes
 
 Known bugs, inherited from FFTS:
 
-* Real transforms of a size that is not a power of two give wrong results, without an error.
-* Real N-D transforms work for rank 2 only. Rank 3 and higher give wrong results, the forward transform writes past
-  the output buffer, and `ffts_free` frees part of some of these plans twice.
-* Real 2-D transforms crash in 32-bit ARM NEON builds and in the default x86-64 build. `ffts_free` leaks part of an
-  inverse real 2-D plan with N1 = N2.
+* Real 2-D transforms crash in 32-bit ARM NEON builds and in the default x86-64 build. `ffts_free` leaks part of a
+  real 2-D plan when N1 = N2 (backward) or N1 = N2/2 + 1 (forward).
 * `sign` must be exactly `FFTS_FORWARD` or `FFTS_BACKWARD`; another value makes `ffts_execute` crash for complex 1-D
   N = 4 or 8.
 * On 64-bit targets, complex sizes that are not a power of two must not exceed 2^29.

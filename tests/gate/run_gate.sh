@@ -105,12 +105,15 @@
 #       Full tier, for each NEON build: the plan-table dump of lut/lutdump.c equals a32's byte for byte (a32's equals
 #       its pinned sha256, else exit 3), lut/lutspec.c finds layout A in every plan, oracle/g1_gen.c with ld --wrap on
 #       the ten kernels writes the four files of oracle/SHA256SUMS without a footprint violation, and oracle/g1_e2e.c
-#       equals the last golden pass; the install smoke test of the library under test
+#       equals the last golden pass; the install smoke test of the library under test. e2e/plan_args.c: the
+#       constructors of the real transforms accept exactly the sizes and ranks that give right results (compared with a
+#       double-precision DFT) and return NULL for every other one, in the library under test and the generic C build
 #   S7  Android: the work tree configured with the NDK r30 toolchain file and the shared library on (arm64-v8a; API 37,
 #       full tier also API 21), with -DENABLE_NEON=OFF (generic C) and with default options (NEON, the S1 kernels):
 #       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning. Full
 #       tier: the harness linked statically against bionic runs under qemu-aarch64 -cpu cortex-a53, prints the glibc
-#       hash file of the same configure in S6 and logs no aligned_alloc failure. Full tier, BTI (API 37, the default
+#       hash file of the same configure in S6 and logs no aligned_alloc failure, and e2e/plan_args.c gives the lines
+#       of S6 against the default build at API 37. Full tier, BTI (API 37, the default
 #       configure: the S1 kernels): btik with -mbranch-protection=standard on the C and ASM flags, btic on the C flags
 #       only (CMakeLists.txt copies it to the ASM flags), linked with -z force-bti; every kernel object, libffts.so and
 #       program carries the property BTI, PAC, the ten entries start with bti c; under qemu-aarch64 -cpu max (BTI
@@ -132,9 +135,9 @@
 #       the NDK r30 (API 37, the default configure; cand is the build of S7), the harness linked statically against
 #       bionic: clang compiles the C paths and may order the operands of commutative operations otherwise. The loop
 #       harness ab/ab_loops.c, built with each library's definitions and flags, isolates the real 1-D pre- and
-#       post-processing loops (the inner transform replaced by a copy; the powers of two N = 4...4096 and ten other
-#       even N, which reach the two-lane block and the scalar remainder, both directions, in place and out of place,
-#       ordinary patterns and NaN-pair sweeps over every pair of inputs of each output word) and the transposes (w,
+#       post-processing loops (the inner transform replaced by a copy; the powers of two N = 4...4096, N = 4 being the
+#       two-lane block, both directions, in place and out of place, ordinary patterns and NaN-pair sweeps over every
+#       pair of inputs of each output word) and the transposes (w,
 #       h = 1...40 and larger shapes, checked word by word against their definition), every buffer next to a
 #       PROT_NONE page, so an over-read faults: base and cand byte-identical, no line flagged, under FPCR = 0, FZ|DN
 #       and RM (glibc; the transposes FPCR = 0) and FPCR = 0 (NDK); every transpose equal to its definition in all
@@ -628,8 +631,8 @@ AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4
 # (the line must occur once), compiled with the flags of cand's ffts_static target into a copy of cand's libffts.a in
 # place of its object, and run on one part of the harness under FPCR = 0 (ABL_PLANTS: <name>|<source>|<part>|<line>|
 # <replacement>; the null controls replace no line). swap: the operands of the forward's second addition of re
-# swapped (a NaN-payload-only defect); tail2: the two-lane block without the reversal of c (only the shapes with
-# n = N/2, n mod 4 >= 2, run it: N = 4, 6, 12, 14, 20, 44, 100 of the harness); tr_col: the last h mod 8 rows without
+# swapped (a NaN-payload-only defect); tail2: the two-lane block without the reversal of c (only N = 4 runs it);
+# tr_col: the last h mod 8 rows without
 # the last column of an odd w (only an odd w with h mod 8 != 0 reaches it, which no transform shape of the corpus
 # has); tr_zip: one stp of the 8 x 2 block stores a zip2 result in the place of a zip1 result
 ABL_PLANTS='null|ffts_real.c|real||
@@ -1087,6 +1090,23 @@ if on S6 && built gen; then
     hl gen_s "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/gen/libffts.a" -lm -static || true
     hl gen_d "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" -L"$WORK/b/gen" -lffts -lm -Wl,-rpath,"$WORK/b/gen" || true
 fi
+# the constructor checks (e2e/plan_args.c): the library under test and the generic C build (S6), the NDK API 37 default
+# build (S7), the ARM32 config A and x86-64 builds of the work tree (R); the control on e3, b22d839 without checks (S8)
+PLANS=$HERE/e2e/plan_args.c
+if on S6 || on S8; then
+    for l in lut gen; do
+        if built $l; then hl plans_$l "${CC64[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/$l/libffts.a" -lm -static || true; fi
+    done
+fi
+if on S7 && [ "$FULL" = 1 ] && built ndk37; then
+    hl plans_ndk37 "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static -I"$WORK/src/b/include" "$PLANS" \
+        "$WORK/b/ndk37/libffts.a" -lm || true
+fi
+if on R; then
+    if built ra32; then hl plans_ra32 "${CC32[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/ra32/libffts.a" -lm -static || true; fi
+    if built x86b; then hl plans_x86b "${CCX[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/x86b/libffts.a" -lm || true; fi
+fi
+if on S8; then hl plans_e3 "${CC64[@]}" -I"$WORK/src/p/include" "$PLANS" "$WORK/b/e3/libffts.a" -lm -static || true; fi
 if on S8 && built lut; then
     hl plant_stop "${CC64[@]}" -DFFTS_HASH_PLANT_STOP=28 -I"$WORK/src/b/include" "$HASH" "$WORK/b/lut/libffts.a" -lm -static || true
     hl plant_err "${CC64[@]}" -DFFTS_HASH_PLANT_ERROR -I"$WORK/src/b/include" "$HASH" "$WORK/b/lut/libffts.a" -lm -static || true
@@ -1265,6 +1285,11 @@ fi
             echo "X|${v}_lutspec|q64|h/${v}_lutspec|"
         done
     fi
+    # the constructor checks; real 2-D transforms crash on ARM32 and x86-64, so only the 1-D plans run there (-1)
+    if on S6; then echo "X|plans_lut|q64|h/plans_lut|"; echo "X|plans_gen|q64|h/plans_gen|"; fi
+    if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; fi
+    if on R; then echo "X|plans_ra32|q32|h/plans_ra32|-1"; echo "X|plans_x86b|native|h/plans_x86b|-1"; fi
+    if on S8; then echo "X|plans_e3|q64|h/plans_e3|-c"; echo "X|plans_nan|q64|h/plans_lut|-p"; fi
     if on S7 && [ "$FULL" = 1 ]; then
         # the BTI programs: bti_ind under BTI enforcement and on the Armv8.0-A baseline, the negative control
         echo "X|bti_ind|qmax|h/bti_ind|"; echo "X|bti_ind_a53|q64|h/bti_ind|"; echo "X|bti_probe|qmax|h/bti_probe|"
@@ -1943,6 +1968,8 @@ if on S6; then
         printf '%s\n' "$r" | sed "s|$WORK|<work>|g" | indent
         verdict S6.install 1 "$st" "install smoke test of the library under test (the default configure, NEON: cmake --install into a staging prefix, a plain pkg-config query of the staged ffts.pc and its version, a program linked against the staged libffts.so under qemu-aarch64 -cpu cortex-a53): $(tail -n 1 <<< "$r")"
     fi
+    st=0; r=$(plans_eval lut gen) || st=1
+    verdict S6.plans "${r%% *}" "$st" "constructors of the real transforms, e2e/plan_args.c on the library under test (lut) and the generic C build (gen): calls with the right answer (a plan exactly for 1-D N = 2^k >= 4 and rank 2 with N1 >= 2, N2 = 2^k >= 4; else NULL; the small plans compared with a DFT): ${r#* }"
     info "S6 evaluation: $(since "$t")"
 fi
 
@@ -2079,6 +2106,10 @@ if on S7; then
         check S7.bti_neg 1 "negative control, elf/bti_probe.c with elf/bti_nolp.S (built with $BP, marked '$p'): a BLR to a function without a landing pad under qemu-aarch64 -cpu max: exit $rc, '${l:-no SIGNAL line}'" \
             bash -c "[ '$rc' = 77 ] && [[ \"\$1\" == 'SIGNAL 4 '*'BTI enforced (exit 77)' ]] && [ '$p' = 'AArch64 feature: BTI, PAC' ] && grep -qx 'withlp via BLR (landing pad) -> 7' '$WORK/res/x/bti_probe.txt'" _ "$l"
     fi
+    if [ "$FULL" = 1 ]; then
+        st=0; r=$(plans_eval ndk37) || st=1
+        verdict S7.plans "${r%% *}" "$st" "e2e/plan_args.c, static against bionic, on the default build at API 37: calls with the right answer: ${r#* }"
+    fi
     info "S7 evaluation: $(since "$t")"
 fi
 
@@ -2185,7 +2216,7 @@ if on AB; then
             swap) { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
                   verdict AB.cplant_swap "${nd:--}" "$st" "planted: the forward real loop with the operands of the second addition of re swapped ($nr line of src/ffts_real.c replaced; only a NaN payload under FPCR.DN = 0 can differ; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
             tail2) { [ -n "$nd" ] && [ "$nd" -gt 0 ]; } || st=1
-                  verdict AB.cplant_tail2 "${nd:--}" "$st" "planted: the two-lane block of the real loops (run when n = N/2 has n mod 4 >= 2) without the reversal of c ($nr line of src/ffts_real.c replaced; no shape of ab/ab_hash.c reaches it; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
+                  verdict AB.cplant_tail2 "${nd:--}" "$st" "planted: the two-lane block of the real loops (N = 4 only) without the reversal of c ($nr line of src/ffts_real.c replaced; no shape of ab/ab_hash.c reaches it; preparation: $pst), the real loops under FPCR = 0: differs from base: $r" ;;
             tr_null) { [ "${nd:-1}" = 0 ] && [ "$nb" = 0 ] && [ "$tx" = equal ]; } || st=1
                   verdict AB.cplant_tr_null "${nl:--}" "$st" "self-test control of the loop harness: cand's libffts.a with ffts_transpose.c.o compiled again from an unchanged copy of src/ffts_transpose.c with the flags of cand's ffts_static target (preparation: $pst; its .text $tx to cand's), the transposes: equal to base, line by line, and $nb lines with a check flag: $r" ;;
             tr_col) { [ -n "$nd" ] && [ "$nd" -gt 0 ] && [ "$nb" -gt 0 ]; } || st=1
@@ -2227,6 +2258,8 @@ if on R; then
     check R.r2d 1 "ARM32 real 2-D, work tree: $sb; a32: identical (upstream neon_transpose8 alignment fault)" \
         bash -c "[ \"\$1\" = \"\$2\" ] && grep -q 'signal 7' '$WORK/res/ra32.r2d.err' && cmp -s '$WORK/res/a32.r2d.txt' '$WORK/res/ra32.r2d.txt'" _ "$sa" "$sb"
     gate_cmp R.x86 "x86-64 default configure of the work tree == b22d839 (+ the double_t fix), every kind but real 2-D" "$WORK/res/x86p.txt" "$WORK/res/x86b.txt" $KIND7
+    st=0; r=$(plans_eval ra32 x86b) || st=1
+    verdict R.plans "${r%% *}" "$st" "e2e/plan_args.c -1 (only the 1-D plans run) on the ARM32 config A and x86-64 default builds of the work tree: calls with the right answer: ${r#* }"
     # the default of ENABLE_NEON outside AArch64 Linux and Android stays OFF, as in b22d839: the ARM32 default configure
     # of the work tree (the toolchain file alone), its x86-64 default build, and its AArch64 configures as an Apple and
     # as a Windows target, where the AArch64 probe is true and only the exclusions keep the default OFF
@@ -2308,6 +2341,18 @@ if on S8; then
     s1=0; r1=$(cmph "$WORK/ref/a32.txt" "$WORK/res/plant_stop.c1d_small.txt" c1d_small 2>&1) || s1=$?
     check S8.halfrun "$nh" "harness built to stop after 28 of the 56 c1d_small runs (exit $hs, END line $(tail -n 1 "$WORK/res/plant_stop.c1d_small.txt" 2> /dev/null | grep -c '^END' || true)): comparison with a32 exits $s1: $r1" \
         bash -c "[ '$hs' = 0 ] && [ $s1 = 1 ]"
+    # the constructor checks against a library without them: b22d839 accepts sizes and ranks it computes wrongly
+    f=$WORK/res/x/plans_e3.txt
+    st=0; ab_done "$f" plan_args || st=1
+    n=$(grep -c ' chk=X$' "$f" 2> /dev/null || true); n1=$(grep ' chk=X$' "$f" 2> /dev/null | grep -vc ' want=null got=plan ' || true)
+    { [ "${n:-0}" -gt 0 ] && [ "$n1" = 0 ]; } || st=1
+    verdict S8.plans "${n:--}" "$st" "e2e/plan_args.c -c (even sizes, nothing executed) on e3, b22d839 without the constructor checks: $(tail -n 1 "$f" 2> /dev/null); plans that must be refused, each seen"
+    # the comparison with the DFT: one NaN in the output of every executed plan of the library under test
+    f=$WORK/res/x/plans_nan.txt
+    st=0; ab_done "$f" plan_args || st=1
+    n=$(grep -c ' res=bad chk=D$' "$f" 2> /dev/null || true)
+    { [ "${n:-0}" -gt 0 ] && [ "$(grep -c ' chk=[^-]' "$f")" = "$n" ] && ! grep -q ' res=ok ' "$f"; } || st=1
+    verdict S8.plans_nan "${n:--}" "$st" "e2e/plan_args.c -p (the first output word of every executed plan made a NaN) on the library under test: $(tail -n 1 "$f" 2> /dev/null); every executed plan fails the comparison with the DFT"
     # a planted numeric error (every output word x (1 + 2^-19) in the error check): every checked run over the bound
     hash_file plant_err c1d_small bluestein
     s1=0; r1=$(cmph --bound "$WORK/res/plant_err.txt" c1d_small bluestein 2>&1) || s1=$?

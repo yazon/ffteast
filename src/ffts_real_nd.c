@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -160,6 +165,13 @@ ffts_init_nd_real(int rank, size_t *Ns, int sign)
     size_t vol = 1;
     size_t bufsize;
     ffts_plan_t *p;
+
+    /* the transforms below are right for rank 2 only: rank 3 and more write past the output buffer, and rank 1 reads
+     * past Ms and Ns. A size of 0 would divide by zero. ffts_init_1d_real checks the last size. */
+    if (rank != 2 || !Ns[0] || !Ns[1]) {
+        LOG("real multi-dimensional FFTs must have rank 2 and sizes greater than 0");
+        return NULL;
+    }
 
     p = (ffts_plan_t*) calloc(1, sizeof(*p));
     if (!p) {
