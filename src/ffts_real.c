@@ -64,36 +64,27 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
 
 #if defined(HAVE_NEON) && defined(__aarch64__)
 /* The AArch64 AdvSIMD form of the generic C loops of ffts_execute_1d_real (the post-processing of the forward
- * transform) and ffts_execute_1d_real_inv (the pre-processing of the inverse transform).
+ * transform) and ffts_execute_1d_real_inv (the pre-processing of the inverse transform), with fused multiply-adds.
  *
- * Every output word keeps the expression of the generic C loop: the same products, the same association and, in each
- * fadd and fsub, the same first and second operand. Under FPCR.DN = 0 an operation on two NaNs returns one of them
- * by operand position, so the operand order is part of the result. Intrinsics cannot keep it: compilers treat
- * vaddq_f32 as a commutative addition and may swap its operands. So each group of four (or two) outputs is one asm
- * block, and its text is the evaluation order. It uses only the caller-saved registers v16-v31, all clobbered.
- *
- * Lanes: the complex outputs i ... i + 3 of n = N/2. b = x[2i] (re, im) and c = x[N - 2i]: the reversed stream, one
- * ld2 of the complex elements n - i - 3 ... n - i, reversed by rev64 (the pairs in each 64-bit half) and ext #8 (the
- * halves). a = A[2i] and w = B[2i]: the generic C reads the tables as A[2i], A[2i + 1], B[2i], B[2i + 1], and ld2
- * splits them the same way.
+ * With b = x[2i] (re, im), c = x[N - 2i], a = A[2i] and w = B[2i] the generic C computes, for i = 0 ... N/2 - 1:
  *   forward: re = ((br*ar - bi*ai) + cr*wr) + ci*wi      im = ((bi*ar + br*ai) + cr*wi) - ci*wr
  *   inverse: re = ((br*ar + bi*ai) + cr*wr) - ci*wi      im = ((bi*ar - br*ai) - cr*wi) - ci*wr
- * The products are v24 = br*ar, v25 = bi*ai, v26 = bi*ar, v27 = br*ai, v28 = cr*wr, v29 = cr*wi, v30 = ci*wi and
- * v31 = ci*wr; re accumulates in v24, im in v26, and the last operation of im writes v25. */
-#define FFTS_REAL_FWD(T) \
-    "fsub  v24." T ", v24." T ", v25." T "\n\t",  /* br*ar - bi*ai */ \
-    "fadd  v24." T ", v24." T ", v28." T "\n\t",  /* (br*ar - bi*ai) + cr*wr */ \
-    "fadd  v24." T ", v24." T ", v30." T "\n\t",  /* ((br*ar - bi*ai) + cr*wr) + ci*wi */ \
-    "fadd  v26." T ", v26." T ", v27." T "\n\t",  /* bi*ar + br*ai */ \
-    "fadd  v26." T ", v26." T ", v29." T "\n\t",  /* (bi*ar + br*ai) + cr*wi */ \
-    "fsub  v25." T ", v26." T ", v31." T "\n\t"   /* ((bi*ar + br*ai) + cr*wi) - ci*wr */
-#define FFTS_REAL_INV(T) \
-    "fadd  v24." T ", v24." T ", v25." T "\n\t",  /* br*ar + bi*ai */ \
-    "fadd  v24." T ", v24." T ", v28." T "\n\t",  /* (br*ar + bi*ai) + cr*wr */ \
-    "fsub  v24." T ", v24." T ", v30." T "\n\t",  /* ((br*ar + bi*ai) + cr*wr) - ci*wi */ \
-    "fsub  v26." T ", v26." T ", v27." T "\n\t",  /* bi*ar - br*ai */ \
-    "fsub  v26." T ", v26." T ", v29." T "\n\t",  /* (bi*ar - br*ai) - cr*wi */ \
-    "fsub  v25." T ", v26." T ", v31." T "\n\t"   /* ((bi*ar - br*ai) - cr*wi) - ci*wr */
+ * Here every word has the same four products with the same signs in the same order, but only the first one, br*ar or
+ * bi*ar, is rounded (fmul). Each of the other three is fused to the sum so far (fmla, fmls: product and sum with one
+ * rounding), one after the other. So the words differ from those of the generic C in the last bits.
+ *
+ * The loop is asm, not intrinsics: its text fixes which product is rounded and the order of the others, so the results
+ * are the same with every compiler. It also fixes the operand order: the sum so far, then the value of x, then the
+ * value of the table. Under FPCR.DN = 0 an operation on several NaNs returns one of them by operand position.
+ *
+ * Lanes: one group is the complex outputs i ... i + 3 of n = N/2; ld2 splits re and im. c is the reversed stream: one
+ * ld2 of the complex elements n - i - 3 ... n - i, reversed by rev64 (the pairs in each 64-bit half) and ext #8 (the
+ * halves). re accumulates in v24, im in v25. Only caller-saved registers, v0-v7 and v16-v31, all of them clobbered. */
+
+/* the operations that depend on the direction, those of the products bi*ai (re), br*ai (im), cr*wi (im) and ci*wi (re):
+ * fmla adds the product, fmls subtracts it; cr*wr (re) is added and ci*wr (im) subtracted in both directions */
+#define FFTS_REAL_FWD "fmls", "fmla", "fmla", "fmla"
+#define FFTS_REAL_INV "fmla", "fmls", "fmls", "fmls"
 /* the rest of the reversal of c, into v18 and v19: four lanes, ext #8 swaps the halves; two lanes, rev64 was all */
 #define FFTS_REAL_REV4 "ext   v18.16b, v28.16b, v28.16b, #8\n\t", "ext   v19.16b, v29.16b, v29.16b, #8\n\t"
 #define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"
@@ -103,42 +94,60 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
  * The two-lane block is a loop of its own (N = 4) and steps nothing. */
 #define FFTS_REAL_POST4 ", #32"
 #define FFTS_REAL_CSTEP4 "sub   %[xc], %[xc], #32\n\t"
-/* one group of lanes of arrangement T (4s or 2s), the pointer steps POST and CSTEP, the additions RE1 ... IM3 of one
+/* one group of lanes of arrangement T (4s or 2s), the pointer steps POST and CSTEP, the operations BIAI ... CIWI of one
  * direction */
-#define FFTS_REAL_BODY(T, POST, CSTEP, REV_RE, REV_IM, RE1, RE2, RE3, IM1, IM2, IM3) \
-    "ld2   {v16." T ", v17." T "}, [%[xb]]" POST "\n\t"   /* b: re, im */ \
-    "ld2   {v20." T ", v21." T "}, [%[pa]]" POST "\n\t"   /* a */ \
-    "ld2   {v18." T ", v19." T "}, [%[xc]]\n\t"   /* c, lanes in ascending order */ \
+#define FFTS_REAL_ONE(T, POST, CSTEP, REV_RE, REV_IM, BIAI, BRAI, CRWI, CIWI) \
+    "ld2   {v16." T ", v17." T "}, [%[xb]]" POST "\n\t"     /* b: re, im */ \
+    "ld2   {v20." T ", v21." T "}, [%[pa]]" POST "\n\t"     /* a */ \
+    "ld2   {v18." T ", v19." T "}, [%[xc]]\n\t"             /* c, lanes in ascending order */ \
     CSTEP \
-    "ld2   {v22." T ", v23." T "}, [%[pb]]" POST "\n\t"   /* w */ \
+    "ld2   {v22." T ", v23." T "}, [%[pb]]" POST "\n\t"     /* w */ \
     "rev64 v28." T ", v18." T "\n\t" \
-    "fmul  v24." T ", v16." T ", v20." T "\n\t"   /* br*ar */ \
-    "fmul  v25." T ", v17." T ", v21." T "\n\t"   /* bi*ai */ \
+    "fmul  v24." T ", v16." T ", v20." T "\n\t"             /* re = br*ar */ \
+    "fmul  v25." T ", v17." T ", v20." T "\n\t"             /* im = bi*ar */ \
     "rev64 v29." T ", v19." T "\n\t" \
-    "fmul  v26." T ", v17." T ", v20." T "\n\t"   /* bi*ar */ \
-    "fmul  v27." T ", v16." T ", v21." T "\n\t"   /* br*ai */ \
     REV_RE \
-    RE1 \
+    BIAI " v24." T ", v17." T ", v21." T "\n\t"             /* re -+ bi*ai */ \
+    BRAI " v25." T ", v16." T ", v21." T "\n\t"             /* im +- br*ai */ \
     REV_IM \
-    IM1 \
-    "fmul  v28." T ", v18." T ", v22." T "\n\t"   /* cr*wr */ \
-    "fmul  v29." T ", v18." T ", v23." T "\n\t"   /* cr*wi */ \
-    RE2 \
-    "fmul  v30." T ", v19." T ", v23." T "\n\t"   /* ci*wi */ \
-    IM2 \
-    "fmul  v31." T ", v19." T ", v22." T "\n\t"   /* ci*wr */ \
-    RE3 \
-    IM3 \
+    "fmla  v24." T ", v18." T ", v22." T "\n\t"             /* re + cr*wr */ \
+    CRWI " v25." T ", v18." T ", v23." T "\n\t"             /* im +- cr*wi */ \
+    CIWI " v24." T ", v19." T ", v23." T "\n\t"             /* re +- ci*wi */ \
+    "fmls  v25." T ", v19." T ", v22." T "\n\t"             /* im - ci*wr */ \
     "st2   {v24." T ", v25." T "}, [%[po]]" POST "\n\t"
-#define FFTS_REAL_BLOCK(...) FFTS_REAL_BODY(__VA_ARGS__)
-#define FFTS_REAL_OPS [xb] "+r" (xb), [xc] "+r" (xc), [pa] "+r" (pa), [pb] "+r" (pb), [po] "+r" (po)
-#define FFTS_REAL_CLOBBERS "memory", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", \
-                           "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31"
+/* two groups of four lanes, i ... i + 3 (left, the registers above) and i + 4 ... i + 7 (right, b in v0 and v1, c in v2
+ * and v3, a in v4 and v5, w in v6 and v7, re in v26, im in v27), interleaved: the additions of a group depend on each
+ * other, those of the two groups do not */
+#define FFTS_REAL_TWO(BIAI, BRAI, CRWI, CIWI) \
+    "ld2   {v16.4s, v17.4s}, [%[xb]], #32\n\t"   "ld2   {v0.4s, v1.4s}, [%[xb]], #32\n\t"      /* b */ \
+    "ld2   {v20.4s, v21.4s}, [%[pa]], #32\n\t"   "ld2   {v4.4s, v5.4s}, [%[pa]], #32\n\t"      /* a */ \
+    "ld2   {v18.4s, v19.4s}, [%[xc]]\n\t"        "sub   %[xc], %[xc], #32\n\t"                 /* c, left */ \
+    "ld2   {v2.4s, v3.4s}, [%[xc]]\n\t"          "sub   %[xc], %[xc], #32\n\t"                 /* c, right */ \
+    "ld2   {v22.4s, v23.4s}, [%[pb]], #32\n\t"   "ld2   {v6.4s, v7.4s}, [%[pb]], #32\n\t"      /* w */ \
+    "rev64 v18.4s, v18.4s\n\t"                   "rev64 v2.4s, v2.4s\n\t"                      /* cr */ \
+    "fmul  v24.4s, v16.4s, v20.4s\n\t"           "fmul  v26.4s, v0.4s, v4.4s\n\t"              /* re = br*ar */ \
+    "fmul  v25.4s, v17.4s, v20.4s\n\t"           "fmul  v27.4s, v1.4s, v4.4s\n\t"              /* im = bi*ar */ \
+    "rev64 v19.4s, v19.4s\n\t"                   "rev64 v3.4s, v3.4s\n\t"                      /* ci */ \
+    "ext   v18.16b, v18.16b, v18.16b, #8\n\t"    "ext   v2.16b, v2.16b, v2.16b, #8\n\t"        /* cr */ \
+    BIAI " v24.4s, v17.4s, v21.4s\n\t"           BIAI " v26.4s, v1.4s, v5.4s\n\t"              /* re -+ bi*ai */ \
+    BRAI " v25.4s, v16.4s, v21.4s\n\t"           BRAI " v27.4s, v0.4s, v5.4s\n\t"              /* im +- br*ai */ \
+    "ext   v19.16b, v19.16b, v19.16b, #8\n\t"    "ext   v3.16b, v3.16b, v3.16b, #8\n\t"        /* ci */ \
+    "fmla  v24.4s, v18.4s, v22.4s\n\t"           "fmla  v26.4s, v2.4s, v6.4s\n\t"              /* re + cr*wr */ \
+    CRWI " v25.4s, v18.4s, v23.4s\n\t"           CRWI " v27.4s, v2.4s, v7.4s\n\t"              /* im +- cr*wi */ \
+    CIWI " v24.4s, v19.4s, v23.4s\n\t"           CIWI " v26.4s, v3.4s, v7.4s\n\t"              /* re +- ci*wi */ \
+    "fmls  v25.4s, v19.4s, v22.4s\n\t"           "fmls  v27.4s, v3.4s, v6.4s\n\t"              /* im - ci*wr */ \
+    "st2   {v24.4s, v25.4s}, [%[po]], #32\n\t"   "st2   {v26.4s, v27.4s}, [%[po]], #32\n\t"
+/* one asm statement of a body: its arguments are expanded first */
+#define FFTS_REAL_ASM(BODY, ...) \
+    __asm__ __volatile__ (BODY(__VA_ARGS__) \
+        : [xb] "+r" (xb), [xc] "+r" (xc), [pa] "+r" (pa), [pb] "+r" (pb), [po] "+r" (po) : \
+        : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \
+          "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31")
 
 /* out[2i], out[2i + 1] for i = 0 ... N/2 - 1, from x[0 ... N + 1], A[0 ... N - 1] and B[0 ... N - 1]; nothing else is
  * read or written. x is buf in the forward transform (buf[N] and buf[N + 1] set to buf[0] and buf[1]) and the
  * user's input, N/2 + 1 complex, in the inverse. N is a power of two >= 4, as ffts_init_1d_real requires: N = 4 is one
- * two-lane block, every other N is N/8 four-lane groups. */
+ * two-lane block, N = 8 one group of four lanes, every other N is N/16 pairs of groups. */
 static void
 ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, int N, int inv)
 {
@@ -149,27 +158,27 @@ ffts_real_loop_a64(float *out, const float *x, const float *A, const float *B, i
         /* the complex outputs 0 and 1, c the elements 1 and 2 */
         xc = x + 2;
         if (!inv) {
-            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_FWD("2s"))
-                                  : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
+            FFTS_REAL_ASM(FFTS_REAL_ONE, "2s", "", "", FFTS_REAL_REV2, FFTS_REAL_FWD);
         } else {
-            __asm__ __volatile__ (FFTS_REAL_BLOCK("2s", "", "", FFTS_REAL_REV2, FFTS_REAL_INV("2s"))
-                                  : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
+            FFTS_REAL_ASM(FFTS_REAL_ONE, "2s", "", "", FFTS_REAL_REV2, FFTS_REAL_INV);
         }
     } else {
-        size_t k = (size_t) (N >> 3);
+        size_t k = (size_t) (N >> 3);       /* groups */
         xc = x + N - 6;
         if (!inv) {
-            do {
-                __asm__ __volatile__ (FFTS_REAL_BLOCK("4s", FFTS_REAL_POST4, FFTS_REAL_CSTEP4, FFTS_REAL_REV4,
-                                                      FFTS_REAL_FWD("4s"))
-                                      : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
-            } while (--k);
+            for (; k >= 2; k -= 2) {
+                FFTS_REAL_ASM(FFTS_REAL_TWO, FFTS_REAL_FWD);
+            }
+            if (k) {
+                FFTS_REAL_ASM(FFTS_REAL_ONE, "4s", FFTS_REAL_POST4, FFTS_REAL_CSTEP4, FFTS_REAL_REV4, FFTS_REAL_FWD);
+            }
         } else {
-            do {
-                __asm__ __volatile__ (FFTS_REAL_BLOCK("4s", FFTS_REAL_POST4, FFTS_REAL_CSTEP4, FFTS_REAL_REV4,
-                                                      FFTS_REAL_INV("4s"))
-                                      : FFTS_REAL_OPS : : FFTS_REAL_CLOBBERS);
-            } while (--k);
+            for (; k >= 2; k -= 2) {
+                FFTS_REAL_ASM(FFTS_REAL_TWO, FFTS_REAL_INV);
+            }
+            if (k) {
+                FFTS_REAL_ASM(FFTS_REAL_ONE, "4s", FFTS_REAL_POST4, FFTS_REAL_CSTEP4, FFTS_REAL_REV4, FFTS_REAL_INV);
+            }
         }
     }
 }
