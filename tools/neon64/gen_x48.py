@@ -34,12 +34,17 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 # SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """gen_x48.py -- A32 -> A64 mapping of the Q-only combine kernels neon_static_x4, neon_static_x8 and
-neon_static_x8_t (src/neon_static.s:817-1224@b22d839), both `.if \\forward` expansions. Every Q operation becomes one
-.4s operation with the same operand order; no callee-saved register, no frame.
+neon_static_x8_t (src/neon_static.s:817-1224@b22d839), both `.if \\forward` expansions. It writes one of two forms:
+  --form fused (the default)  the committed src/neon64_static_x.S. Every twiddle product uses one fused multiply-add;
+                              the results differ from those of the A32 source in the last bits.
+  --form plain                every Q operation becomes one .4s operation with the same operand order, so the results are
+                              those of the A32 source, bit for bit. The gate generates this form and tests it against
+                              the ARM32 build; the fused form is derived from it.
+Neither form uses a callee-saved register or a frame.
 
-Two stages:
+Two stages give the plain form:
   1. The 1:1 lowering of all six functions, in the A32 order, under the register image q0-q7 -> v0-v7,
-     q8-q15 -> v16-v23. It is the final form of x4.
+     q8-q15 -> v16-v23. It is the plain form of x4.
   2. The loop bodies of x8 and x8_t (loop_body):
      a. SSA form: every vector result gets its own number; a body that reads a vector register before it writes it is
         refused, so no vector value crosses an iteration.
@@ -55,10 +60,9 @@ Two stages:
      The prologue, b.ne and the epilogue stay as stage 1 wrote them.
 --one-to-one stops after stage 1: x8 and x8_t in the A32 order with the spills, which the trace mode proves.
 
---form fused writes the fused form (the default, --form plain, is the form of src/neon64_static_x.S). After step b, and
-for x4 as well, every sum of two twiddle products becomes one rounded product and one fused multiply-add (fuse). With
-z = data, w = twiddle and fl = a product rounded by fmul, the product with the REAL part of the data is rounded and the
-one with the imaginary part is fused:
+The fused form has one step more. After step b, and for x4 as well, every sum of two twiddle products becomes one
+rounded product and one fused multiply-add (fuse). With z = data, w = twiddle and fl = a product rounded by fmul, the
+product with the REAL part of the data is rounded and the one with the imaginary part is fused:
      re(z*w)      = fl(zr*wr) - zi*wi     fmul, fmls
      im(z*w)      = fl(zr*wi) + zi*wr     fmul, fmla
      re(z*conj w) = fl(zr*wr) + zi*wi     fmul, fmla
@@ -79,17 +83,17 @@ Outputs (--out DIR):
   counts.md          static counts per kernel and block, executed counts per iteration and per call, histograms
   forms.json         the distinct A32 forms (mnemonic shape) with one representative line each
 The generator then runs the independent symbolic checker (check_x48.py, own A32 and A64 front ends) on the emitted
-file and fails if it reports anything (regeneration is checked for equality and by --check-asm): the final-state mode
-on the six functions and the trace mode on x4; with --one-to-one the trace mode on the six functions; with --form fused
-the final-state mode for the fused form (check_x48.py --form fused) on the six functions.
+file and fails if it reports anything (regeneration is checked for equality and by --check-asm): for the fused form the
+final-state mode with --form fused on the six functions; for the plain form the final-state mode on the six functions
+and the trace mode on x4; with --one-to-one the trace mode on the six functions.
 
 Options:
   --prefix P         symbol prefix (default neon_static, i.e. the upstream names of src/neon.h)
-  --form plain|fused the form to write or to check (default plain); fused excludes --one-to-one
+  --form fused|plain the form to write or to check (default fused, but plain with --one-to-one, which excludes fused)
   --one-to-one       stage 1 only: every function in the A32 order under the register image, the x8 and x8_t spills
                      included
   --order FILE       x8 and x8_t in the order of FILE (A32 lines of the x8 forward body, separated by blanks or
-                     newlines) instead of X8_ORDER (X8_FUSED_ORDER for the fused form)
+                     newlines) instead of X8_FUSED_ORDER (X8_ORDER for the plain form)
 The next two need --one-to-one:
   --split-lists      lower every two-register list through the fallback used when a list spans q7/q8 (v7/v16 are
                      not consecutive mod 32): LDP/STP Q for vld1/vst1, two MOVs to v24/v25 + ST2 for vst2. No list of
@@ -99,10 +103,10 @@ The next two need --one-to-one:
                      FILE must be in the neon64_asm.h form; the checker runs it through <cpp> -E -P -I <include-dir>
   --include-dir DIR  directory of neon64_asm.h and ffts_asm_offsets.h (default: the directory of --src)
   --cpp CMD          the C preprocessor driver (default gcc)
-usage: gen_x48.py --src src/neon_static.s --out DIR [--form plain|fused] [--prefix P] [--order FILE] [--include-dir DIR]
+usage: gen_x48.py --src src/neon_static.s --out DIR [--form fused|plain] [--prefix P] [--order FILE] [--include-dir DIR]
                   [--cpp CMD]
        gen_x48.py --src src/neon_static.s --out DIR --one-to-one [--split-lists] [--image dp5|identity] [...]
-       gen_x48.py --src src/neon_static.s --check-asm FILE [--form plain|fused | --one-to-one] [--prefix P]
+       gen_x48.py --src src/neon_static.s --check-asm FILE [--form fused|plain | --one-to-one] [--prefix P]
                   [--include-dir DIR] [--cpp CMD]
 """
 import argparse, collections, hashlib, json, os, re, sys
@@ -283,7 +287,7 @@ X8_ORDER = (
     1012, 1011, 1010, 1008, 1017, 1013, 1016, 975, 974, 1015, 976, 977, 978, 980, 981, 979, 1019, 1018, 1022, 1021,
     986, 983, 987, 984, 982, 993, 1024, 996, 1001, 1004, 1023, 992, 1025, 1009, 1026, 1029, 1014, 1039, 1037, 1028,
     1032, 1041, 1031, 1047, 1051, 1038, 1045, 1052)
-# The orders of the fused form (--form fused): of x4, as A32 lines of its forward expansion, and of the loop body as above.
+# The orders of the fused form, the committed one: of x4, as A32 lines of its forward expansion, and of the loop body as above.
 # A fused operation has the line of its A32 sum; the line of the product that it fuses is not in the table.
 X4_FUSED_ORDER = (
     837, 841, 840, 844, 842, 846, 850, 848, 849, 847, 845, 855, 857, 856, 854, 860, 861, 858, 859, 863, 862, 865, 871,
@@ -555,15 +559,15 @@ def emit_S(src_text, res, prefix, image, split, src_sha, one_to_one, fused):
               '// operation with the same operand order; no fused arithmetic. AAPCS64: only x0-x8, x12 and v0-v7, v16-v23',
               '// are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.']
     elif fused:
-        S += ['// The fused form (gen_x48.py --form fused), which is not the committed one. With z = data, w = twiddle and',
-              '// fl = a product rounded by fmul, every twiddle product rounds the product with the real part of the data and',
-              '// fuses the one with the imaginary part:',
+        S += ['// The kernels use fused multiply-add. With z = data, w = twiddle and fl = a product rounded by fmul, every',
+              '// twiddle product rounds the product with the real part of the data and fuses the one with the imaginary part:',
               '//   re(z*w)       = fl(zr*wr) - zi*wi   fmul, fmls',
               '//   im(z*w)       = fl(zr*wi) + zi*wr   fmul, fmla',
               '//   re(z*conj w)  = fl(zr*wr) + zi*wi   fmul, fmla',
               '//   -im(z*conj w) = fl(zr*wi) - zi*wr   fmul, fmls; its readers exchange fadd and fsub',
-              '// Every other A32 Q operation is one A64 .4s operation with the same operand order. The results are not',
-              '// bit-identical to those of the A32 code. The instructions follow fixed orders (X4_FUSED_ORDER and',
+              '// Every other A32 Q operation is one A64 .4s operation with the same operand order. The results differ from',
+              '// those of the A32 code in the last bits; the plain form (gen_x48.py --form plain), which the gate generates',
+              '// and tests, gives them bit for bit. The instructions follow fixed orders (X4_FUSED_ORDER and',
               '// X8_FUSED_ORDER of the generator); the two register pairs that x8 and x8_t of the A32 code spill into their',
               '// output rows stay in registers; the vector registers are allocated anew. AAPCS64: only x0-x8, x12 and',
               '// %s are written; x18-x30, SP, v8-v15 and FPCR are never touched, so there is no frame.' % regs_text(
@@ -799,7 +803,8 @@ def main():
     ap.add_argument('--src', required=True)
     ap.add_argument('--out')
     ap.add_argument('--prefix', default='neon_static')
-    ap.add_argument('--form', default='plain', choices=('plain', 'fused'), help='fused: twiddle products with fmla and fmls')
+    ap.add_argument('--form', choices=('fused', 'plain'), help='fused (default): twiddle products with fmla and fmls; '
+                    'plain: the operations of the A32 source (the default with --one-to-one)')
     ap.add_argument('--one-to-one', action='store_true', help='every function in the A32 order, x8/x8_t with the spills')
     ap.add_argument('--order', help='file with the order of the x8 and x8_t loop bodies (default: the table of the form)')
     ap.add_argument('--split-lists', action='store_true')
@@ -808,6 +813,7 @@ def main():
     ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: that of --src)')
     ap.add_argument('--cpp', default='gcc', help='C preprocessor driver of the checker (default gcc)')
     a = ap.parse_args()
+    a.form = a.form or ('plain' if a.one_to_one else 'fused')
     fused = a.form == 'fused'
     if fused and a.one_to_one:
         ap.error('--form fused and --one-to-one exclude each other')
@@ -840,7 +846,7 @@ def main():
     n64 = sum(count_ins(res[k, fw])[1] for k, _, _ in KERNELS for fw in (1, 0))
     print('gen_x48: %d A32 -> %d A64 instructions (6 functions), %d distinct forms, fallback lists: %d, image %s%s%s' % (
         n32, n64, len(forms(res)), len(set(low.fallbacks)), a.image, ', split-lists' if a.split_lists else '',
-        ', form fused' if fused else ''))
+        ', form %s' % a.form))
     if check_form(a, path) and a.image == 'dp5':
         sys.exit('check-asm of the emitted .S failed')
 

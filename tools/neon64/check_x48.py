@@ -33,8 +33,10 @@ preprocessor line other than the #include, a directive inside a function other t
 ...), a statement outside the functions other than .arch armv8-a and .text (so a macro named like a mnemonic), a second
 statement on a line, and a statement of neon64_asm.h other than its two macros and their symbol directives.
 
-The trace mode holds for code that keeps the A32 order of the accesses: the committed x4 kernels, and the form of x8 and
-x8_t that gen_x48.py --one-to-one writes. --kernels names the kernels to check (default all three).
+The trace mode holds for code that keeps the A32 order of the accesses and the A32 operations: x4 in the plain form
+(gen_x48.py --form plain), and all three kernels as gen_x48.py --one-to-one writes them. The committed kernels, which
+are in the fused form, need the final-state mode with --form fused. --kernels names the kernels to check (default all
+three).
 
 Final-state mode (--mode final-state; the trace mode above is the default). It proves that every output word ends with
 the same symbolic expression (the same operations with the same operand order) as in the A32 source, and that the
@@ -63,15 +65,16 @@ and order its accesses differently from the A32 source (for example keep a spill
     rules of the A64 front end above (vocabulary, no write to v8-v15, x18-x30, SP) apply as well. The entry and exit
     segments of a loop kernel must not access memory.
 
-The fused form (--mode final-state --form fused; the default, --form plain, refuses every fused operation). The A64 code
-is compared with what the A32 source computes after one rule: every sum of two twiddle products becomes a product rounded
-by fmul, the one with the REAL part of the data, and the other product fused to it by fmla or fmls. The rule is applied
-here (FusedForm, FUSE_RULE) to the A32 expressions; what is a real part, an imaginary part, data or a twiddle comes from
-the address that the A32 side loaded the word from. im(z*conj w) is computed negated, so its readers must exchange fadd
-and fsub. An fmla or fmls is a node of its own with the accumulator, not a sum of an fmul, so the mode sees which of the
-two products is rounded. It refuses a pair that is not fused, a pair with the other product rounded, fmla for fmls, a
-reader that did not change, and a fused operation anywhere else, also one that no output word depends on. Everything else
-(memory, preconditions, ABI state, the other rules of the front end) is as in the plain form.
+The fused form, which src/neon64_static_x.S has (--mode final-state --form fused; the default, --form plain, refuses every
+fused operation). The A64 code is compared with what the A32 source computes after one rule: every sum of two twiddle
+products becomes a product rounded by fmul, the one with the REAL part of the data, and the other product fused to it by
+fmla or fmls. The rule is applied here (FusedForm, FUSE_RULE) to the A32 expressions; what is a real part, an imaginary
+part, data or a twiddle comes from the address that the A32 side loaded the word from. im(z*conj w) is computed negated,
+so its readers must exchange fadd and fsub. An fmla or fmls is a node of its own with the accumulator, not a sum of an
+fmul, so the mode sees which of the two products is rounded. It refuses a pair that is not fused, a pair with the other
+product rounded, fmla for fmls, a reader that did not change, and a fused operation anywhere else, also one that no
+output word depends on. Everything else (memory, preconditions, ABI state, the other rules of the front end) is as in
+the plain form.
 
 usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--form plain|fused]
                     [--kernels x4,x8,x8_t] [--prefix P] [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
