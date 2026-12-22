@@ -30,7 +30,8 @@
  *              moves it 64 - offset (L0) or offset (L1) bytes away from its PROT_NONE page. Every other byte of each
  *              buffer's mapping (red zones, gaps) is 0xA5 and must stay so.
  *   ABI:       x18-x29 and d8-d15 seeded and checked, SP and FPCR checked; additionally the high halves of v8-v15
- *              and all of v24-v31 must be unchanged (register image: no callee-saved and no extra register).
+ *              must be unchanged, and for x4 all of v24-v31 (register image: no callee-saved register, and x4, which
+ *              keeps the 1:1 image, writes only v0-v7 and v16-v23).
  *              x3-x16 and v0-v31 hold garbage that differs between the two runs (outputs must not depend on it).
  *   FPCR (A64): the default mode (gate stage S4) runs the FP-safe patterns under FPCR = 0 and P2/P6 under FZ|DN (A32
  *              NEON always uses StandardFPCR). The special-value mode s5 (gate stage S5) runs the checks fzdn, dn0 and
@@ -213,8 +214,9 @@ static uint64_t sm;
 static uint64_t r64(void) { sm += 0x9e3779b97f4a7c15ull; uint64_t z = sm; z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
                             z = (z ^ (z >> 27)) * 0x94d049bb133111ebull; return z ^ (z >> 31); }
 static uint64_t fpcr_in;                  /* FPCR at the last kernel call, as the canary trampoline read it */
-/* bit 0-11 x18-x29, 12-19 d8-d15 (low halves), 20 SP, 21 FPCR  [ABI];  22 v8-v15 high halves, 23 v24-v31 [image] */
-static unsigned run_canary(void *fn, const void *a0, const void *a1, const void *a2, uint64_t seed)
+/* bit 0-11 x18-x29, 12-19 d8-d15 (low halves), 20 SP, 21 FPCR  [ABI];  22 v8-v15 high halves, 23 v24-v31 (only with
+ * x4 != 0: x8 and x8_t use them) [image] */
+static unsigned run_canary(void *fn, const void *a0, const void *a1, const void *a2, uint64_t seed, int x4)
 {
     uint64_t st[200];
     sm = seed;
@@ -234,7 +236,7 @@ static unsigned run_canary(void *fn, const void *a0, const void *a1, const void 
         if (st[132 + 2 * k] != st[32 + 2 * k]) bad |= 1u << (12 + k - 8);
         if (st[133 + 2 * k] != st[33 + 2 * k]) bad |= 1u << 22;
     }
-    for (int k = 24; k < 32; k++) if (st[132 + 2 * k] != st[32 + 2 * k] || st[133 + 2 * k] != st[33 + 2 * k]) bad |= 1u << 23;
+    for (int k = 24; x4 && k < 32; k++) if (st[132 + 2 * k] != st[32 + 2 * k] || st[133 + 2 * k] != st[33 + 2 * k]) bad |= 1u << 23;
     if (st[196] != 0) bad |= 1u << 20;
     if (st[197] != st[198]) bad |= 1u << 21;
     return bad;
@@ -387,7 +389,7 @@ int main(int argc, char **argv)
                         memset(rz, 0xa5, RZ);
                         set_fpcr(fpcr);
                         can |= run_canary(KF[k][inv], d[L], k == 0 ? (const void *) w[L] : (const void *) n, k == 0 ? (const void *) 0x5eed : w[L],
-                                          0x10000u * (uint64_t) cfg[k] + 0x1000u * (uint64_t) c + 0x100u * (uint64_t) k + 17u * (uint64_t) L + 1u);
+                                          0x10000u * (uint64_t) cfg[k] + 0x1000u * (uint64_t) c + 0x100u * (uint64_t) k + 17u * (uint64_t) L + 1u, k == 0);
                         fpbad |= fpcr_in != fpcr;
                         set_fpcr(0);
                         for (size_t i = 0; i < nw; i++) if (d[L][i] != o32[i]) { cd++; cb += (size_t) __builtin_popcount(d[L][i] ^ o32[i]); }
@@ -482,7 +484,7 @@ int main(int argc, char **argv)
     size_t T = 0, F = 0, R = 0, Wd = 0, DW = 0, DB = 0;
     for (int k = 0; k < 3; k++) {
         printf("SUMMARY %-4s: %zu configs, %zu kernel runs, %zu words compared with ARM32 (+ ref.c), differing words %zu, "
-               "differing bits %zu, configs with ref.c != ARM32 %zu, ABI/FPCR canary %zu, image (v8-v15 high, v24-v31) %zu, "
+               "differing bits %zu, configs with ref.c != ARM32 %zu, ABI/FPCR canary %zu, image (v8-v15 high, x4 v24-v31) %zu, "
                "red zone/gap/ws %zu, failing configs %zu\n", KN[k], cfg[k], runs[k], words[k], dw[k], db[k], refd[k], abi[k], img[k],
                mem_bad[k], fails[k]);
         T += cfg[k]; F += fails[k]; R += runs[k]; Wd += words[k]; DW += dw[k]; DB += db[k];

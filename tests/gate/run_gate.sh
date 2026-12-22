@@ -30,7 +30,8 @@
 #         e3    AArch64 generic C, -DDISABLE_DYNAMIC_CODE=ON -ffp-contract=off, static, qemu-aarch64 -cpu cortex-a53
 #   S1  the committed kernels src/neon64_static_{e,o,x}.S ("the S1 kernels" below; every later stage uses them):
 #       tools/neon64/regen.sh of the work tree with its default include directory src/ regenerates the three AArch64
-#       kernel sources into the work directory, each checker (check_eo.py for e and o, check_x48.py for x) reports
+#       kernel sources into the work directory, each checker (check_eo.py for e and o; check_x48.py for x: its
+#       final-state mode on the six functions and its trace mode on x4, which keeps the A32 access order) reports
 #       EQUIVALENT, and each source equals its pinned sha256 (REGEN_SHA below); each committed source equals the
 #       regenerated one byte for byte (cmp), and each checker reports EQUIVALENT on the committed source itself
 #       (check_eo.py under exactly EOFS_PRE); check_x48.py in its final-state mode reports the
@@ -49,7 +50,7 @@
 #       op, no system register, no x18; e/o: d8-d15 saved before their first write and reloaded last, SP only -64/+64,
 #       exactly the plan fields of src/ffts_asm_offsets.h they need, the four-leaf vocabulary (FP on .2s and .4s
 #       vectors only, the permutes trn1/trn2/zip1/zip2 and dup .2d, no other arrangement); x: GPRs x0-x8 and x12, V
-#       registers v0-v7 and v16-v23, no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c landing pad
+#       registers v0-v7 and v16-v31 (caller-saved), no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c landing pad
 #       exactly when the object carries the BTI note); the instruction scan of lib.sh on the six objects; each source
 #       selects only ".arch armv8-a" and assembles with -march=armv8-a, so GNU as accepted only Armv8.0-A instructions
 #       (with FP and AdvSIMD). The NEON builds of the S1 kernels, which are the default AArch64 configure (the library
@@ -446,7 +447,7 @@ fpcr|plain|neon_static_x4_f|insert|msr fpcr, xzr|S2 system register access
 x18|plain|neon_static_x4_f|insert|mov x18, x0|S3 x18 operand
 frame|plain|neon_static_x4_f|insert|sub sp, sp, #16|S3 sp operand
 gpr|plain|neon_static_x4_f|insert|mov x9, x0|GPRs written outside x0-x8, x12
-image|plain|neon_static_x4_f|insert|fadd v8.4s, v0.4s, v0.4s|V registers outside v0-v7/v16-v23
+callee_saved|plain|neon_static_x4_f|insert|fadd v8.4s, v0.4s, v0.4s|V registers outside v0-v7/v16-v31
 arrangement|plain|neon_static_x4_f|insert|fadd v0.2s, v0.2s, v0.2s|neon_static_x4_f: arrangements
 inner_bti|bti|neon_static_x4_f|insert|hint #34|mnemonic outside the allowed set: neon_static_x4_f+0x0 bti c
 pad|bti|neon_static_x4_f|head|.global neon_static_x4_f;.hidden neon_static_x4_f;.type neon_static_x4_f, %function;neon_static_x4_f:|no bti c landing pad
@@ -532,13 +533,13 @@ kern_cmp() {
     echo "$n$d"
 }
 # kcheck <kernel source> <e|o|x> <log>: the symbolic checker of the work tree's tools/neon64 on that source
-# (check_eo.py for e and o, under exactly the preconditions EOFS_PRE; check_x48.py for x) against src/neon_static.s,
-# with the include directory src/ of the work tree, as regen.sh runs it; returns 0 if it exits 0 and its first line
-# reports EQUIVALENT
+# (check_eo.py for e and o, under exactly the preconditions EOFS_PRE; xcheck for x) against src/neon_static.s, with
+# the include directory src/ of the work tree, as regen.sh runs it; returns 0 if it exits 0 and its first line reports
+# EQUIVALENT
 kcheck() {
-    local t=$WORK/src/b/tools/neon64 s=$WORK/src/b/src st=0
+    local st=0
     case $2 in
-        x) python3 -I -B "$t/check_x48.py" --src "$s/neon_static.s" --asm "$1" --include-dir "$s" --cpp gcc > "$3" 2>&1 || st=$? ;;
+        x) xcheck "$1" "$3" || st=$? ;;
         *) eocheck "$1" "$2" "$3" || st=$? ;;
     esac
     [ "$st" = 0 ] && head -n 1 "$3" | grep -qE "^check-asm ${1##*/} .*: EQUIVALENT "
@@ -551,6 +552,22 @@ fcheck() {
     python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --mode final-state --src "$s/neon_static.s" --asm "$1" \
         --include-dir "$s" --cpp gcc > "$2" 2>&1 || st=$?
     if [ "$st" = 0 ] && ! head -n 1 "$2" | grep -qF "check-asm ${1##*/} neon_static_{x4,x8,x8_t}_{f,i}: EQUIVALENT in the final state under the preconditions $XFS_PRE ("; then st=1; fi
+    return "$st"
+}
+# xtrace <x kernel source> <log> <kernels>: check_x48.py of the work tree's tools/neon64 in its trace mode (the A32
+# order of the word accesses) on these kernels of that source; returns its exit status
+xtrace() {
+    local s=$WORK/src/b/src
+    python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --mode trace --kernels "$3" --src "$s/neon_static.s" --asm "$1" \
+        --include-dir "$s" --cpp gcc > "$2" 2>&1
+}
+# xcheck <x kernel source> <log>: the symbolic checks of an x source: the final-state mode on the six functions (fcheck)
+# and, if it passes, the trace mode on x4, which keeps the A32 access order (its report in <log>.x4, copied to <log> if
+# it refuses x4); returns the exit status of the last check run
+xcheck() {
+    local st=0
+    fcheck "$1" "$2" || return $?
+    xtrace "$1" "$2.x4" x4 || { st=$?; cp "$2.x4" "$2"; }
     return "$st"
 }
 # eocheck <e or o kernel source> <e|o> <log>: tools/neon64/check_eo.py of the work tree on that source
@@ -1428,10 +1445,11 @@ if on S1; then
     printf '%s\n' "$r" | indent
     n=0
     for f in e o x; do
-        if grep -q "^check-asm neon64_static_$f\.S .*: EQUIVALENT " "$WORK/log/s1_regen.txt" 2> /dev/null &&
+        if grep -q "^check-asm neon64_static_$f\.S .*: EQUIVALENT in the final state " "$WORK/log/s1_regen.txt" 2> /dev/null &&
+           { [ $f != x ] || grep -qF 'check-asm neon64_static_x.S neon_static_{x4}_{f,i}: EQUIVALENT (memory trace' "$WORK/log/s1_regen.txt"; } &&
            grep -qx "neon64_static_$f\.S: OK" <<< "$r"; then n=$((n + 1)); fi
     done
-    check S1.regen "$n" "regen.sh (exit $rc) wrote the e, o and x kernel sources with the include directory src/ of the work tree; $n of 3 are EQUIVALENT by their checker (check_eo.py for e and o, check_x48.py for x) and equal their pinned sha256" \
+    check S1.regen "$n" "regen.sh (exit $rc) wrote the e, o and x kernel sources with the include directory src/ of the work tree; $n of 3 are EQUIVALENT by their checker (check_eo.py for e and o; check_x48.py for x: the final-state mode, and the trace mode on x4) and equal their pinned sha256" \
         bash -c "[ '$rc' = 0 ] && [ $n = 3 ]"
     # committed = regenerated: the committed sources equal the regenerated ones byte for byte, and the checkers report
     # EQUIVALENT on the committed sources themselves
@@ -1442,7 +1460,7 @@ if on S1; then
     for k in e o x; do
         if kcheck "$KSRC/neon64_static_$k.S" "$k" "$WORK/log/s1_check_$k.txt"; then n=$((n + 1)); else d="$d; $k: $(head -n 1 "$WORK/log/s1_check_$k.txt" 2> /dev/null | cut -c1-120)"; fi
     done
-    check S1.committed_check "$n" "the symbolic checkers of tools/neon64 on the committed sources themselves (check_eo.py for e and o, under the preconditions EOFS_PRE; check_x48.py for x; src/neon_static.s, include directory src/): $n of 3 EQUIVALENT${d}" \
+    check S1.committed_check "$n" "the symbolic checkers of tools/neon64 on the committed sources themselves (check_eo.py for e and o, under the preconditions EOFS_PRE; check_x48.py for x, its final-state mode under XFS_PRE and its trace mode on x4; src/neon_static.s, include directory src/): $n of 3 EQUIVALENT${d}" \
         [ "$n" = 3 ]
     # the final-state mode of check_x48.py on the committed x source: every output word ends with the A32 expression
     # and the ABI state is intact, under the preconditions it prints, which must be XFS_PRE
@@ -1565,7 +1583,7 @@ if on S2; then
         if scan_x "$WORK/k/x.$b.o" "$WORK/log/s2_kern_x.$b.txt"; then n=$((n + 1)); else st=1; sed -n '/violation(s)/,$p' "$WORK/log/s2_kern_x.$b.txt" | cut -c1-300 | indent || true; fi
         d="$d; $b: $(grep '^static scan:' "$WORK/log/s2_kern_x.$b.txt" 2> /dev/null || echo 'no result'), $(grep '^ELF:' "$WORK/log/s2_kern_x.$b.txt" 2> /dev/null || true)"
     done
-    verdict S2.kern_x "$n" "$st" "tools/neon64/static_check_x48.py on the x object, without and with branch protection: the closed mnemonic set, no fused op, no system register, no x18-x30 or SP operand (no frame), GPRs written only x0-x8 and x12, V registers only v0-v7 and v16-v23, .4s only, one ret at the end; each symbol FUNC GLOBAL HIDDEN with a size and no other global symbol, bti c first exactly when the BTI note is present${d}"
+    verdict S2.kern_x "$n" "$st" "tools/neon64/static_check_x48.py on the x object, without and with branch protection: the closed mnemonic set, no fused op, no system register, no x18-x30 or SP operand (no frame), GPRs written only x0-x8 and x12, V registers only the caller-saved v0-v7 and v16-v31, .4s only, one ret at the end; each symbol FUNC GLOBAL HIDDEN with a size and no other global symbol, bti c first exactly when the BTI note is present${d}"
     ko=(); for k in e o x; do for b in plain bti; do ko+=("$WORK/k/$k.$b.o"); done; done
     s=0; r=$(s2_scan aarch64-linux-gnu-objdump "${ko[@]}") || s=1; read -r nk fk ck xk <<< "$r"
     check S2.kern_scan "$nk" "the instruction scan of S2 on the six kernel objects: $fk fused multiply-adds, $ck FPCR/FPSR accesses, $xk uses of x18" \
@@ -2783,8 +2801,7 @@ if on S8; then
         [ -n "$nm" ] && [ "$(cat "$MR/$nm.prep" 2> /dev/null)" = ok ] || continue
         s=0
         case $f in
-            x) python3 -I -B "$WORK/src/b/tools/neon64/check_x48.py" --src "$WORK/src/b/src/neon_static.s" --asm "$WORK/m/$nm.S" \
-                   --include-dir "$WORK/src/b/src" --cpp gcc > "$MR/$nm.c.txt" 2>&1 || s=$? ;;
+            x) xcheck "$WORK/m/$nm.S" "$MR/$nm.c.txt" || s=$? ;;
             *) python3 -I -B "$WORK/src/b/tools/neon64/check_eo.py" --src "$WORK/src/b/src/neon_static.s" --func "$f" \
                    --asm "$WORK/m/$nm.S" --include-dir "$WORK/src/b/src" --cpp gcc > "$MR/$nm.c.txt" 2>&1 || s=$? ;;
         esac

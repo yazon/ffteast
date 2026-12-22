@@ -23,8 +23,8 @@ usage:
       lines instead (for re-pinning after a deliberate change; the diff of verdicts.txt is then reviewed).
 
 Stages and their verdicts (no blanks inside a verdict):
-  C    the symbolic checker of S1 (tools/neon64/check_eo.py for e and o, check_x48.py for x):
-       pass | red (findings) | red:simerr (among the findings, an instruction the checker's simulation could not
+  C    the symbolic checker of S1 (tools/neon64/check_eo.py for e and o; check_x48.py for x: its final-state mode on
+       the six functions and, if that passes, its trace mode on x4): pass | red (findings) | red:simerr (among the findings, an instruction the checker's simulation could not
        evaluate: it refuses the source, but by an internal error rather than a semantic difference)
   S2   the static checks of S2 on the mutant object and source: the kernel scan (static_check_eo.py or
        static_check_x48.py), the instruction scan of lib.sh (fused multiply-add, FPCR/FPSR access, x18) and the
@@ -231,7 +231,7 @@ def v_s4(res, name, h):
         return segv(txt) or 'err'
     if h == 'x':
         per = re.findall(r'^SUMMARY (x4|x8|x8_t) *: (\d+) configs, .*, differing words (\d+), differing bits \d+, configs with '
-                         r'ref\.c != ARM32 (\d+), ABI/FPCR canary (\d+), image \(v8-v15 high, v24-v31\) (\d+), red zone/gap/ws '
+                         r'ref\.c != ARM32 (\d+), ABI/FPCR canary (\d+), image \(v8-v15 high, x4 v24-v31\) (\d+), red zone/gap/ws '
                          r'(\d+), failing configs (\d+)$', txt, re.M)
         tot = re.search(r'^SUMMARY xh_x48: base offset 64 B, .*, failing configs (\d+)$', txt, re.M)
         if len(per) != 3 or not tot:

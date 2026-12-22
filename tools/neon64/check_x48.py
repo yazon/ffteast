@@ -28,6 +28,9 @@ ffts_a64_func <name> ... ffts_a64_endfunc <name> pair per function, no own .glob
 own .note.GNU-stack (the macros emit them). The file is then run through <cpp> -E -P -I <include-dir>, and each
 function is walked from `ffts_a64_func <name>` to `ffts_a64_endfunc <name>`. A file in the raw form is a finding.
 
+The trace mode holds for code that keeps the A32 order of the accesses: the committed x4 kernels, and the form of x8 and
+x8_t that gen_x48.py --one-to-one writes. --kernels names the kernels to check (default all three).
+
 Final-state mode (--mode final-state; the trace mode above is the default). It proves that every output word ends with
 the same symbolic expression (the same operations with the same operand order) as in the A32 source, and that the
 final ABI state is intact, for any memory contents, under explicit preconditions. The A64 code may then store, reload
@@ -55,8 +58,8 @@ and order its accesses differently from the A32 source (for example keep a spill
     rules of the A64 front end above (vocabulary, no write to v8-v15, x18-x30, SP) apply as well. The entry and exit
     segments of a loop kernel must not access memory.
 
-usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--prefix P]
-                    [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
+usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--kernels x4,x8,x8_t]
+                    [--prefix P] [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
                     (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default the dir of --src; --image: trace mode)
 """
 import argparse, os, re, shlex, subprocess, sys
@@ -541,11 +544,11 @@ def check(src_path, asm_path, prefix='neon_static', image='dp5', kernels=('x4', 
     return findings
 
 
-def report(f, path, prefix):
+def report(f, path, prefix, kernels=('x4', 'x8', 'x8_t')):
     if not f:
-        print('check-asm %s %s_{x4,x8,x8_t}_{f,i}: EQUIVALENT (memory trace word by word incl. spills and ST2 order, '
+        print('check-asm %s %s_{%s}_{f,i}: EQUIVALENT (memory trace word by word incl. spills and ST2 order, '
               'branch conditions, final Q image and GPRs; loop x1/x2/x3 + induction step; no write to v8-v15/x18-x30/SP; '
-              'closed vocabulary, .4s only; neon64_asm.h form)' % (os.path.basename(path), prefix))
+              'closed vocabulary, .4s only; neon64_asm.h form)' % (os.path.basename(path), prefix, ','.join(kernels)))
     else:
         print('check-asm %s %s: %d finding(s)' % (os.path.basename(path), prefix, len(f)))
         for x in f[:14]:
@@ -971,13 +974,13 @@ def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', '
     return findings, details
 
 
-def report_final(f, details, path, prefix):
+def report_final(f, details, path, prefix, kernels=('x4', 'x8', 'x8_t')):
     if not f:
-        print('check-asm %s %s_{x4,x8,x8_t}_{f,i}: EQUIVALENT in the final state under the preconditions %s (every output '
+        print('check-asm %s %s_{%s}_{f,i}: EQUIVALENT in the final state under the preconditions %s (every output '
               'word: the same expression with the same operations and operand order, the same written words; whole '
               'functions at n = 32, 64, 96 and one iteration j from the induction-proven loop-head state; x19-x30, SP '
               'and the low halves of v8-v15 preserved, no x18; closed vocabulary, .4s only; neon64_asm.h form)' % (
-                  os.path.basename(path), prefix, FS_PRE))
+                  os.path.basename(path), prefix, ','.join(kernels), FS_PRE))
         for d in details:
             print('   ' + d)
     else:
@@ -997,13 +1000,17 @@ def main():
     ap.add_argument('--mode', default='trace', choices=('trace', 'final-state'),
                     help='trace (default): the same word events in the same order; final-state: the same final content '
                          'of every output word and the final ABI state, under the printed preconditions')
+    ap.add_argument('--kernels', default=','.join(KERN), help='the kernels to check, separated by commas (default all)')
     a = ap.parse_args()
+    kernels = tuple(a.kernels.split(','))
+    if len(set(kernels)) != len(kernels) or not set(kernels) <= set(KERN):
+        ap.error('--kernels: expected distinct names of %s' % ', '.join(KERN))
     if a.mode == 'final-state':
-        f, details = check_final(a.src, a.asm, a.prefix, include_dir=a.include_dir, cpp=a.cpp)
-        report_final(f, details, a.asm, a.prefix)
+        f, details = check_final(a.src, a.asm, a.prefix, kernels, include_dir=a.include_dir, cpp=a.cpp)
+        report_final(f, details, a.asm, a.prefix, kernels)
     else:
-        f = check(a.src, a.asm, a.prefix, a.image, include_dir=a.include_dir, cpp=a.cpp)
-        report(f, a.asm, a.prefix)
+        f = check(a.src, a.asm, a.prefix, a.image, kernels, include_dir=a.include_dir, cpp=a.cpp)
+        report(f, a.asm, a.prefix, kernels)
     sys.exit(1 if f else 0)
 
 

@@ -83,9 +83,10 @@ a violation of its own. Exit status: 0 all bit-exact and no violation, 5 otherwi
 
 `kut_port.c` calls the kernels through `g1_canary_call` (`canary64.S`). Before the call, `x3`–`x16` and `v0`–`v31`
 hold garbage and `x18`–`x29` and `d8`–`d15` hold canaries. After it, `x18`–`x29`, `d8`–`d15`, SP and FPCR must be
-unchanged; for x4, x8 and x8_t also the upper halves of `v8`–`v15` and all of `v24`–`v31`, because those kernels write
-only `v0`–`v7` and `v16`–`v23`. The trampoline restores FPCR after every call, so a kernel that changes it is blamed
-for its own calls only. A violation prints a `CANARY:` line with the record and the registers; the totals line
+unchanged; for x4, x8 and x8_t also the upper halves of `v8`–`v15`, because those kernels write no register of
+`v8`–`v15`, and for x4 all of `v24`–`v31`, because x4 writes only `v0`–`v7` and `v16`–`v23` (x8 and x8_t use
+`v16`–`v31`). The trampoline restores FPCR after every call, so a kernel that changes it is blamed for its own calls
+only. A violation prints a `CANARY:` line with the record and the registers; the totals line
 `CANARY port: <n> calls (…), <v> violations (…)` follows. The e and o kernels get a copy of the plan in which the
 fields they must not read point to an inaccessible page. `kut_port.c` also checks at compile time that the plan
 layout of the checker is the one `src/ffts_asm_offsets.h` gives the kernels.

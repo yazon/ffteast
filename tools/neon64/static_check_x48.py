@@ -12,7 +12,7 @@ Per function <prefix>_{x4,x8,x8_t}_{f,i}:
   S2 no msr/mrs (FPCR or any system register: the library never touches FPCR)
   S3 no x18/w18 operand; no x19-x30 / w19-w30 / sp operand at all (x30 only implicitly through ret)
   S4 GPRs written (destinations and post-indexed bases) reported; must be a subset of x0-x8, x12
-  S5 V registers named: must be a subset of v0-v7, v16-v23 (register image: no callee-saved v8-v15, no v24-v31)
+  S5 V registers named: must be a subset of the caller-saved v0-v7, v16-v31 (no callee-saved v8-v15)
   S6 every vector operand is .4s (no .2s/.16b/.2d/.8b, no q/d/s scalar form)
   S7 exactly one ret, at the end; numeric branches only backwards to the function's own loop head
   S8 ELF (neon64_asm.h form): each symbol FUNC GLOBAL HIDDEN with a non-zero size (never exported from a shared
@@ -23,7 +23,7 @@ import argparse, collections, re, subprocess, sys
 
 FUSED = {'fmla', 'fmls', 'fmadd', 'fmsub', 'fnmadd', 'fnmsub', 'fmlal', 'fmlsl', 'fcmla', 'fcadd', 'fnmul'}
 ALLOWED = {'fadd', 'fsub', 'fmul', 'ld1', 'st1', 'st2', 'add', 'mov', 'subs', 'b.ne', 'ret'}
-IMAGE = set(range(0, 8)) | set(range(16, 24))
+CALLER_SAVED = set(range(0, 8)) | set(range(16, 32))
 GPR_OK = {'x%d' % i for i in list(range(0, 9)) + [12]}
 
 
@@ -88,8 +88,8 @@ def main():
                         viol.append('S7 branch target outside the function or forward: ' + tag)
             if set(arr) - {'4s'}:
                 viol.append('S6 %s: arrangements %s' % (name, dict(arr)))
-            if vregs - IMAGE:
-                viol.append('S5 %s: V registers outside v0-v7/v16-v23: %s' % (name, sorted(vregs - IMAGE)))
+            if vregs - CALLER_SAVED:
+                viol.append('S5 %s: V registers outside v0-v7/v16-v31: %s' % (name, sorted(vregs - CALLER_SAVED)))
             if wr - GPR_OK:
                 viol.append('S4 %s: GPRs written outside x0-x8, x12: %s' % (name, sorted(wr - GPR_OK)))
             if hist['ret'] != 1 or ins[-1][1] != 'ret':

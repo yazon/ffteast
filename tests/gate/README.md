@@ -91,7 +91,8 @@ ARM32 config A build, and S8 changes each plan offset in `src/ffts_asm_offsets.h
 
 The AArch64 kernels `src/neon64_static_{e,o,x}.S` are generated files, committed as `tools/neon64/regen.sh` writes
 them. S1 regenerates them into the work directory, where each must be EQUIVALENT by its symbolic checker
-(`check_eo.py` for e and o, `check_x48.py` for x) and equal its pinned sha256; each committed source must then equal its
+(`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode on the six functions and its trace mode on x4,
+which keeps the A32 access order) and equal its pinned sha256; each committed source must then equal its
 regenerated one byte for byte and be EQUIVALENT by its checker itself. Every later stage tests the committed sources (S2, S3, S4 and S5 their objects, S6 and S7 the NEON builds),
 and S8 plants its kernel defects in copies of them. S8 also changes one byte of a copy, in a comment that no checker
 sees, and S1's comparison must find it.
@@ -254,7 +255,8 @@ line or more than one is refused, and a refused mutant fails the gate, so a gene
 a silent pass; a driver control plants both cases. `mutants/mutants.py` applies the edits. The gate assembles each
 mutant and judges it, with S1's comparisons with the pinned and the regenerated sources left out, by
 
-* C, the symbolic checker of S1 (`check_eo.py` for e and o, `check_x48.py` for x);
+* C, the symbolic checker of S1 (`check_eo.py` for e and o; `check_x48.py` for x, in its final-state mode and, for x4,
+  its trace mode);
 * S2, the kernel scan, the instruction scan and the Armv8.0-A vocabulary check;
 * S3, the oracle on `golden_n32-1024` and `golden_big`, with the mutated source's kinds as provider `port` and every
   other kind `ref`;
