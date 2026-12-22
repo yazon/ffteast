@@ -18,14 +18,16 @@ real `src/neon_static.s`. Stage S3 of the gate runs it (`tests/gate/run_gate.sh`
 | `gen_golden.sh` | Builds the reference and runs the generator; see below. |
 | `SHA256SUMS` | The pinned sha256 of the four golden files. No comments, so that `sha256sum --check --strict` reads it. |
 | `g1_model.h`, `g1_model.c` | The composed per-pass model: the NEON schedule of `src/ffts_static.c` (`HAVE_NEON` and `DYNAMIC_DISABLED`), driving a table of kernels. Derived from `src/ffts_static.c`, so it carries that file's notice. |
-| `ref.c`, `ref.h` | The bit-exact C model of `src/neon_static.s` (provider `ref`). Derived from `src/neon_static.s`, so it carries that file's notice; stage S0 pins its sha256. |
+| `ref.c`, `ref.h` | The bit-exact C model of `src/neon_static.s` (provider `ref`). Derived from `src/neon_static.s`, so it carries that file's notice; stage S0 pins its sha256. With `-DREF_FUSED` its x4, x8 and x8_t are the model of the fused form of the x kernels (below). |
+| `g1_rerec.c` | Records the golden files again with provider `ref`: the references of the fused form (below). |
 | `g1_check.c` | The checker (below). |
 | `kut_ref.c` | Provider `ref`: `ref.c`. |
 | `kut_port.c`, `canary64.S` | Provider `port`: the AArch64 kernels, every call through the ABI and FPCR canary. The union harnesses of stage S4 (`../kernels/`) call the kernels through the same canary. |
 | `g1_e2e.c` | Ties the golden files to a whole library: `ffts_init_1d` and `ffts_execute` on every recorded input, compared with the last recorded pass. The gate runs it on the reference e3 (AArch64 generic C). |
 
-Build every C file of the AArch64 side with `-O2 -ffp-contract=off`: a fused multiply-add in `ref.c` or in the
-checker changes results, and the oracle has no tolerance.
+Build every C file of the AArch64 side with `-O2 -ffp-contract=off`: a fused multiply-add that the compiler puts into
+`ref.c` or into the checker changes results, and the oracle has no tolerance. (`-DREF_FUSED` calls `fmaf` explicitly,
+in the places the fused form defines.)
 
 ## The golden files
 
@@ -49,6 +51,21 @@ files. The pin of `golden_n32-1024.g1v` is the hash of the reference copy with w
 equal their pins, 3 a file differs (reference drift: compare nothing), 1 a generator process failed (a write outside a
 call's region, an unwritten leaf word), 2 infrastructure. `--check` runs only the hash check, for files that come from
 elsewhere (a cache). Golden files are never committed.
+
+### The references of the fused form
+
+The fused form of the x kernels (`tools/neon64/README.md`) gives other results than the ARM32 kernels, so no ARM32 run
+can be its reference. Its references are the golden files recorded again with the C model of that form:
+
+    g1_rerec <golden.g1v> <out.g1v>
+
+built from `g1_rerec.c`, `g1v.c`, `g1_model.c`, `kut_ref.c` and `ref.c` with `-DREF_FUSED`, replays every transform of
+a golden file: the same input, the same twiddle tables, the same schedule, every call's kind, offsets and size checked
+against the record, and only the data words after each call replaced by what the model computes. The e and o kernels
+have no fused form, so their records must come out unchanged (else exit 4). The output is an ordinary G1V file, and
+`g1_check` built with `-DREF_FUSED` checks the fused kernels against it in every mode.
+A `g1_rerec` built without `-DREF_FUSED` must write its input back byte for byte. The gate checks that too, so the
+re-recording itself is shown to change nothing else, and pins the sha256 of the re-recorded files.
 
 ## The checker
 
