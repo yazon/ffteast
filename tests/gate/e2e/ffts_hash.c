@@ -43,8 +43,9 @@
  *                kinds are not measured (they are gated by hash equality with their out-of-place kind).
  *     -o <bytes> place in and out (and the re-execute buffer) <bytes> after a 64-byte boundary; a multiple of 4,
  *                0 ... 60 (default 0). The guard words follow the output wherever it starts.
- *     -f 0|fzdn  set the floating-point control register in the harness before the first plan (never in the
- *                library): 0 = IEEE (FZ = DN = 0, round to nearest), fzdn = flush-to-zero and default NaN.
+ *     -f 0|fzdn|rm  set the floating-point control register in the harness before the first plan (never in the
+ *                library): 0 = IEEE (FZ = DN = 0, round to nearest), fzdn = flush-to-zero and default NaN, rm = IEEE
+ *                with RMode = RM (round toward minus infinity).
  *                AArch64 FPCR, AArch32 FPSCR control bits; refused on other architectures. Adds the F check.
  *     -z         canonicalise NaNs before hashing: every NaN word is hashed as 0x7fc00000 (nan= still counts them)
  *     -s         special-value patterns instead of patterns 0-6, printed as s0-s6 (no error mode):
@@ -141,6 +142,7 @@ static uint64_t fp_want;
 #if defined(__aarch64__)
 static uint64_t fp_get(void) { uint64_t v; __asm__ __volatile__("mrs %0, fpcr" : "=r"(v)); return v; }
 static int fp_put(uint64_t v) { __asm__ __volatile__("msr fpcr, %0" : : "r"(v)); return 0; }
+#define FP_RM (1ull << 23)
 #define FP_FZ (1ull << 24)
 #define FP_DN (1ull << 25)
 #define FP_MASK (~0ull)
@@ -155,12 +157,14 @@ static int fp_put(uint64_t v)
     __asm__ __volatile__("vmsr fpscr, %0" : : "r"(w));
     return 0;
 }
+#define FP_RM (1ull << 23)
 #define FP_FZ (1ull << 24)
 #define FP_DN (1ull << 25)
 #define FP_MASK 0x07FFFF00ull
 #else
 static uint64_t fp_get(void) { return 0; }
 static int fp_put(uint64_t v) { (void) v; return -1; }
+#define FP_RM 0
 #define FP_FZ 0
 #define FP_DN 0
 #define FP_MASK 0
@@ -401,7 +405,7 @@ static int want(int argc, char **argv, int first, const char *k)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: ffts_hash [-e] [-o <bytes>] [-f 0|fzdn] [-z] [-s] [kind ...]\n"
+    fprintf(stderr, "usage: ffts_hash [-e] [-o <bytes>] [-f 0|fzdn|rm] [-z] [-s] [kind ...]\n"
                     "kinds: c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip c1d_small_ip bluestein_ip r1d_ip c2d_ip\n");
     return 2;
 }
@@ -427,6 +431,7 @@ int main(int argc, char **argv)
             a++;
             if (!strcmp(argv[a], "0")) fp_want = 0;
             else if (!strcmp(argv[a], "fzdn")) fp_want = FP_FZ | FP_DN;
+            else if (!strcmp(argv[a], "rm")) fp_want = FP_RM;
             else return usage();
             if (fp_put(fp_want)) { fprintf(stderr, "ffts_hash: -f is not supported on this architecture\n"); return 2; }
             if ((fp_get() & FP_MASK) != fp_want) { fprintf(stderr, "ffts_hash: the control register did not take the value\n"); return 2; }

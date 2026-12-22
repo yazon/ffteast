@@ -7,8 +7,9 @@
  * Every transform of the golden file is run through the composed model (g1_model.c, the ffts_static.c schedule) from its
  * recorded input; at every call the metadata must be the recorded ones, and the region before (x4, x8, x8_t) and after
  * the call is written to the new file.
- *   built with -DREF_FUSED (ref.c is then the model of the fused x kernels): the references of the fused form, which the
- *       ARM32 golden vectors cannot be. The leaves are the same in both forms, so e and o must give the recorded words.
+ *   built with -DREF_FUSED (ref.c is then the model of the fused x kernels): the references of the committed kernels,
+ *       which the ARM32 golden vectors cannot be. The leaves are the same in both forms, so e and o must give the
+ *       recorded words.
  *   built without it: the control. The new file must equal the golden file byte for byte.
  * usage: g1_rerec golden.g1v out.g1v
  * Prints "SUMMARY rerec: <t> transforms, <c> calls; as recorded: e a/b  o a/b  x4 a/b  x8 a/b  x8_t a/b; <d> of <w> words

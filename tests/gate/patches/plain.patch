@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025–2026 Wojciech Czaplejewicz
+#
+# Test-only patch for the plain library of the gate (applied to a copy of the work tree, patch -p1 --fuzz=0): the three
+# AArch64 AdvSIMD branches of src/ffts_real.c turned off, so that the real transforms run the generic C loops. With the
+# plain form of the x kernels, which tools/neon64/regen.sh --plain writes, the library then has no fused multiply-add and
+# gives the results of the ARM32 NEON build bit for bit.
+--- a/src/ffts_real.c
++++ b/src/ffts_real.c
+@@ -62,7 +62,7 @@
+ #endif
+ #endif
+
+-#if defined(HAVE_NEON) && defined(__aarch64__)
++#if 0
+ /* The AArch64 AdvSIMD form of the generic C loops of ffts_execute_1d_real (the post-processing of the forward
+  * transform) and ffts_execute_1d_real_inv (the pre-processing of the inverse transform), with fused multiply-adds.
+  *
+@@ -278,7 +278,7 @@
+             : "memory", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15"
+         );
+     }
+-#elif defined(HAVE_NEON) && defined(__aarch64__)
++#elif 0
+     (void) i;
+     ffts_real_loop_a64(out, buf, A, B, N, 0);
+ #elif HAVE_SSE3
+@@ -537,7 +537,7 @@
+             : "memory", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15"
+         );
+     }
+-#elif defined(HAVE_NEON) && defined(__aarch64__)
++#elif 0
+     (void) i;
+     ffts_real_loop_a64(buf, in, A, B, N, 1);
+ #elif HAVE_SSE3
