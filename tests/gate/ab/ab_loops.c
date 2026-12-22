@@ -14,7 +14,9 @@
  *   real  ffts_init_1d_real(N, sign) with the inner complex transform (plans[0]->transform) replaced by a copy, so
  *         ffts_execute applies exactly the post-processing loop of the forward transform (sign -1) or the
  *         pre-processing loop of the inverse (sign +1) to the input.
- *   tr    ffts_transpose(in, out, w, h), a hidden function of the library called directly (link statically), each
+ *   tab   the same with NaNs in the plan's tables, for the loops whose operand order the source fixes, those of the
+ *         library under test and of its C model (the compiler orders the factors of the generic C loops as it likes).
+ *   tr   ffts_transpose(in, out, w, h), a hidden function of the library called directly (link statically), each
  *         output word also checked against its definition out[i*h + j] = in[j*w + i].
  *
  * Build: the plan structure depends on the library's definitions, so compile with the C defines, include directories
@@ -22,7 +24,7 @@
  * CMakeFiles/ffts_static.dir/flags.make):
  *     cc -O2 -ffp-contract=off <C_DEFINES> <C_INCLUDES> <C_FLAGS> ab_loops.c <libffts.a> -lm -static -o ab_loops
  *
- * Usage: ab_loops [-f 0|fzdn|rm]... [real] [tr]     (default: every mode, both parts)
+ * Usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [tr]     (default: every mode, every part)
  *   -f  the FPCR modes, in the order given, as in ab_hash.c: 0 = IEEE, fzdn = flush-to-zero and default NaN, rm =
  *       RMode round towards minus infinity. The harness sets the mode before ffts_init_1d_real and before each
  *       ffts_execute or ffts_transpose and puts FPCR = 0 back after them. The library never sets the FPCR.
@@ -67,6 +69,11 @@
  *             operand position, so every addition of every output word meets two different NaNs in some execution,
  *             and a swap of its operands changes the output.
  *   allpairs  (N <= 64, out of place) every pair of input words a pair of quiet NaNs, one execution each.
+ * The tab corpus: the same N and signs, out of place at placement 0, one line each, hashing 32 executions:
+ *   tables    every real or every imaginary word of A or of B a NaN, and the real or the imaginary words of the input
+ *             in x[0 ... N/2 - 1] or in x[N/2 + 2 ... N + 1], all quiet or all signalling, on a uniform background. So
+ *             each product meets, in some execution, two NaN factors between which its instruction chooses by operand
+ *             position, and an exchange of the factors changes the output under FPCR.DN = 0.
  * The tr corpus: w, h = 1 ... 40 and 15 larger shapes, the four placements, the input words distinct tags.
  *
  * Exit status: 0 the corpus ran (whatever the flags), 2 usage or out of memory, 139 a fault. The last line is
@@ -251,7 +258,8 @@ struct real {
     int N, sign, mx, ip, pl;
     size_t nin, nout, nbuf;                 /* floats: user input, user output, the in-place buffer */
     struct region rin, rout, rbuf, ra, rb;
-    float *x, *y, *in_copy, *A0, *B0;      /* x, y: the user input and output buffers */
+    float *x, *y, *A0, *B0;                 /* x, y: the user input and output buffers; A0, B0: the plan's tables */
+    float *tA, *tB;                         /* what the loops see in A and B: A0 and B0, or with NaNs (tables) */
 };
 
 static void real_map(struct real *r)
@@ -270,8 +278,8 @@ static void real_map(struct real *r)
     region_map(&r->rbuf, nb * 4, end, bgap);
     region_map(&r->ra, (size_t) r->N * 4, end, tgap);
     region_map(&r->rb, (size_t) r->N * 4, end, tgap);
-    memcpy(r->ra.p, r->A0, (size_t) r->N * 4);
-    memcpy(r->rb.p, r->B0, (size_t) r->N * 4);
+    memcpy(r->tA, r->A0, (size_t) r->N * 4);
+    memcpy(r->tB, r->B0, (size_t) r->N * 4);
     r->p->buf = r->rbuf.p; r->p->A = (float *) r->ra.p; r->p->B = (float *) r->rb.p;
 }
 
@@ -292,14 +300,16 @@ static void real_exec(struct real *r, const float *input, struct hash *h, unsign
         region_fill(&r->rin);
     }
     memcpy(r->x, input, r->nin * 4);
+    memcpy(r->ra.p, r->tA, (size_t) r->N * 4);
+    memcpy(r->rb.p, r->tB, (size_t) r->N * 4);
     fpcr_put(mode_bits[r->mx]);
     ffts_execute(r->p, r->x, r->y);
     got = fpcr_get();
     fpcr_put(0);
     if (!region_outside_ok(&r->rout) || !region_outside_ok(&r->rbuf)) *flags |= F_G;
     if (!r->ip && (!region_outside_ok(&r->rin) || memcmp(r->x, input, r->nin * 4))) *flags |= F_I;
-    if (!region_outside_ok(&r->ra) || !region_outside_ok(&r->rb) || memcmp(r->ra.p, r->A0, (size_t) r->N * 4) ||
-        memcmp(r->rb.p, r->B0, (size_t) r->N * 4)) *flags |= F_T;
+    if (!region_outside_ok(&r->ra) || !region_outside_ok(&r->rb) || memcmp(r->ra.p, r->tA, (size_t) r->N * 4) ||
+        memcmp(r->rb.p, r->tB, (size_t) r->N * 4)) *flags |= F_T;
     if (got != mode_bits[r->mx]) *flags |= F_F;
     hash_u32(h, r->y, r->ip ? r->nbuf : r->nout);
     hash_u32(h, r->rbuf.p, (size_t) r->N + 2);
@@ -336,6 +346,17 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
                 input[a] = nan_tag(0x10000u + (uint32_t) a, q != 1, (int) (a & 1));
                 input[b] = nan_tag(0x20000u + (uint32_t) b, q != 2, (int) (b & 1));
             }
+        } else if (!strcmp(pat, "tables")) {
+            int half = k & 1, xw = k >> 1 & 1, tw = k >> 3 & 1, quiet = k < 16, j;
+            float *T = k >> 2 & 1 ? r->tB : r->tA;
+            seed("real-tables", (uint64_t) r->N, (uint64_t) (r->sign + 2), (uint64_t) k);
+            for (i = 0; i < r->nin; i++) input[i] = uni();
+            for (j = 0; 2 * (size_t) j < r->nin; j++)
+                if (half ? j > r->N / 4 : j < r->N / 4)
+                    input[2 * j + xw] = nan_tag(0x40000u + (uint32_t) j, quiet, j & 1);
+            memcpy(r->tA, r->A0, (size_t) r->N * 4);
+            memcpy(r->tB, r->B0, (size_t) r->N * 4);
+            for (j = 0; j < r->N / 2; j++) T[2 * j + tw] = nan_tag(0x50000u + (uint32_t) j, quiet, ~j & 1);
         } else {                            /* allpairs: execution k is the k-th pair (a, b), a < b */
             size_t a = 0, b, kk = (size_t) k;
             for (a = 0; a < r->nin; a++) { size_t c = r->nin - a - 1; if (kk < c) break; kk -= c; }
@@ -352,7 +373,7 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
     print_line(head, &h, tail, flags);
 }
 
-static void real_all(int mx)
+static void real_all(int mx, int tab)
 {
     static const int Ns[] = { 4, 8, 16, 32, 64, 128, 256, 1024, 4096 };
     size_t a;
@@ -385,14 +406,16 @@ static void real_all(int mx)
         inner->transform = stub_copy;
         stub_floats = (size_t) r.N;
         input = malloc(r.nbuf * 4);
-        if (!input) oom();
-        for (r.pl = 0; r.pl < NPLACE; r.pl++) for (r.ip = 0; r.ip <= 1; r.ip++) {
+        r.tA = malloc((size_t) r.N * 4); r.tB = malloc((size_t) r.N * 4);
+        if (!input || !r.tA || !r.tB) oom();
+        if (tab) real_line(&r, "tables", 32, input);
+        else for (r.pl = 0; r.pl < NPLACE; r.pl++) for (r.ip = 0; r.ip <= 1; r.ip++) {
             for (px = 0; px < NPAT; px++) real_line(&r, pat_names[px], 1, input);
             real_line(&r, "groups", 18, input);
             if (r.N <= 64 && !r.ip) real_line(&r, "allpairs", (int) (r.nin * (r.nin - 1) / 2), input);
         }
         fflush(stdout);
-        free(input);
+        free(input); free(r.tA); free(r.tB);
         inner->transform = inner_transform; r.p->buf = buf0;
         ffts_free(r.p);
     }
@@ -455,13 +478,13 @@ static void tr_all(int mx)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: ab_loops [-f 0|fzdn|rm]... [real] [tr]\n");
+    fprintf(stderr, "usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [tr]\n");
     return 2;
 }
 
 int main(int argc, char **argv)
 {
-    int a, m, nmodes = 0, mode_list[8], want_real = 0, want_tr = 0;
+    int a, m, nmodes = 0, mode_list[8], want_real = 0, want_tab = 0, want_tr = 0;
     struct sigaction sa;
     for (a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "-f")) {
@@ -471,11 +494,12 @@ int main(int argc, char **argv)
             mode_list[nmodes++] = m;
             a++;
         } else if (!strcmp(argv[a], "real")) want_real = 1;
+        else if (!strcmp(argv[a], "tab")) want_tab = 1;
         else if (!strcmp(argv[a], "tr")) want_tr = 1;
         else return usage();
     }
     if (!nmodes) { nmodes = 3; mode_list[0] = 0; mode_list[1] = 1; mode_list[2] = 2; }
-    if (!want_real && !want_tr) want_real = want_tr = 1;
+    if (!want_real && !want_tab && !want_tr) want_real = want_tab = want_tr = 1;
     PG = (size_t) sysconf(_SC_PAGESIZE);
     memset(fill_page, FILL, sizeof fill_page);
     memset(&sa, 0, sizeof sa);
@@ -484,7 +508,8 @@ int main(int argc, char **argv)
     sigaction(SIGBUS, &sa, NULL);
     fpcr_put(0);
     for (m = 0; m < nmodes; m++) {
-        if (want_real) real_all(mode_list[m]);
+        if (want_real) real_all(mode_list[m], 0);
+        if (want_tab) real_all(mode_list[m], 1);
         if (want_tr) tr_all(mode_list[m]);
     }
     printf("END ab_loops lines=%ld flagged=%ld\n", nlines, nflagged);
