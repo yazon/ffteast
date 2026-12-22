@@ -53,7 +53,9 @@ S2.kern_armv80  3     kernel sources that select only .arch armv8-a and assemble
 S2.plain.kern   3     plain x objects scanned by static_check_x48.py --form plain (without and with branch protection, the one CMake built)
 S2.plain.fused  25    objects without a fused multiply-add and an FPCR/FPSR access: the plain x kernels and libffts.a and libffts.so of the plain and the scaffold library
 S2.plain.armv80 1     the plain source selects .arch armv8-a and assembles for it
-S2.model.fused  2     objects of the C model's libffts.a with fused multiply-adds: ref.c (the x kernels) and ffts_real.c (the real loops), no other
+S2.model.fused  2     objects of the C model's libffts.a with fused multiply-adds: ref.c (the x kernels) and ffts_real.c (the real loops, one operation), no other
+S2.model.real_c 2     libraries whose real loops are C (the model: one scalar fused operation in ffts_real.c.o; plain: none) and whose preprocessed source does not contain the AdvSIMD loop
+S2.inline_asm   7     asm statements of the library under test (ffts_real.c 6, ffts_transpose.c 1) whose written registers are all clobbers and none of v8-v15, x18 or sp, with "memory" and read-write operands
 S2.neon_default 5     default AArch64 configures (glibc, NDK API 21 and 37, the two BTI builds) that build the NEON library of the committed kernels: no -DENABLE_NEON given, ENABLE_NEON ON, HAVE_NEON, the default FFTS_A64_NEON_SOURCES (no override), kernel objects compiled from src/
 S2.neon_nm      30    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the committed kernels (glibc, NDK API 21 and 37; 10 each), no ref.c or scaffold symbol
 S2.neon_kern    12    kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 21 and 37 clang, the BTI build; e, o, x) clean by the kernel scans
@@ -220,6 +222,11 @@ AB.real_fpcr0   1048  loop harness lines of the real loops of the library under 
 AB.real_fzdn    1048  the same under FPCR = FZ|DN
 AB.real_rm      1048  the same under RMode = RM
 AB.real_ndk_fpcr0 1048 the same under FPCR = 0 from the NDK API 37 builds
+AB.real_tables  18    the same under FPCR = 0 with NaNs in the plan's tables (N = 4...4096, both directions)
+AB.real_ndk_tables 18 the same from the NDK API 37 builds
+AB.model_unfused 1048 loop harness lines (FPCR = FZ|DN) of the real loops of the C model compiled with every product rounded before it is added: byte-identical to the plain library, whose loops are the generic C ones
+AB.cplant_order_fwd 172 loop harness lines that differ from the plain library with two products of a sum exchanged in that form of the model: forward transforms of every N but 4, no inverse one
+AB.cplant_order_inv 184 the same for the inverse loop: inverse transforms of every N but 4, no forward one
 AB.loops_tr_self 25840 transposes of the loop harness equal to their definition, input and surrounding bytes unchanged (6460 lines in each of base, the library under test, and their NDK builds)
 AB.cplant_null  1048  loop harness lines of the real loops (FPCR = 0) on the library under test with ffts_real.c.o compiled again from an unchanged copy (the same .text): equal to the C model
 AB.cplant_round 648   loop harness lines of the real loops that differ from the C model, for exactly N >= 16, with the wrong product of one sum rounded in the pair of groups
@@ -227,6 +234,7 @@ AB.cplant_unfused 540 the same with one product of the pair rounded before it is
 AB.cplant_sign  784   the same with fmls for fmla in the pair
 AB.cplant_group 800   the same with an operand of the right group of the pair taken from the left one
 AB.cplant_nan   248   the same with the factors of one fmls of the pair swapped: only the sign of a NaN differs
+AB.cplant_factors 14  the lines of AB.real_tables that differ, for exactly N >= 16, with the factors of one fmla of the pair swapped: only the choice between two NaNs differs
 AB.cplant_cstep 688   loop harness lines that differ for exactly N >= 32 with the pointer of c stepped once per pair instead of twice
 AB.cplant_block8 120  loop harness lines that differ for exactly N = 8 with a defect of the single group of four lanes
 AB.cplant_block4 112  loop harness lines that differ for exactly N = 4 with a defect of the two-lane block
@@ -259,6 +267,8 @@ S8.default_elf  2     CMakeLists.txt without the Apple and Windows exclusions of
 S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning) in the logs of the default builds (glibc, NDK API 37)
+S8.model.real_c 6     numbers of S2.model.real_c over their pins without patches/plain.patch, so with the AdvSIMD loop: three of the model, three of the plain library
+S8.inline_asm   11    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: ten planted defects of its inline assembly (v8, v8 declared, v0-v7 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a missing statement) red, the unchanged copy clean
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)

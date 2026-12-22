@@ -62,11 +62,12 @@
 #       stub kernel source that includes src/neon64_asm.h carries the GNU property note (BTI, PAC) and a BTI landing pad
 #       only when GCC or the NDK's clang builds it with -mbranch-protection=standard. The kernels of S1, assembled
 #       without and with -mbranch-protection=standard: tools/neon64/static_check_eo.py and static_check_x48.py (no fused
-#       op in e and o, the pinned number of fmla and fmls in each x function; no system register, no x18; e/o: d8-d15 saved before their first write and reloaded last, SP only -64/+64,
-#       exactly the plan fields of src/ffts_asm_offsets.h they need, the four-leaf vocabulary (FP on .2s and .4s
-#       vectors only, the permutes trn1/trn2/zip1/zip2 and dup .2d, no other arrangement); x: GPRs x0-x8 and x12, V
-#       registers v0-v7 and v16-v23 (x4) or v16-v31 (x8, x8_t), no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c
-#       landing pad exactly when the object carries the BTI note); the instruction scan of lib.sh on the six objects; each source
+#       op in e and o, the pinned number of fmla and fmls in each x function; no system register, no x18; e/o: d8-d15
+#       saved before their first write and reloaded last, SP only -64/+64, exactly the plan fields of
+#       src/ffts_asm_offsets.h they need, the four-leaf vocabulary (FP on .2s and .4s vectors only, the permutes
+#       trn1/trn2/zip1/zip2 and dup .2d, no other arrangement); x: GPRs x0-x8 and x12, V registers v0-v7 and v16-v23
+#       (x4) or v16-v31 (x8, x8_t), no frame, .4s only; both: every symbol FUNC GLOBAL HIDDEN, a bti c landing pad
+#       exactly when the object carries the BTI note); the instruction scan of lib.sh on the six objects; each source
 #       selects only ".arch armv8-a" and assembles with -march=armv8-a, so GNU as accepted only Armv8.0-A instructions
 #       (with FP and AdvSIMD). The NEON builds of the S1 kernels, which are the default AArch64 configure (the library
 #       under test of S6, the default NDK builds of S7; full tier also the BTI builds): each was configured without
@@ -75,12 +76,18 @@
 #       neon64_static_{e,o,x}.S.o and nothing of oracle/ref.c or the scaffold; the two kernel scans on the kernel
 #       objects CMake built (GCC, the NDK's clang), and their .text without branch protection equal to the S1 pins; the
 #       instruction scan, with the exact number of fused multiply-adds in the x object (FUSED_OPS) and in that of
-#       src/ffts_real.c (FUSED_REAL) and none in any other; the warning sets; every shared library of a NEON build exports exactly the API, and
-#       libffts.so and ffts_test have a non-executable stack. Full tier: the guards stop the build: the AArch64
-#       configure with each refused floating-point flag (CMake FATAL_ERROR), and the #error of ffts.c under
-#       -ffast-math, under -fno-signed-zeros and without DYNAMIC_DISABLED. plain: the static scan of the plain x object
-#       with the rules of that form, no fused operation in the plain and the scaffold library, the Armv8.0-A
-#       vocabulary; the model's library has fused operations in its two fused parts and nowhere else
+#       src/ffts_real.c (FUSED_REAL) and none in any other; the warning sets; every shared library of a NEON build
+#       exports exactly the API, and libffts.so and ffts_test have a non-executable stack. The inline assembly of the
+#       library under test (elf/inline_asm.py on every C source of its libffts.a, preprocessed with its flags): each
+#       register that an asm statement writes is in its clobber list, none is v8-v15, x18 or sp, "memory" is there, a
+#       written operand is read-write; the number of statements and of their fmla and fmls is pinned (ASM_STMTS). Full
+#       tier: the guards stop the build: the AArch64 configure with each refused floating-point flag (CMake
+#       FATAL_ERROR), and the #error of ffts.c under -ffast-math, under -fno-signed-zeros and without DYNAMIC_DISABLED.
+#       plain: the static scan of the plain x object with the rules of that form, no fused operation in the plain and
+#       the scaffold library, the Armv8.0-A vocabulary. model: fused operations in the two fused parts of the library
+#       and nowhere else; the real loops of the model and of plain are C (REAL_LOOP_C): in ffts_real.c.o the pinned
+#       number of fused operations (model 1, plain 0) and no vector one, and in the preprocessed source no trace of the
+#       AdvSIMD loop
 #   S3  the per-pass kernel oracle (oracle/): oracle/gen_golden.sh regenerates the golden vectors from b22d839 on ARM32
 #       and they must equal oracle/SHA256SUMS (else exit 3; nothing is compared). plain: g1_check, with the committed e
 #       and o and the plain x kernels as provider "port" and every port call through the ABI and FPCR canary
@@ -94,28 +101,27 @@
 #       pristine ARM32 kernels under qemu-arm with 64-byte aligned buffers on the harness's test data (real plans of
 #       a32, synthetic e plans with i1 = 0 and with i0 != i1, the parity grid of e and o: every (i0, i1) in
 #       {1..5} x {0..4} on a synthetic plan of N = 16*(i0 + 1 + 2*i1) whose offsets[] permute the output blocks,
-#       poisoned unused plan fields, eo_ws and oe_ws with
-#       different contents, eight input patterns, three or four twiddle sets) and writes the plan data and every
-#       output word; a checker with the committed e or o or the plain x kernels runs each configuration in two memory layouts (every buffer flush
-#       against a PROT_NONE page after it, then before it), through the ABI and FPCR canary (canary64.S), at base
-#       offsets 64, 16 and 4 bytes of in/out (data for x), and compares every word with the ARM32 output and with
-#       oracle/ref.c: 0 differing bits, canary clean, no fault and no byte changed outside the buffers (red zones,
-#       gaps, guard pages), no output word left unwritten, inputs, twiddles and plan copy unchanged, in every
-#       configuration; the configuration counts are pinned. Full tier: N, n = 2^5...2^18 (o 1536, e 1744, x 5824
-#       configurations per offset); quick tier: N, n <= 2^13 (o 1440, e 1504, x 5248); the grid in both. kern: the x
-#       checker built with -DREF_FUSED and the committed x kernels, on the same dump and at the same offsets, with the
-#       words of the fused model in the place of the ARM32 output; the two must differ in some configurations of each
-#       kernel
-#   S5  special values (full tier). The kernels (kern as in S4): each union harness of S4 in its special-value mode (s5), at base offset
-#       64 B, on the S4 dump: the special-value patterns (subnormals, +-0, +-Inf, quiet and signalling NaNs with
-#       payloads, tiny and huge values) under FPCR = FZ|DN bit-identical to the ARM32 dump and to oracle/ref.c under
-#       FZ|DN; the same patterns under FPCR = 0 identical to oracle/ref.c under FPCR = 0 after NaN canonicalisation
-#       (every NaN becomes one pattern; ref.c may choose other NaN payloads), with nothing else differing and the two
-#       layouts bit-identical; the FP-safe patterns P4, P5 and P7 under RMode = RM bit-identical to oracle/ref.c under
-#       RM; in every check two layouts, the canary clean, nothing outside the buffers changed, the FPCR the harness set
-#       in force at each kernel call and after each ref.c call; under FPCR = 0 and RM some words differ from ARM32 (the
-#       mode took effect). End to end: the harness's special-value patterns (-s) on the generic C build
-#       (-DENABLE_NEON=OFF) and on e3 give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean;
+#       poisoned unused plan fields, eo_ws and oe_ws with different contents, eight input patterns, three or four
+#       twiddle sets) and writes the plan data and every output word; a checker with the committed e or o or the plain x
+#       kernels runs each configuration in two memory layouts (every buffer flush against a PROT_NONE page after it,
+#       then before it), through the ABI and FPCR canary (canary64.S), at base offsets 64, 16 and 4 bytes of in/out
+#       (data for x), and compares every word with the ARM32 output and with oracle/ref.c: 0 differing bits, canary
+#       clean, no fault and no byte changed outside the buffers (red zones, gaps, guard pages), no output word left
+#       unwritten, inputs, twiddles and plan copy unchanged, in every configuration; the configuration counts are
+#       pinned. Full tier: N, n = 2^5...2^18 (o 1536, e 1744, x 5824 configurations per offset); quick tier: N, n <= 2^13
+#       (o 1440, e 1504, x 5248); the grid in both. kern: the x checker built with -DREF_FUSED and the committed x
+#       kernels, on the same dump and at the same offsets, with the words of the fused model in the place of the ARM32
+#       output; the two must differ in some configurations of each kernel
+#   S5  special values (full tier). The kernels (kern as in S4): each union harness of S4 in its special-value mode
+#       (s5), at base offset 64 B, on the S4 dump: the special-value patterns (subnormals, +-0, +-Inf, quiet and
+#       signalling NaNs with payloads, tiny and huge values) under FPCR = FZ|DN bit-identical to the ARM32 dump and to
+#       oracle/ref.c under FZ|DN; the same patterns under FPCR = 0 identical to oracle/ref.c under FPCR = 0 after NaN
+#       canonicalisation (every NaN becomes one pattern; ref.c may choose other NaN payloads), with nothing else
+#       differing and the two layouts bit-identical; the FP-safe patterns P4, P5 and P7 under RMode = RM bit-identical
+#       to oracle/ref.c under RM; in every check two layouts, the canary clean, nothing outside the buffers changed, the
+#       FPCR the harness set in force at each kernel call and after each ref.c call; under FPCR = 0 and RM some words
+#       differ from ARM32 (the mode took effect). End to end: the harness's special-value patterns (-s) on the generic C
+#       build (-DENABLE_NEON=OFF) and on e3 give identical hash files, under FPCR = 0 and under FZ|DN (-f), every run clean;
 #       the same for plain against e3z (e3 with the zero signs of the assembly kernels) and for kern, the library under
 #       test, against the model, NaNs canonicalised under FPCR = 0; kern equals the model under RMode = RM too, with
 #       the ordinary patterns
@@ -170,20 +176,22 @@
 #       harness ab/ab_loops.c, built with each library's definitions and flags, isolates the real 1-D pre- and
 #       post-processing loops (the inner transform replaced by a copy; the powers of two N = 4...4096, N = 4 being the
 #       two-lane block, both directions, in place and out of place, ordinary patterns and NaN-pair sweeps over every
-#       pair of inputs of each output word) and the transposes (w,
-#       h = 1...40 and larger shapes, checked word by word against their definition), every buffer next to a
-#       PROT_NONE page, so an over-read faults: no line flagged, under FPCR = 0, FZ|DN and RM (glibc; the transposes
-#       FPCR = 0) and FPCR = 0 (NDK), and byte-identical, NaN payloads included: the real loops of the library under
-#       test to those of the model, the real loops of plain and the transposes of the library under test to those of
-#       base; every transpose equal to its definition in base and in the library under test, both compilers. Its
-#       self-test: copies of src/ffts_real.c and src/ffts_transpose.c with exact lines replaced (ABL_PLANTS), compiled
-#       with the flags of the library under test into a copy of its libffts.a: each unchanged copy (the library's own
-#       object) gives the lines of the model or of base; eight defects of the fused real loops (the wrong product
-#       rounded, a product not fused, fmls for fmla, an operand of the other group, the pointer of c stepped once
-#       instead of twice, one defect in the block of N = 8 alone and one in that of N = 4 alone, and swapped factors
-#       that change only the sign of a NaN) differ from the model at exactly their sizes N; the odd last column skipped
-#       in the last h mod 8 rows and a zip2 result stored for a zip1 result differ in the transposes and fail their
-#       definition check
+#       pair of inputs of each output word) and the transposes (w, h = 1...40 and larger shapes, checked word by word
+#       against their definition), every buffer next to a PROT_NONE page, so an over-read faults: no line flagged, under
+#       FPCR = 0, FZ|DN and RM (glibc; the transposes FPCR = 0) and FPCR = 0 (NDK), and byte-identical, NaN payloads
+#       included: the real loops of the library under test to those of the model, under FPCR = 0 also with NaNs in the
+#       plan's tables, the real loops of plain and the transposes of the library under test to those of base; every
+#       transpose equal to its definition in base and in the library under test, both compilers. The real loops of the
+#       model compiled with each product rounded before it is added (-DMODEL_UNFUSED) equal those of plain, the generic
+#       C ones, under FZ|DN; with two products of a sum exchanged (ABU_PLANTS) they do not. Its self-test: copies of
+#       src/ffts_real.c and src/ffts_transpose.c with exact lines replaced (ABL_PLANTS), compiled with the flags of the
+#       library under test into a copy of its libffts.a: each unchanged copy (the library's own object) gives the lines
+#       of the model or of base; nine defects of the fused real loops (the wrong product rounded, a product not fused,
+#       fmls for fmla, an operand of the other group, the pointer of c stepped once instead of twice, one defect in the
+#       block of N = 8 alone and one in that of N = 4 alone, and swapped factors, in an fmls, where only the sign of a
+#       NaN changes, and in an fmla, where only NaNs in the tables show it) differ from the model at exactly their
+#       sizes N; the odd last column skipped in the last h mod 8 rows and a zip2 result stored for a zip1 result differ
+#       in the transposes and fail their definition check
 #   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
 #       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
 #       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
@@ -268,8 +276,12 @@
 #       the checks of each form refuse the other; a changed byte in the plain source and in a re-recorded reference;
 #       each form fails on the other's references; a model that is not fused, which only the count of differences to
 #       ARM32 shows; the mutant round01 in the library under test breaks the identities of e2e/symmetry.c and differs
-#       from the model; full tier: the two controls of the special-value mode. The defects of the fused real loops are
-#       in AB
+#       from the model; full tier: the two controls of the special-value mode. The fused real loops: the model and the
+#       plain library built without patches/plain.patch, so with the AdvSIMD loop, fail each number of S2; defects of
+#       the inline assembly of src/ffts_real.c (ASM_PLANTS: v8 used, undeclared and declared, v0-v7 or "memory" missing
+#       from the clobbers, a pointer that is only an input, x18 or sp written, a register read before it is written, an
+#       instruction outside the vocabulary, a statement missing) are refused by elf/inline_asm.py. The defects of their
+#       results are in AB
 #   RT release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test (NEON) and the generic C build (-DENABLE_NEON=OFF) built with GCC 14 for AArch64
 #       (-ffp-contract=off, the fused instructions of S2 in the former and none in the latter), each with its end to end
@@ -449,6 +461,16 @@ ONE_SHA=8aeeaeeb3b1f4adc701e1a3fb024b88bcbd5096912b61b64213f0e69e1ecd922
 FUSED_FN="x4_f:2 x4_i:2 x8_f:6 x8_i:6 x8_t_f:6 x8_t_i:6"
 FUSED_OPS=56
 FUSED_REAL=48
+# the fused operations of the model in its object of src/ffts_real.c: the fmaf of patches/model.patch, which GCC
+# compiles into one scalar fmadd of a function of its own; and what lib.sh real_loop_c must say about the model and the
+# plain library, whose real loops are generic C (S2): "<build>|<tree>|<fused operations> <vector ones> <lines of the
+# source that name the AdvSIMD loop>"
+FUSED_MODEL=1
+REAL_LOOP_C="nmodel|model|$FUSED_MODEL 0 0
+nplain|plain|0 0 0"
+# the inline assembly of the library under test (S2, elf/inline_asm.py), "<source>:<asm statements>:<fmla and fmls>" of
+# every source of libffts.a that has any
+ASM_STMTS="ffts_real.c:6:$FUSED_REAL ffts_transpose.c:1:0"
 # the .text of the three kernel objects and of the plain x kernels (px): size in bytes and sha256 of "objcopy -O binary
 # -j .text" of the source assembled by aarch64-linux-gnu-gcc -c without branch protection
 TEXT_SHA="5720 51d31f3780ca2deb2ada822029c3b90690976535d517a6a22bfb59b39670a59d e
@@ -534,6 +556,22 @@ arrangement|plain|neon_static_x4_f|insert|fadd v0.2s, v0.2s, v0.2s|neon_static_x
 inner_bti|bti|neon_static_x4_f|insert|hint #34|mnemonic outside the allowed set: neon_static_x4_f+0x0 bti c
 pad|bti|neon_static_x4_f|head|.global neon_static_x4_f;.hidden neon_static_x4_f;.type neon_static_x4_f, %function;neon_static_x4_f:|no bti c landing pad
 hidden|bti|neon_static_x4_f|head|.global neon_static_x4_f;.type neon_static_x4_f, %function;neon_static_x4_f:;hint #34|neon_static_x4_f: not a FUNC GLOBAL HIDDEN"
+# planted defects of the inline assembly of src/ffts_real.c (S8), one line each: <name>|<what elf/inline_asm.py must
+# print>{|<line>|<replacement>}..., exact lines of a copy of the source, each of which must occur once. v8: the pair of
+# groups keeps one of its values in v8, otherwise right, so no result changes and only the caller's v8 is lost;
+# v8_declared: the same with v8 in the clobber list; input: the pointer of c an input operand; stale: v28 used without
+# its load; lost: one of the six statements missing, which only the pinned number of statements shows. null: no change
+ASM_PLANTS='null|0 finding(s)
+v8|: v8 is written|    "ext   v19.16b, v19.16b, v19.16b, #8\n\t"    "ext   v3.16b, v3.16b, v3.16b, #8\n\t"        /* ci */ \|    "ext   v8.16b, v19.16b, v19.16b, #8\n\t"     "ext   v3.16b, v3.16b, v3.16b, #8\n\t" \|    CIWI " v24.4s, v19.4s, v23.4s\n\t"           CIWI " v26.4s, v3.4s, v7.4s\n\t"              /* re +- ci*wi */ \|    CIWI " v24.4s, v8.4s, v23.4s\n\t"            CIWI " v26.4s, v3.4s, v7.4s\n\t" \|    "fmls  v25.4s, v19.4s, v22.4s\n\t"           "fmls  v27.4s, v3.4s, v6.4s\n\t"              /* im - ci*wr */ \|    "fmls  v25.4s, v8.4s, v22.4s\n\t"            "fmls  v27.4s, v3.4s, v6.4s\n\t" \
+v8_declared|: v8 is written|    "ext   v19.16b, v19.16b, v19.16b, #8\n\t"    "ext   v3.16b, v3.16b, v3.16b, #8\n\t"        /* ci */ \|    "ext   v8.16b, v19.16b, v19.16b, #8\n\t"     "ext   v3.16b, v3.16b, v3.16b, #8\n\t" \|          "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31")|          "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v8")
+clobbers|: v0 is written and not in the clobber list|        : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \|        : "memory", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \
+memory|: "memory" is not in the clobber list|        : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \|        : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \
+input|: %[xc] is written and its constraint is "r", not "+r"|        : [xb] "+r" (xb), [xc] "+r" (xc), [pa] "+r" (pa), [pb] "+r" (pb), [po] "+r" (po) : \|        : [xb] "+r" (xb), [pa] "+r" (pa), [pb] "+r" (pb), [po] "+r" (po) : [xc] "r" (xc) \
+x18|: x18 is written|#define FFTS_REAL_CSTEP4 "sub   %[xc], %[xc], #32\n\t"|#define FFTS_REAL_CSTEP4 "sub   x18, %[xc], #32\n\t"
+sp|: sp is written|#define FFTS_REAL_CSTEP4 "sub   %[xc], %[xc], #32\n\t"|#define FFTS_REAL_CSTEP4 "sub   sp, sp, #32\n\t"
+stale|: v28 is read before the statement writes it|    "rev64 v28." T ", v18." T "\n\t" \|    "" \
+vocabulary|: outside the vocabulary: orr v18.8b, v28.8b, v28.8b|#define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"|#define FFTS_REAL_REV2 "orr   v18.8b, v28.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"
+lost|inline_asm: 5 statements, |                FFTS_REAL_ASM(FFTS_REAL_TWO, FFTS_REAL_INV);|                ;'
 # the preconditions that the final-state mode of check_x48.py must print in its EQUIVALENT line (S1, S8)
 XFS_PRE="x4: ws[0,32) disjoint from data[0,128); x8, x8_t: n >= 32 and n = 0 mod 32, the eight rows data + k*n + [0,n) (k = 0..7) pairwise disjoint, ws[0,3n) disjoint from data[0,8n)"
 # the fixtures and plants of that mode (S8), each derived from the plain x source or from the 1:1 form (ONE_SHA) by
@@ -564,8 +602,8 @@ hide_macro|statement outside the functions (only .arch armv8-a and .text are all
 EOFS_PRE="N = 16*(i0 + 1 + 2*i1), i0 >= 1; the N/8 output blocks out + 4*offsets[k] + [0,64) (k < N/8) pairwise disjoint; in[0,8N), the plan, offsets[0,N/8) and the leaf constants ee_ws[0,16), eo_ws[0,16), oe_ws[0,16) disjoint from every output block; the stack below the entry SP disjoint from all of them"
 # the fixtures and plants of check_eo.py (S8), each derived from the committed e or o source by
 # tests/gate/eofs/variants.py, one line each: <name>|<EQUIVALENT (a fixture), or the line naming the plans that refuse
-# the plant, or, for hidden instructions, the finding on the text>|<a finding of the first refusing plan, or ->. A fixture must also be refused by gen_dsplit.py --check-asm
-# (which checks the two-leaf D-split form only) and assemble.
+# the plant, or, for hidden instructions, the finding on the text>|<a finding of the first refusing plan, or ->. A
+# fixture must also be refused by gen_dsplit.py --check-asm (which checks the two-leaf D-split form only) and assemble.
 EOFS_CASES="e_reorder|EQUIVALENT|-
 o_reorder|EQUIVALENT|-
 e_forms|EQUIVALENT|-
@@ -784,12 +822,12 @@ AB_MODES="0 fzdn rm"
 AB_GROUPS="c1d r1d r1d_ip bluestein,c2d,c3d,r2d,c1d_small_ip,bluestein_ip,c2d_ip,c1d_pairs,r1d_pairs"
 AB_PLANT="-f 0 -m 4096 c1d c1d_pairs"
 AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4s, v0.4s, v20.4s;mov w9, #1;fmov s24, w9;add v23.4s, v23.4s, v24.4s"
-# the loop harness of AB (ab/ab_loops.c): the real loops under every mode of AB_MODES (glibc) and FPCR = 0 (NDK), the
-# transposes, pure moves, under FPCR = 0 only; its self-test: copies of a source of src/ with exact lines replaced (each
-# line must occur once), compiled with the flags of the library under test into a copy of its libffts.a in place of its
-# object, and run on one part of the harness under FPCR = 0 (ABL_PLANTS: <name>|<source>|<part>|<the sizes N of the real
-# loops that must differ, those and no other, or ->{|<line>|<replacement>}...; the null controls replace no line). The
-# defects of the real loops:
+# the loop harness of AB (ab/ab_loops.c): the real loops under every mode of AB_MODES (glibc) and FPCR = 0 (NDK), with
+# NaNs in their tables (part tab) and the transposes, pure moves, under FPCR = 0 only; its self-test: copies of a
+# source of src/ with exact lines replaced (each line must occur once), compiled with the flags of the library under
+# test into a copy of its libffts.a in place of its object, and run on one part of the harness under FPCR = 0
+# (ABL_PLANTS: <name>|<source>|<part>|<the sizes N of the real loops that must differ, those and no other, or
+# ->{|<line>|<replacement>}...; the null controls replace no line). The defects of the real loops:
 #   round   the pair of groups, right: im with br*ai rounded and bi*ar fused (forward: nothing else differs)
 #   unfused the pair of groups, left: cr*wr rounded too, then added
 #   sign    the pair of groups, left: cr*wr subtracted (fmls for fmla)
@@ -799,6 +837,8 @@ AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4
 #   block4  the two-lane block (N = 4 alone runs it) without the reversal of c
 #   nan     the pair of groups, left: the factors of one fmls swapped, so the table value is negated and not the value
 #           of c: only the sign of a NaN of c can differ
+#   factors the pair of groups, left: the factors of cr*wr swapped in its fmla: only NaNs of both, so of the tables too,
+#           show it
 # and of the transposes: tr_col: the last h mod 8 rows without the last column of an odd w (only an odd w with
 # h mod 8 != 0 reaches it, which no transform shape of the corpus has); tr_zip: one stp of the 8 x 2 block stores a zip2
 # result in the place of a zip1 result
@@ -811,9 +851,18 @@ cstep|ffts_real.c|real|32 64 128 256 1024 4096|    "ld2   {v2.4s, v3.4s}, [%[xc]
 block8|ffts_real.c|real|8|#define FFTS_REAL_REV4 "ext   v18.16b, v28.16b, v28.16b, #8\n\t", "ext   v19.16b, v29.16b, v29.16b, #8\n\t"|#define FFTS_REAL_REV4 "mov   v18.16b, v28.16b\n\t", "mov   v19.16b, v29.16b\n\t"
 block4|ffts_real.c|real|4|#define FFTS_REAL_REV2 "mov   v18.8b, v28.8b\n\t", "mov   v19.8b, v29.8b\n\t"|#define FFTS_REAL_REV2 "mov   v18.8b, v18.8b\n\t", "mov   v19.8b, v19.8b\n\t"
 nan|ffts_real.c|real|16 32 64 128 256 1024 4096|    "fmls  v25.4s, v19.4s, v22.4s\n\t"           "fmls  v27.4s, v3.4s, v6.4s\n\t"              /* im - ci*wr */ \|    "fmls  v25.4s, v22.4s, v19.4s\n\t"           "fmls  v27.4s, v3.4s, v6.4s\n\t" \
+factors|ffts_real.c|tab|16 32 64 128 256 1024 4096|    "fmla  v24.4s, v18.4s, v22.4s\n\t"           "fmla  v26.4s, v2.4s, v6.4s\n\t"              /* re + cr*wr */ \|    "fmla  v24.4s, v22.4s, v18.4s\n\t"           "fmla  v26.4s, v2.4s, v6.4s\n\t" \
 tr_null|ffts_transpose.c|tr|-
 tr_col|ffts_transpose.c|tr|-|        for (i = 0; i < w; i++) {|        for (i = 0; i < (w & ~1); i++) {
 tr_zip|ffts_transpose.c|tr|-|                "stp  q16, q17, [%[o0]]\n\t"|                "stp  q20, q17, [%[o0]]\n\t"'
+# the model's real loops with unfused sums (patches/model.patch with -DMODEL_UNFUSED), which must give the results of
+# the generic C loops of the plain library under FPCR = FZ|DN (<name>|<the sign of the transforms that must differ, or
+# ->|<what is exchanged>{|<line>|<line>}): munf as the patch has them; its controls with two products of a sum
+# exchanged, the second and the third of re in the forward loop, the third and the fourth of im in the inverse one. (The
+# first and the second may be exchanged without a trace: unfused, their sum is the same)
+ABU_PLANTS='munf|-|-
+order_fwd|-1|bi*ai and cr*wr of re, forward|        re = model_next(re, -buf[2*i + 1], A[2*i + 1]);|        re = model_next(re, buf[N - 2*i + 0], B[2*i + 0]);
+order_inv|+1|cr*wi and ci*wr of im, inverse|        im = model_next(im, -in[N - 2*i + 0], B[2*i + 1]);|        im = model_next(im, -in[N - 2*i + 1], B[2*i + 0]);'
 
 # ==============================================================================================================
 if on H; then
@@ -1518,23 +1567,39 @@ if on AB; then
         fi
     done
     [ -x "$WORK/h/abl_base" ] && [ -x "$WORK/h/abl_nbase" ] || die "cannot link ab/ab_loops.c against the base $AB_TAG (log/link.abl_base, log/link.abl_nbase)"
-    while IFS='|' read -r p s _ _ f1 t1 f2 t2; do
-        d=$WORK/ab/c$p; mkdir -p "$d"; pst=ok; E=()
-        [ -z "$f1" ] || E+=("$f1" "$t1")
-        [ -z "$f2" ] || E+=("$f2" "$t2")
-        n=$(layout_mutate "$KSRC/$s" "$d/$s" "${E[@]}")
+    # abl_lib <name> <build> <source> <C flags> [<line> <replacement>]...: the loop harness h/abl_c<name> on a copy of
+    # the build's libffts.a, ab/c<name>/libffts.a, with the object of the source compiled again from a copy with these
+    # exact lines replaced, each of which must occur once
+    abl_lib() {
+        local p=$1 b=$WORK/b/$2/libffts.a src=$3 fl=$4 d=$WORK/ab/c$1 s=${3##*/} n pst=ok
+        shift 4
+        mkdir -p "$d"
+        n=$(layout_mutate "$src" "$d/$s" "$@") || true
         echo "$n" > "$d/replaced"
-        [ "$n" = $((${#E[@]} / 2)) ] || pst=anchor
+        [ "$n" = $(($# / 2)) ] || pst=anchor
         # shellcheck disable=SC2086
-        if [ "$pst" = ok ] && ! aarch64-linux-gnu-gcc $FC -c "$d/$s" -o "$d/$s.o" > "$d/cc.txt" 2>&1; then pst=nocompile; fi
+        if [ "$pst" = ok ] && ! aarch64-linux-gnu-gcc $fl -c "$d/$s" -o "$d/$s.o" > "$d/cc.txt" 2>&1; then pst=nocompile; fi
         if [ "$pst" = ok ]; then
-            cp "$WORK/b/lut/libffts.a" "$d/libffts.a" 2> /dev/null && (cd "$d" && aarch64-linux-gnu-ar r libffts.a "$s.o") &&
-                [ "$(aarch64-linux-gnu-ar t "$d/libffts.a")" = "$(aarch64-linux-gnu-ar t "$WORK/b/lut/libffts.a")" ] || pst=noarchive
+            cp "$b" "$d/libffts.a" 2> /dev/null && (cd "$d" && aarch64-linux-gnu-ar r libffts.a "$s.o") &&
+                [ "$(aarch64-linux-gnu-ar t "$d/libffts.a")" = "$(aarch64-linux-gnu-ar t "$b")" ] || pst=noarchive
         fi
         # shellcheck disable=SC2086
-        if [ "$pst" = ok ] && ! hl "abl_c$p" "${CC64[@]}" $FC "$HERE/ab/ab_loops.c" "$d/libffts.a" -lm -static; then pst=nolink; fi
+        if [ "$pst" = ok ] && ! hl "abl_c$p" "${CC64[@]}" $fl "$HERE/ab/ab_loops.c" "$d/libffts.a" -lm -static; then pst=nolink; fi
         echo "$pst" > "$d/prep"
+    }
+    while IFS='|' read -r p s _ _ f1 t1 f2 t2; do
+        E=()
+        [ -z "$f1" ] || E+=("$f1" "$t1")
+        [ -z "$f2" ] || E+=("$f2" "$t2")
+        abl_lib "$p" lut "$KSRC/$s" "$FC" "${E[@]}"
     done <<< "$ABL_PLANTS"
+    # the model's real loops with unfused sums (-DMODEL_UNFUSED, patches/model.patch), as they are and with two products
+    # exchanged (ABU_PLANTS)
+    while IFS='|' read -r p _ _ f1 f2; do
+        E=()
+        [ -z "$f1" ] || E+=("$f1" "$f2" "$f2" "$f1")
+        abl_lib "$p" nmodel "$WORK/src/model/src/ffts_real.c" "$(static_flags "$WORK/b/nmodel") -DMODEL_UNFUSED" "${E[@]}"
+    done <<< "$ABU_PLANTS"
 fi
 
 # harness runs, the longest kinds first; the oracle processes (lines "O|...", lib.sh run_oracle) and the union harnesses
@@ -1548,11 +1613,14 @@ fi
             for l in nbase ncand; do echo "X|ab_${l}_0_${g%%,*}|q64|h/ab_$l|-f 0 ${g//,/ }"; done
         done
         for p in null ulp swap; do echo "X|ab_plant_$p|q64|h/ab_$p|$AB_PLANT"; done
-        # the loop harness: the real loops per library and mode, the transposes per library, the self-test
+        # the loop harness: the real loops per library and mode, those with NaNs in the tables, the transposes per
+        # library, the self-test, the unfused form of the model with its controls
         for m in $AB_MODES; do for l in base plain kern model; do echo "X|abl_${l}_$m|q64|h/abl_$l|-f $m real"; done; done
         for l in nbase nplain nkern; do echo "X|abl_${l}_0|q64|h/abl_$l|-f 0 real"; done
+        for l in kern model nkern; do echo "X|abl_${l}_tab|q64|h/abl_$l|-f 0 tab"; done
         for l in base kern nbase nkern; do echo "X|abl_${l}_tr|q64|h/abl_$l|-f 0 tr"; done
         while IFS='|' read -r p _ q _; do echo "X|abl_c$p|q64|h/abl_c$p|-f 0 $q"; done <<< "$ABL_PLANTS"
+        while IFS='|' read -r p _; do echo "X|abl_c${p}_fzdn|q64|h/abl_c$p|-f fzdn real"; done <<< "$ABU_PLANTS"
     fi
     if on S6 && [ "$FULL" = 1 ]; then
         # the helper programs of the NEON builds (lines "X|...", lib.sh run_cmd): g1_gen with the sizes and footprint
@@ -2022,9 +2090,32 @@ if on S2; then
     verdict S2.plain.fused "$n" "$st" "fused multiply-adds in the $n objects of the plain x kernels and of libffts.a and libffts.so of the library builds without fused operations ($(for v in $NVARS; do [ "$v" = kern ] || printf '%s ' "$v"; done | sed 's/ $//')): $fk; FPCR/FPSR accesses: $ck"
     s=0; arch_ok "$PXS" "$WORK/src/b/src" "$WORK/log/s2_arch.plain.log" || s=1
     verdict S2.plain.armv80 1 "$s" "Armv8.0-A vocabulary of the plain source, as S2.kern_armv80: $(grep '^architecture directives:' "$WORK/log/s2_arch.plain.log" 2> /dev/null | sed 's/^architecture directives: //')"
-    m=$(fused_in "$WORK/b/nmodel/libffts.a"); r=$(sed -E 's/:[0-9]+//g' <<< "$m"); n=$(wc -w <<< "$r")
-    check S2.model.fused "$n" "the objects of the C model's libffts.a with fused multiply-adds: ${m:-none}, that is oracle/ref.c (the x kernels) and src/ffts_real.c (the real loops), as in the library under test" \
-        [ "$(tr ' ' '\n' <<< "$r" | sort | tr '\n' ' ')" = 'ffts_real.c.o ref.c.o ' ]
+    m=$(fused_in "$WORK/b/nmodel/libffts.a"); n=$(wc -w <<< "$m")
+    check S2.model.fused "$n" "the objects of the C model's libffts.a with fused multiply-adds: ${m:-none}, that is oracle/ref.c (the x kernels) and src/ffts_real.c (the real loops, $FUSED_MODEL pinned), as in the library under test" \
+        [ "$(tr ' ' '\n' <<< "$m" | sed -E 's/^(ref\.c\.o):[0-9]+$/\1/' | sort | tr '\n' ' ')" = "ffts_real.c.o:$FUSED_MODEL ref.c.o " ]
+    # the real loops of the model and of the plain library are C: with the asm loop of the library under test in the
+    # model, S6 and AB would compare that loop with itself
+    st=0; n=0; d=""
+    while IFS='|' read -r b s w; do
+        # shellcheck disable=SC2046
+        r=$(real_loop_c "$WORK/b/$b/libffts.a" "$WORK/src/$s/src/ffts_real.c" $(static_flags "$WORK/b/$b"))
+        if built "$b" && [ "$r" = "$w" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $s: $r (pinned $w)"
+    done <<< "$REAL_LOOP_C"
+    verdict S2.model.real_c "$n" "$st" "the real loops of the model and of the plain library are generic C, not the AdvSIMD loop of the library under test: fused multiply-adds in ffts_real.c.o, the vector ones among them, and the lines of src/ffts_real.c, preprocessed with the flags of the build, that name ffts_real_loop_a64${d}"
+    # the inline assembly of the library under test: every C source that CMake compiled into its libffts.a, preprocessed
+    # with its flags
+    st=0; n=0; r=""; d=""
+    for s in $({ aarch64-linux-gnu-ar t "$WORK/b/lut/libffts.a" 2> /dev/null || true; } | sed -n 's/\.c\.o$/.c/p' | sort); do
+        f=$WORK/log/s2_asm.$s.txt
+        # shellcheck disable=SC2046
+        asm_check "$KSRC/$s" "$f" $(static_flags "$WORK/b/lut") || { st=1; indent < "$f"; }
+        a=$(asm_sum "$f")
+        [ "$a" != 0:0 ] || continue
+        r="$r $s:$a"; n=$((n + ${a%:*})); d="$d; $s: $(sed -n '1s/^inline_asm: //p' "$f")"
+    done
+    [ "${r# }" = "$ASM_STMTS" ] || st=1
+    verdict S2.inline_asm "$n" "$st" "elf/inline_asm.py on the C sources of the library under test, as preprocessed for its build: every register that an asm statement writes is in its clobber list, none is v8-v15, x18 or sp, \"memory\" is there, every operand it writes is read-write, no register is read before it is written; asm statements and their fmla and fmls:${r:- none} (pinned $ASM_STMTS)${d}"
     if [ "$FULL" = 1 ]; then
         # guards: each refused floating-point flag stops the AArch64 configure; ffts.c stops with #error
         st=0; i=0; d=""
@@ -2655,9 +2746,12 @@ if on AB; then
     verdict AB.objects "$n" "$st" "the .text (with relocations) of the objects that CMake compiled for the plain library against those of the library under test: only ffts_real.c and neon64_static_x.S may and must differ${d}"
     # the loop harness: each comparison (reference, library, the library of the transposes or -, FPCR mode, criterion):
     # every process completed, no line flagged, and the outputs identical. base: the real loops of the plain library,
-    # under FPCR = 0 followed by the transposes of the library under test; model: the real loops of the library under test
+    # under FPCR = 0 followed by the transposes of the library under test; model: the real loops of the library under
+    # test, also with NaNs in their tables (mode tab); plain: the unfused form of the model's real loops (cmunf), whose
+    # object must have no fused operation left
     for c in base:plain:kern:0:loops_fpcr0 base:plain:-:fzdn:loops_fzdn base:plain:-:rm:loops_rm nbase:nplain:nkern:0:loops_ndk_fpcr0 \
-             model:kern:-:0:real_fpcr0 model:kern:-:fzdn:real_fzdn model:kern:-:rm:real_rm model:nkern:-:0:real_ndk_fpcr0; do
+             model:kern:-:0:real_fpcr0 model:kern:-:fzdn:real_fzdn model:kern:-:rm:real_rm model:nkern:-:0:real_ndk_fpcr0 \
+             model:kern:-:tab:real_tables model:nkern:-:tab:real_ndk_tables plain:cmunf:-:fzdn:model_unfused; do
         IFS=: read -r la lb lt m id <<< "$c"
         st=0
         fsa=("$WORK/res/x/abl_${la}_$m.txt"); fsb=("$WORK/res/x/abl_${lb}_$m.txt")
@@ -2671,12 +2765,36 @@ if on AB; then
         fa=$(grep -c ' chk=[^-]' "$A" || true); fb=$(grep -c ' chk=[^-]' "$B" || true)
         [ "$n" -gt 0 ] && cmp -s "$A" "$B" && [ "$fa" = 0 ] && [ "$fb" = 0 ] || st=1
         r=$(ab_cmp "$A" "$B")
-        case $id in real_*) rn="the C model"; ln="the library under test" ;; *) rn=base; ln="the plain library" ;; esac
+        dx=""
+        case $id in
+            real_*) rn="the C model"; ln="the library under test" ;;
+            model_unfused) rn="the plain library, whose loops are the generic C ones"; ln="the C model compiled with -DMODEL_UNFUSED (each product rounded before it is added)"
+                a=$(cat "$WORK/ab/cmunf/prep" 2> /dev/null || echo missing); d=$(fused_in "$WORK/ab/cmunf/libffts.a")
+                case "$a $d" in "ok ref.c.o:"[0-9]*) ;; *) st=1 ;; esac
+                case $d in *ffts_real*) st=1 ;; esac
+                dx="; preparation: $a, objects of that library with fused operations: ${d:-none}" ;;
+            *) rn=base; ln="the plain library" ;;
+        esac
         pd="the real loops of $ln"; [ "$lt" = - ] || pd="$pd and the transposes of the library under test"
         case $lb in n*) bd="the NDK builds (API 37, the harness static against bionic), " ;; *) bd="" ;; esac
-        verdict "AB.$id" "$n" "$st" "${bd}loop harness ab/ab_loops.c, $pd, FPCR mode $m: the output equals that of $rn byte for byte ($(grep -c ' chk=' "$A" || true) and $n lines; $r; lines with a check flag: $fa and $fb)"
+        case $m in tab) md="0, NaNs in the plan's tables" ;; *) md=$m ;; esac
+        verdict "AB.$id" "$n" "$st" "${bd}loop harness ab/ab_loops.c, $pd, FPCR mode $md: the output equals that of $rn byte for byte ($(grep -c ' chk=' "$A" || true) and $n lines; $r; lines with a check flag: $fa and $fb)$dx"
         [ "$st" = 0 ] || diff "$A" "$B" 2> /dev/null | grep '^[<>]' | head -n 6 | cut -c1-150 | indent || true
     done
+    # the controls of AB.model_unfused (ABU_PLANTS): the transforms of one sign must differ, at every size N but 4 (its
+    # tables hold only 0 and powers of two), and none of the other sign
+    while IFS='|' read -r p s dt _; do
+        [ "$p" != munf ] || continue
+        f0=$WORK/res/x/abl_plain_fzdn.txt; f=$WORK/res/x/abl_c${p}_fzdn.txt
+        pst=$(cat "$WORK/ab/c$p/prep" 2> /dev/null || echo missing); nr=$(cat "$WORK/ab/c$p/replaced" 2> /dev/null || echo -)
+        st=0; ab_done "$f" ab_loops > /dev/null || st=1
+        r=$(ab_cmp "$f0" "$f"); nd=$(sed -nE 's/^[0-9]+ lines: [0-9]+ identical, ([0-9]+) differing, 0 without.*/\1/p' <<< "$r")
+        ns=$(awk '{ k = $1 " " $2 " " $3 " " $4 " " $5 " " $6 } $1 == "END" { next } NR == FNR { ref[k] = $0; all[$2] = 1; next }
+            ref[k] != $0 { d[$3 " " $2] = 1; sg[$3] = 1 }
+            END { for (x in sg) { printf "%s", x; for (n in all) if (!((x " " n) in d)) printf " %s", n; print "" } }' "$f0" "$f" 2> /dev/null | tr '\n' ';' || true)
+        { [ "$pst" = ok ] && [ "${nd:-0}" -gt 0 ] && [ "$ns" = "$s 4;" ]; } || st=1
+        verdict "AB.cplant_$p" "${nd:--}" "$st" "control of AB.model_unfused: two products of the sum exchanged in that form of the model ($dt; $nr lines of the patched src/ffts_real.c; preparation: $pst), under FPCR = FZ|DN: differs from the plain library in the transforms of sign $s, at every size N but 4, whose tables hold only 0 and powers of two, and in no other (each sign that differs, with the sizes that do not: ${ns:-none}): $r"
+    done <<< "$ABU_PLANTS"
     # the transposes against their definition, in base and in the library under test, both compilers: every output word,
     # the input and the bytes around both buffers
     st=0; n=0; d=""
@@ -2698,7 +2816,7 @@ if on AB; then
         pst=$(cat "$WORK/ab/c$p/prep" 2> /dev/null || echo missing); nr=$(cat "$WORK/ab/c$p/replaced" 2> /dev/null || echo -)
         st=0; ab_done "$f" ab_loops > /dev/null || st=1
         [ "$pst" = ok ] || st=1
-        case $q in tr) f0=$WORK/res/x/abl_base_tr.txt ;; *) f0=$WORK/res/x/abl_model_0.txt ;; esac
+        case $q in tr) f0=$WORK/res/x/abl_base_tr.txt ;; tab) f0=$WORK/res/x/abl_model_tab.txt ;; *) f0=$WORK/res/x/abl_model_0.txt ;; esac
         r=$(ab_cmp "$f0" "$f")
         read -r nl ni nd nm <<< "$(sed -nE 's/^([0-9]+) lines: ([0-9]+) identical, ([0-9]+) differing, ([0-9]+) without.*/\1 \2 \3 \4/p' <<< "$r")"
         nb=$(grep ' chk=' "$f" 2> /dev/null | grep -vc ' bad=0 chk=-$' || true)
@@ -2715,7 +2833,7 @@ if on AB; then
         case $p in
             null) { [ "${nd:-1}" = 0 ] && [ "$tx" = equal ]; } || st=1
                   verdict AB.cplant_null "${nl:--}" "$st" "self-test control of the loop harness: the libffts.a of the library under test with ffts_real.c.o compiled again from an unchanged copy of src/ffts_real.c with the flags of its ffts_static target (preparation: $pst; its .text $tx to the library's), the real loops under FPCR = 0: equal to the C model, line by line: $r" ;;
-            round | unfused | sign | group | cstep | block8 | block4 | nan)
+            round | unfused | sign | group | cstep | block8 | block4 | nan | factors)
                   { [ -n "$nd" ] && [ "$nd" -gt 0 ] && [ -n "$ws" ] && [ "$ns" = "$ws" ]; } || st=1
                   dx=""
                   case $p in
@@ -2733,8 +2851,12 @@ if on AB; then
                       nan) dt="the factors of one fmls swapped, so that it negates the table value: only the sign of a NaN can differ"
                            [ "${nq:-1}" = 0 ] || st=1
                            dx="; differing lines without a NaN or with another number of -0 or NaN words: ${nq:-?}" ;;
+                      factors) dt="the factors of one fmla swapped: only which of two NaNs comes out can differ"
+                           [ "${nq:-1}" = 0 ] || st=1
+                           dx="; differing lines with another number of -0 or NaN words: ${nq:-?}" ;;
                   esac
-                  verdict "AB.cplant_$p" "${nd:--}" "$st" "planted in the real loops: $dt ($nr edit(s) of src/ffts_real.c; preparation: $pst), under FPCR = 0: differs from the C model for N = ${ns:-none}, expected N = ${ws:-?} and no other: $r$dx" ;;
+                  case $q in tab) md="0, NaNs in the plan's tables" ;; *) md=0 ;; esac
+                  verdict "AB.cplant_$p" "${nd:--}" "$st" "planted in the real loops: $dt ($nr edit(s) of src/ffts_real.c; preparation: $pst), under FPCR = $md: differs from the C model for N = ${ns:-none}, expected N = ${ws:-?} and no other: $r$dx" ;;
             tr_null) { [ "${nd:-1}" = 0 ] && [ "$nb" = 0 ] && [ "$tx" = equal ]; } || st=1
                   verdict AB.cplant_tr_null "${nl:--}" "$st" "self-test control of the loop harness: the libffts.a of the library under test with ffts_transpose.c.o compiled again from an unchanged copy of src/ffts_transpose.c with the flags of its ffts_static target (preparation: $pst; its .text $tx to the library's), the transposes: equal to base, line by line, and $nb lines with a check flag: $r" ;;
             tr_col) { [ -n "$nd" ] && [ "$nd" -gt 0 ] && [ "$nb" -gt 0 ]; } || st=1
@@ -2831,7 +2953,7 @@ fi
 # ==============================================================================================================
 if on S8; then
     echo "== S8 negative controls (each planted defect must turn its check red)"
-    t=$(date +%s)
+    s8_start=$(date +%s)
     # the plan offsets of the e/o kernel scan (S2 writes them; written here when S2 did not run)
     [ -f "$WORK/s2/plan_offsets.txt" ] || plan_offsets aarch64-linux-gnu-gcc "$WORK/src/b/src" > "$WORK/s2/plan_offsets.txt"
     # a changed byte in a reference hash file: --check-refs exits 3; the unchanged copy exits 0
@@ -2970,6 +3092,40 @@ if on S8; then
     s0=0; { warn_check "$WORK/log/lut.build" "$WORK/src/b" gcc && warn_check "$WORK/log/ndk37.build" "$WORK/src/b" clang_neon; } > /dev/null || s0=$?
     check S8.warn 2 "a planted compiler warning in the build log of the library under test (glibc, NEON): S2 check exits $s1; a planted linker warning in the log of the default NDK build at API 37 (NEON): S2 check exits $s2, S7 counts $l2 linker warning(s); the real logs: exit $s0" \
         bash -c "[ $s1 = 1 ] && [ $s2 = 1 ] && [ '$l2' = 1 ] && [ $s0 = 0 ]"
+    # the C real loops of the model and of the plain library (S2.model.fused, S2.model.real_c) in libraries built
+    # without patches/plain.patch, so with the AdvSIMD loop of the library under test: the model, whose own patch
+    # applies all the same, with its ffts_real.c.o compiled again from such a source; and for plain the library under
+    # test, since its src/ffts_real.c is the unpatched one. Every number of both must exceed its pin
+    o=$WORK/s8/real_c; mkdir -p "$o/src"; cp "$KSRC/ffts_real.c" "$o/src/"; st=0; n=0
+    F=$(static_flags "$WORK/b/nmodel")
+    # shellcheck disable=SC2086
+    { patch -s -d "$o" -p1 --fuzz=0 < "$HERE/patches/model.patch" &&
+        aarch64-linux-gnu-gcc $F -c "$o/src/ffts_real.c" -o "$o/ffts_real.c.o" && cp "$WORK/b/nmodel/libffts.a" "$o/libffts.a" &&
+        (cd "$o" && aarch64-linux-gnu-ar r libffts.a ffts_real.c.o); } > "$o/log.txt" 2>&1 || st=1
+    # shellcheck disable=SC2086
+    r1=$(real_loop_c "$o/libffts.a" "$o/src/ffts_real.c" $F)
+    # shellcheck disable=SC2046
+    r2=$(real_loop_c "$WORK/b/lut/libffts.a" "$KSRC/ffts_real.c" $(static_flags "$WORK/b/lut"))
+    for c in "$r1 $FUSED_MODEL 0 0" "$r2 0 0 0"; do
+        read -r a1 a2 a3 w1 w2 w3 <<< "$c"
+        for p in "$a1 $w1" "$a2 $w2" "$a3 $w3"; do if [ "${p% *}" -gt "${p#* }" ] 2> /dev/null; then n=$((n + 1)); else st=1; fi; done
+    done
+    [ "$n" = 6 ] || st=1
+    verdict S8.model.real_c "$n" "$st" "the model and the plain library without patches/plain.patch, by the numbers of S2.model.real_c (fused multiply-adds of ffts_real.c.o, vector ones, lines that name the AdvSIMD loop): the model $r1 (pinned $FUSED_MODEL 0 0; model.patch alone applies, and the objects with fused operations are still $(fused_in "$o/libffts.a" | sed -E 's/:[0-9]+//g')), plain $r2 (pinned 0 0 0): $n of 6 numbers over their pins"
+    # the registers of the inline assembly (S2.inline_asm): ASM_PLANTS, each in a copy of src/ffts_real.c
+    mkdir -p "$WORK/s8/asm"; F=$(static_flags "$WORK/b/lut"); st=0; n=0; d=""
+    w=$(tr ' ' '\n' <<< "$ASM_STMTS" | sed -n 's/^ffts_real\.c://p')
+    while IFS='|' read -r -a E; do
+        p=${E[0]}; f=$WORK/s8/asm/$p.txt
+        nch=$(layout_mutate "$KSRC/ffts_real.c" "$WORK/s8/asm/$p.c" "${E[@]:2}")
+        # shellcheck disable=SC2086
+        s=0; asm_check "$WORK/s8/asm/$p.c" "$f" $F || s=$?
+        a=$(asm_sum "$f"); r=unseen
+        if [ "$s" = 0 ] && [ "$a" = "$w" ]; then r=clean; elif [ "$s" = 0 ] || [ "$s" = 1 ]; then r=red; fi
+        if [ "$nch" = $(((${#E[@]} - 2) / 2)) ] && grep -qF -- "${E[1]}" "$f" && [ $r = "$([ "$p" = null ] && echo clean || echo red)" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: $nch line(s), exit $s, $a, $(sed -n '2s/^  //p' "$f")"
+    done <<< "$ASM_PLANTS"
+    verdict S8.inline_asm "$n" "$st" "elf/inline_asm.py on copies of src/ffts_real.c with planted defects of its inline assembly, each red with its pinned finding or its number of statements (pinned $w), and on the unchanged copy: $n of $(grep -c . <<< "$ASM_PLANTS") as pinned${d}"
     # the plan-layout asserts, in a copy of the work tree's src/: each FFTS_PLAN_* value of ffts_asm_offsets.h changed
     # by 8 (on both architecture lines) must stop the AArch64 compile of S2.asserts and the ARM32 config A compile of
     # R.asserts with exactly that field's message
@@ -3627,7 +3783,7 @@ static scan --form plain on the committed object|$s4|fused.scan.txt|S1 fused op:
         check S8.layout_b "$nd" "the selector forced to layout B on AArch64 with HAVE_NEON ($PLANT_LAYOUTB line changed in a copy of src/ffts_internal.h), the NEON build of the copy with the default kernel list (exit $(cat "$WORK/log/lutb.rc" 2> /dev/null)): the plan-table dump (exit $rl) ${dl:-is equal to the dump of a32}; lut/lutspec.c exit $rs, '$ls'; complex 1-D against the C model exits $s1: ${r%%;*}" \
             bash -c "[ '$PLANT_LAYOUTB' = 1 ] && [ '$rl' = 0 ] && [ -n \"\$1\" ] && [ '$rs' = 1 ] && [ -n '$nm' ] && [ '$nm' -gt 0 ] && [ $sr = 0 ] && [ $s1 = 1 ] && [ '$nd' -gt 0 ]" _ "$dl"
     fi
-    info "S8 evaluation: $(since "$t")"
+    info "S8 evaluation: $(since "$s8_start")"
 fi
 
 # ==============================================================================================================
