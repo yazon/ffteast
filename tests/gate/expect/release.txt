@@ -257,6 +257,71 @@ S8.alloc21      616   Bluestein, real 1-D and real 2-D runs without the size rou
 S8.raw_lib      5     checks red with the raw-form x kernels in the NDK API 37 BTI build (object note, libffts.so property, exports, HIDDEN, -z force-bti link)
 S8.neon_default 2     NEON builds that override FFTS_A64_NEON_SOURCES (the scaffold build, the raw-form build) seen by the default-list check of S2
 S8.layout_b     191   complex 1-D runs (of 224) that differ from a32 with the selector forced to layout B (the plan-table dump and the layout-A spec check fail too)
+# The exact symmetries of the library under test, and the fused form of the x kernels (gen_x48.py --form fused, never
+# part of the library): S1 to S6 against the fused model of oracle/ref.c, and their S8 controls.
+S6.symmetry     4895760 comparisons of e2e/symmetry.c on the library under test, its seven identities, none violated
+S1.fx.source    2     the generated fused x source equal to its pinned sha256 and to the one regen.sh --fused writes
+S1.fx.check     224   fused values that check_x48.py --form fused derives from the A32 source and finds in the generated one (four per instruction, one x8 iteration)
+S1.fx.text      1     .text of the fused x object equal to its pinned size and sha256
+S2.fx.kern      3     fused x objects scanned by static_check_x48.py --form fused (plain, BTI, the one CMake built)
+S2.fx.count     224   fused operations in the two kernel objects, libffts.a and libffts.so of the fused library, 56 each, all in the x kernels, with their exact number per function
+S2.fx.armv80    1     the fused source selects .arch armv8-a and assembles for it
+S3.fx.refs      3     references of the fused form (the three golden files recorded again with the fused model) equal to their pins
+S3.fx.small.port 234  records of the re-recorded golden_n32-1024, every kind port (fused x kernels), bit-exact in both modes
+S3.fx.small.chain 12  transforms of the re-recorded golden_n32-1024 in the composed schedule
+S3.fx.small.iso_x4 114 its x4 records, x4 alone port
+S3.fx.small.iso_x8 96 its x8 records, x8 alone port
+S3.fx.small.iso_x8_t 12 its x8_t records, x8_t alone port
+S3.fx.small.ref 234   its records with the fused model
+S3.fx.big.port  14580 records of the re-recorded golden_big, every kind port (fused x kernels), bit-exact in both modes
+S3.fx.big.chain 24    transforms of the re-recorded golden_big in the composed schedule
+S3.fx.big.iso_x4 7284 its x4 records, x4 alone port
+S3.fx.big.iso_x8 7248 its x8 records, x8 alone port
+S3.fx.big.iso_x8_t 24 its x8_t records, x8_t alone port
+S3.fx.big.ref   14580 its records with the fused model
+S3.fx.huge.port 43694 records of the re-recorded golden_huge, every kind port (fused x kernels), bit-exact in both modes
+S3.fx.huge.chain 4    transforms of the re-recorded golden_huge in the composed schedule
+S3.fx.huge.iso_x4 21846 its x4 records, x4 alone port
+S3.fx.huge.iso_x8 21840 its x8 records, x8 alone port
+S3.fx.huge.iso_x8_t 4 its x8_t records, x8_t alone port
+S3.fx.huge.ref  43694 its records with the fused model
+S4.fx.off64     5824  configurations of the x harness, fused kernels against the fused model, at base offset 64 B
+S4.fx.off16     5824  the same at base offset 16 B
+S4.fx.off4      5824  the same at base offset 4 B
+S5.fx.fzdn      1456  special-value configurations of the fused x kernels under FZ|DN bit-identical to the fused model
+S5.fx.dn0       1456  the same under FPCR = 0, equal after NaN canonicalisation
+S5.fx.rm        2184  configurations of P4, P5 and P7 under RMode = RM bit-identical to the fused model
+S5.fx.e2e_fpcr0 1932  special-value runs of fx equal to fxm under FPCR = 0, NaNs canonicalised
+S5.fx.e2e_fzdn  1932  the same under FZ|DN
+S6.fx.build     4     libffts.a and libffts.so of fx (the fused x source) and of fxm (its C model)
+S6.fx.configure 5     kernel objects in the two archives (3 and 2), with their definitions and flags
+S6.fx.runs      1196  runs of fx without a check flag (plan, guards, input unchanged, re-execute), eight kinds
+S6.fx.model     1932  runs of fx equal to fxm, every kind but the unsupported in-place pow2 N >= 32
+S6.fx.shared    1980  runs of fx with its libffts.so equal to the static ones, every kind
+S6.fx.bound     156   numeric error lines of fx within the bound
+S6.fx.ip        784   in-place runs of fx equal to out of place (the four kinds)
+S6.fx.differs   822   out-of-place runs of fx (of 1092) that differ from the library under test; complex 1-D N <= 16 does not
+S6.fx.symmetry  4109520 comparisons of e2e/symmetry.c on fx, its six identities, none violated
+S6.fx.offset4   1148  out-of-place runs of fx with the buffers 4 B after a 64-byte boundary equal to the aligned runs
+S6.fx.offset16  1148  the same 16 B after a 64-byte boundary
+S6.fx.g1gen     3     files that oracle/g1_gen.c linked with fx writes, equal to the references of the fused form
+S6.fx.g1e2e     28    transforms of golden_big (24) and golden_huge (4), recorded again, where fx equals the last pass
+S8.fx.mut_round 4     mutants of the fused x kernels (every mutant of mutants/fused.txt): the wrong product rounded, each with exactly its pinned verdicts
+S8.fx.mut_swap  3     fmla and fmls exchanged
+S8.fx.mut_pair  3     one sum left unfused
+S8.fx.mut_read  3     one reader of a negated sum not changed
+S8.fx.mut_ulp   2     one lane one ulp larger
+S8.fx.mut_more  1     a fused operation more, whose result nothing reads: only C and S2 are red
+S8.fx.mut_equiv 1     the equivalent rewrite: refused by the static scan only
+S8.fx.mut_null  1     the unmutated fused kernels: every stage passes
+S8.fx.forms     6     checks of one form that refuse the kernels of the other (five), and the count that sees one fmla less
+S8.fx.pins      2     one byte changed in the fused source and in a re-recorded reference, each seen by its pin
+S8.fx.golden    426   x records (of 444) that fail with the fused kernels on the ARM32 golden_n32-1024 and with the committed ones on its re-recorded form; e and o pass
+S8.fx.model     512   configurations that agree with an unfused model and the committed kernels: only the count of differences to ARM32 is red
+S8.fx.symmetry  7     identities shown violated: real, imag, herm, conj and real2 by the mutant round01, neg under RMode = RM, rot by the fused form
+S8.fx.e2e       278   Bluestein and complex 2-D runs (of 476) of the fused library with the mutant round01 that differ from fxm; the numeric bound passes
+S8.fx.s5_fpcr0  104   configurations of the small x dump whose FZ|DN check fails under FPCR = 0, fused kernels and model
+S8.fx.s5_raw    70    configurations of it whose FPCR = 0 check fails without NaN canonicalisation
 RT.gcc14        1     AArch64 cross compiler GCC 14.x
 RT.gcc14_build  2     libffts.a and libffts.so of the library under test (the default configure, NEON) built with GCC 14: -ffp-contract=off, ENABLE_NEON ON, HAVE_NEON, the three kernel objects
 RT.gcc14_fused  11    objects of the GCC 14 libffts.a of the library under test (8 C, 3 kernels), none with a fused multiply-add instruction
