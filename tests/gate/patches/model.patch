@@ -4,10 +4,11 @@
 # Test-only patch for the model library of the gate (applied after plain.patch, patch -p1 --fuzz=0): the generic C real
 # loops of src/ffts_real.c with fused multiply-adds in the places where the NEON build has them. It is written from the
 # rule in its first comment, not from the assembly of src/ffts_real.c. With oracle/ref.c built with -DREF_FUSED as the
-# kernels, the library is the C model that the library under test must equal bit for bit.
+# kernels, the library is the C model that the library under test must equal bit for bit. Compiled with -DMODEL_UNFUSED
+# the same loops must equal the generic C ones (AB.model_unfused), which ties their products, signs and order to those.
 --- a/src/ffts_real.c
 +++ b/src/ffts_real.c
-@@ -184,6 +184,55 @@
+@@ -184,6 +184,61 @@
  }
  #endif
 
@@ -54,16 +55,22 @@
 +    return model_nan(x * t, 0.0f, x, t);
 +}
 +
++/* With MODEL_UNFUSED, a check of these loops and not the model, every product is rounded before it is added. Then the
++ * loops are the generic C expression, and must give its results. */
 +static float
 +model_next(float s, float x, float t)
 +{
++#ifdef MODEL_UNFUSED
++    return model_nan(s + x * t, s, x, t);
++#else
 +    return model_nan(fmaf(x, t, s), s, x, t);
++#endif
 +}
 +
  static void
  ffts_free_1d_real(ffts_plan_t *p)
  {
-@@ -459,12 +508,18 @@
+@@ -459,12 +514,18 @@
      }
  #else
      for (i = 0; i < N/2; i++) {
@@ -88,7 +95,7 @@
      }
  #endif
 
-@@ -720,12 +775,18 @@
+@@ -720,12 +781,18 @@
      }
  #else
      for (i = 0; i < N/2; i++) {
