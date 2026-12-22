@@ -14,8 +14,9 @@ Transform in the South, from commit `b22d839`, and ports its NEON code to AArch6
   two N2 ≥ 4.
 * SIMD code for x86 (SSE), 32-bit ARM (NEON) and AArch64 (NEON, Armv8.0-A, Linux and Android); portable C code
   elsewhere.
-* The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. They
-  use fused multiply-add, so the results differ from those of the 32-bit ARM NEON build in the last bits.
+* The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Those of the
+  passes after the first use fused multiply-add, so the results differ from those of the 32-bit ARM NEON build in the
+  last bits.
 
 The library, its header and its pkg-config file keep the FFTS names: `libffts`, `ffts.h` and `ffts.pc`.
 
