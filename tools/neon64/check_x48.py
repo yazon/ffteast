@@ -63,8 +63,18 @@ and order its accesses differently from the A32 source (for example keep a spill
     rules of the A64 front end above (vocabulary, no write to v8-v15, x18-x30, SP) apply as well. The entry and exit
     segments of a loop kernel must not access memory.
 
-usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--kernels x4,x8,x8_t]
-                    [--prefix P] [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
+The fused form (--mode final-state --form fused; the default, --form plain, refuses every fused operation). The A64 code
+is compared with what the A32 source computes after one rule: every sum of two twiddle products becomes a product rounded
+by fmul, the one with the REAL part of the data, and the other product fused to it by fmla or fmls. The rule is applied
+here (FusedForm, FUSE_RULE) to the A32 expressions; what is a real part, an imaginary part, data or a twiddle comes from
+the address that the A32 side loaded the word from. im(z*conj w) is computed negated, so its readers must exchange fadd
+and fsub. An fmla or fmls is a node of its own with the accumulator, not a sum of an fmul, so the mode sees which of the
+two products is rounded. It refuses a pair that is not fused, a pair with the other product rounded, fmla for fmls, a
+reader that did not change, and a fused operation anywhere else, also one that no output word depends on. Everything else
+(memory, preconditions, ABI state, the other rules of the front end) is as in the plain form.
+
+usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--form plain|fused]
+                    [--kernels x4,x8,x8_t] [--prefix P] [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
                     (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default the dir of --src; --image: trace mode)
 """
 import argparse, os, re, shlex, subprocess, sys
@@ -82,11 +92,14 @@ def mk(*node):
     return i
 
 
+ARITH = ('fadd', 'fsub', 'fmul', 'fmla', 'fmls')      # the operations; fmla and fmls only in the fused form: (op, a, n, m)
+
+
 def show(i, depth=3):
     n = _NODES[i]
-    if n[0] in ('fadd', 'fsub', 'fmul') and depth > 0:
-        return '%s(%s, %s)' % (n[0], show(n[1], depth - 1), show(n[2], depth - 1))
-    return repr(n) if n[0] not in ('fadd', 'fsub', 'fmul') else n[0] + '(...)'
+    if n[0] in ARITH and depth > 0:
+        return '%s(%s)' % (n[0], ', '.join(show(x, depth - 1) for x in n[1:]))
+    return repr(n) if n[0] not in ARITH else n[0] + '(...)'
 
 
 # ------------------------------------------------------------------ linear integer expressions
@@ -608,6 +621,7 @@ FS_PRE = ('x4: ws[0,32) disjoint from data[0,128); x8, x8_t: n >= 32 and n = 0 m
           '(k = 0..7) pairwise disjoint, ws[0,3n) disjoint from data[0,8n)')
 FS_ORDER = {'data': 0, 'ws': 1, 'n': 2, 'j': 3}
 FS_ENTRY = ('q32', 'v64', 'QH', 'VH')      # leaves for the contents of vector registers at entry or at the loop head
+FS_WANT = {'plain': 'A32', 'fused': 'the fused form of A32'}      # what the A64 values are compared with
 
 
 def ashow(a):
@@ -623,8 +637,8 @@ def ashow(a):
 
 def fshow(i, depth=3):
     n = _NODES[i]
-    if n[0] in ('fadd', 'fsub', 'fmul'):
-        return '%s(%s, %s)' % (n[0], fshow(n[1], depth - 1), fshow(n[2], depth - 1)) if depth > 0 else n[0] + '(...)'
+    if n[0] in ARITH:
+        return '%s(%s)' % (n[0], ', '.join(fshow(x, depth - 1) for x in n[1:])) if depth > 0 else n[0] + '(...)'
     if n[0] in ('m', 'undecided'):
         return 'M[%s]' % ashow(n[1])
     if n[0] in FS_ENTRY:
@@ -638,9 +652,10 @@ def fs_first_diff(a, b):
     operand differs"""
     while True:
         na, nb = _NODES[a], _NODES[b]
-        if na[0] != nb[0] or na[0] not in ('fadd', 'fsub', 'fmul') or (na[1] != nb[1]) == (na[2] != nb[2]):
+        d = [(x, y) for x, y in zip(na[1:], nb[1:]) if x != y]
+        if na[0] != nb[0] or na[0] not in ARITH or len(d) != 1:
             return a, b
-        a, b = (na[1], nb[1]) if na[1] != nb[1] else (na[2], nb[2])
+        a, b = d[0]
 
 
 def fs_carried(i):
@@ -655,8 +670,8 @@ def fs_carried(i):
         n = _NODES[k]
         if n[0] in FS_ENTRY:
             return n
-        if n[0] in ('fadd', 'fsub', 'fmul'):
-            stack += [n[2], n[1]]
+        if n[0] in ARITH:
+            stack += reversed(n[1:])
     return None
 
 
@@ -771,6 +786,115 @@ class FS64(A64Sim):
         return A64Sim.getx(self, r, ins)
 
 
+class FS64Fused(FS64):
+    """the A64 side of the fused form: FMLA and FMLS of .4s vectors are operations of their own, of three operands"""
+    def __init__(self, entry_v, entry_x, mem):
+        FS64.__init__(self, entry_v, entry_x, mem)
+        self.fused = {}                          # every fused value of the walk: its instruction
+
+    def step(self, t):
+        m = re.fullmatch(r'(fmla|fmls) v(\d+)\.4s, ?v(\d+)\.4s, ?v(\d+)\.4s', t)
+        if not m:
+            return FS64.step(self, t)
+        # [A64 fmla_advsimd_vec.txt:87, fmls_advsimd_vec.txt:87] FPMulAdd(Elem[V[d], e], +-Elem[V[n], e], Elem[V[m], e]),
+        # one rounding: a node with the accumulator first, never a sum of an fmul
+        d, n, mm = (int(x) for x in m.groups()[1:])
+        lanes = [mk(m.group(1), self.V[d][e], self.V[n][e], self.V[mm][e]) for e in range(4)]
+        self.fused.update((v, t) for v in lanes)
+        self.setv(d, lanes, t)
+
+
+# The fused form. z = data, w = twiddle; the product with the real part of the data is rounded, that with the imaginary
+# part is fused. A sum of two A32 products, each written as (part of z, part of w), is one of:
+#   re(z*w)       = zr*wr - zi*wi   -> fmls(fmul(zr, wr), zi, wi)
+#   im(z*w)       = zi*wr + zr*wi   -> fmla(fmul(zr, wi), zi, wr)       (its operands and those of the next in any order)
+#   re(z*conj w)  = zr*wr + zi*wi   -> fmla(fmul(zr, wr), zi, wi)
+#   im(z*conj w)  = zi*wr - zr*wi   -> fmls(fmul(zr, wi), zi, wr) = the A32 value negated: its readers x + v and x - v
+#                                      become x - t and x + t
+FUSE_RULE = {('fsub', ('re', 're'), ('im', 'im')): ('fmls', False),
+             ('fadd', ('im', 're'), ('re', 'im')): ('fmla', False), ('fadd', ('re', 'im'), ('im', 're')): ('fmla', False),
+             ('fadd', ('re', 're'), ('im', 'im')): ('fmla', False), ('fadd', ('im', 'im'), ('re', 're')): ('fmla', False),
+             ('fsub', ('im', 're'), ('re', 'im')): ('fmls', True)}
+FS_SPLIT, FS_HALF = 32, 16      # blocked split: 16 bytes of real parts, then the 16 bytes of their imaginary parts
+
+
+class FusedForm:
+    """the expressions that the fused form must compute, derived from those of the A32 side by FUSE_RULE. The parts of data
+    and twiddle are read off the address that the A32 side loaded the word from: byte 32*i + c of data or ws holds a real
+    part for c < 16, an imaginary part otherwise (32 divides n, and every loop-head pointer moves by multiples of 32)."""
+    def __init__(self):
+        self.memo, self.fused, self.bad = {}, {}, {}
+
+    def note(self, msg, i):
+        self.bad.setdefault(msg, i)
+        return False, i
+
+    @property
+    def findings(self):
+        return ['the A32 value %s: %s' % (fshow(i, 2), msg) for msg, i in self.bad.items()]
+
+    @staticmethod
+    def word(i):
+        """(region, part, address) of a loaded word, or None"""
+        n = _NODES[i]
+        if n[0] != 'm':
+            return None
+        s = dict(n[1][0])
+        if ('data' in s) == ('ws' in s) or any(k % FS_SPLIT for r, k in s.items() if r == 'j'):
+            return None
+        return 'z' if 'data' in s else 'w', 'im' if n[1][1] % FS_SPLIT >= FS_HALF else 're', n[1]
+
+    def product(self, i):
+        """(part of z, part of w, address of z, address of w) of the product of a data word and a twiddle, or None"""
+        n = _NODES[i]
+        w = {x[0]: x for x in map(self.word, n[1:]) if x} if n[0] == 'fmul' else {}
+        return (w['z'][1], w['w'][1], w['z'][2], w['w'][2]) if len(w) == 2 else None
+
+    def value(self, i):
+        """(negated, expression): the fused form of the A32 value i, or of its negation"""
+        if i not in self.memo:
+            self.memo[i] = self.derive(i)
+        return self.memo[i]
+
+    def derive(self, i):
+        n = _NODES[i]
+        if n[0] not in ARITH:
+            return False, i
+        if n[0] == 'fmul':
+            return self.note('a product outside a sum of two twiddle products', i)
+        p = [self.product(x) for x in n[1:]]
+        if any(p):
+            rule = FUSE_RULE.get((n[0], p[0][:2], p[1][:2])) if all(p) else None
+            if rule is None:
+                return self.note('not a component of z*w or z*conj w', i)
+            r, m = (0, 1) if p[0][0] == 're' else (1, 0)                       # the operand with zr, the one with zi
+            wr, wi = (r, m) if p[r][1] == 're' else (m, r)
+            if p[m][2] != lc(p[r][2], FS_HALF) or p[wi][3] != lc(p[wr][3], FS_HALF):
+                return self.note('the parts of different data or twiddles', i)
+            v = mk(rule[0], n[1 + r], *_NODES[n[1 + m]][1:])
+            self.fused[v] = i
+            return rule[1], v
+        (na, a), (nb, b) = self.value(n[1]), self.value(n[2])
+        if na:
+            return self.note('the first operand is negated in the fused form', i)
+        return False, mk({'fadd': 'fsub', 'fsub': 'fadd'}[n[0]] if nb else n[0], a, b)
+
+
+def fs_expect(tag, m32, B, out):
+    """the store map of the A32 side in the fused form; and every fused operation of the A64 walk must be one of it"""
+    form = FusedForm()
+    for a, v in m32.smap.items():
+        neg, m32.smap[a] = form.value(v)
+        if neg:
+            form.note('negated in the fused form, but stored', v)
+    out += ['%s: %s' % (tag, x) for x in form.findings]
+    extra = [t for v, t in B.fused.items() if v not in form.fused]
+    if extra:
+        out.append('%s: %d fused value(s) that are not one of a twiddle product in the fused form, first: %s' % (
+            tag, len(extra), extra[0]))
+    return len(form.fused)
+
+
 def fs_walk(sim, prog, arch, start, until, out):
     """walks prog from index start: until 'head' stops at the first label, 'branch' at the first conditional branch
     (not taken; the flags stay in sim.flags), 'ret' runs to the return and decides each b.ne / bne by the flags, which
@@ -844,8 +968,9 @@ def fs_side_findings(tag, sims, walk_out):
     return ['%s: %s' % (tag, v) for v in dict.fromkeys(fs + walk_out)]
 
 
-def fs_compare(tag, m32, m64, out):
-    """the store maps of the two sides: the same written words, each with the same final expression"""
+def fs_compare(tag, m32, m64, out, want='A32'):
+    """the store maps of the two sides: the same written words, each with the same final expression. want: what the
+    findings call the expression of the A32 side"""
     s32, s64 = m32.smap, m64.smap
     lost = [a for a in s32 if a not in s64]
     extra = [a for a in s64 if a not in s32]
@@ -859,10 +984,10 @@ def fs_compare(tag, m32, m64, out):
         a = diff[0]
         c = fs_carried(s64[a])
         d32, d64 = fs_first_diff(s32[a], s64[a])
-        out.append('%s: %d output word(s) end with a different value; first %s: A32 %s vs A64 %s; they differ in '
-                   'A32 %s vs A64 %s%s' % (
-                       tag, len(diff), ashow(a), fshow(s32[a], 2), fshow(s64[a], 2), fshow(d32, 2), fshow(d64, 2),
-                       '' if c is None else ' (the A64 value depends on %s)' % fshow(mk(*c))))
+        out.append('%s: %d output word(s) end with a different value; first %s: %s %s vs A64 %s; they differ in '
+                   '%s %s vs A64 %s%s' % (
+                       tag, len(diff), ashow(a), want, fshow(s32[a], 2), fshow(s64[a], 2), want, fshow(d32, 2),
+                       fshow(d64, 2), '' if c is None else ' (the A64 value depends on %s)' % fshow(mk(*c))))
 
 
 def fs_abi(tag, B, x0, v0, out):
@@ -876,10 +1001,11 @@ def fs_abi(tag, B, x0, v0, out):
             out.append('%s: the low half of v%d is not preserved' % (tag, r))
 
 
-def fs_induction(kernel, name, prog32, prog64, out):
+def fs_induction(kernel, name, prog32, prog64, out, form='plain'):
     """the loop of x8/x8_t for every n: loop-head GPR state H(j) = H(0) + j*step proven by induction on each side,
     one iteration at symbolic j compared word by word, the exit conditions compared and decided; returns a detail
     line (the A64 loop-head state) or None"""
+    A64 = FS64Fused if form == 'fused' else FS64
     heads = [[i for i, p in enumerate(prog) if p[0] == 'label'] for prog in (prog32, prog64)]
     if len(heads[0]) != 1 or len(heads[1]) != 1:
         out.append('%s: expected exactly one loop label (A32 %d, A64 %d)' % (name, len(heads[0]), len(heads[1])))
@@ -897,7 +1023,7 @@ def fs_induction(kernel, name, prog32, prog64, out):
         sims, mems, wo, msgs = [], [], [], []
 
         def sim(regs, vec, mem):
-            s = FS32(vec, regs, mem) if arch == 32 else FS64(vec, regs, mem)
+            s = FS32(vec, regs, mem) if arch == 32 else A64(vec, regs, mem)
             sims.append(s); mems.append(mem)
             return s
 
@@ -951,7 +1077,7 @@ def fs_induction(kernel, name, prog32, prog64, out):
         flush()
         if arch == 64 and ev == 'ret':
             fs_abi(tag, S, x0, v0, out)
-        res[arch] = (Hj, step, f, body)
+        res[arch] = (Hj, step, f, body, S)
     f32, f64 = res[32][2], res[64][2]
     if f32 != want_f:
         out.append('%s: the A32 exit condition is %s, not n - 32*(j+1): the trip count cannot be decided' % (
@@ -959,18 +1085,24 @@ def fs_induction(kernel, name, prog32, prog64, out):
     if f64 != f32:
         out.append('%s: the exit conditions differ: A32 %s vs A64 %s' % (
             name, 'unset' if f32 is None else ashow(f32), 'unset' if f64 is None else ashow(f64)))
-    fs_compare('%s (iteration j)' % name, res[32][3], res[64][3], out)
+    tag, nf = '%s (iteration j)' % name, 0
+    if form == 'fused':
+        nf = fs_expect(tag, res[32][3], res[64][4], out)
+    fs_compare(tag, res[32][3], res[64][3], out, FS_WANT[form])
     Hj, step, body = res[64][0], res[64][1], res[64][3]
     if not res[32][3].smap:
         out.append('%s: the A32 loop body writes no word: nothing to compare' % name)
     moving = sorted((r for r in Hj if step[r]), key=lambda r: int(r[1:]))
-    return '%s: A64 loop head j: %s; exit when n - 32*(j+1) = 0; iteration j writes %d words in rows %s' % (
+    return '%s: A64 loop head j: %s; exit when n - 32*(j+1) = 0; iteration j writes %d words in rows %s%s' % (
         name, ', '.join('%s = %s' % (r, ashow(Hj[r])) for r in moving), len(body.smap),
-        ','.join(str(k) for k in sorted({dict(a[0]).get('n', 0) for a in body.smap})))
+        ','.join(str(k) for k in sorted({dict(a[0]).get('n', 0) for a in body.smap})),
+        '; %d fused values' % nf if form == 'fused' else '')
 
 
-def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', 'x8_t'), include_dir=None, cpp='gcc'):
+def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', 'x8_t'), include_dir=None, cpp='gcc',
+                form='plain'):
     """the final-state mode: (findings, detail lines)"""
+    A64 = FS64Fused if form == 'fused' else FS64
     src = open(src_path).read().split('\n')
     findings, details = form_findings(asm_path, ['%s_%s_%s' % (prefix, k, d) for k in kernels for d in 'fi']), []
     try:
@@ -987,7 +1119,7 @@ def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', '
                 findings.append(str(ex)); continue
             prog32 = a32_program(src, k, fw)
             loops = any(p[0] == 'label' for p in prog32)
-            words = []
+            words, nf = [], 0
             for J in ((1, 2, 3) if loops else (0,)):
                 n = FS_CHUNK * J
                 argv = {'data': L('data'), 'ws': L('ws'), 'n': L(None, n)}
@@ -997,7 +1129,7 @@ def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', '
                 tag = '%s (n = %d)' % (name, n) if loops else name
                 q0, r0, v0, x0 = fs_entry(k, argv)
                 A = FS32(q0, r0, FSMem('A32', cls, where))
-                B = FS64(v0, x0, FSMem('A64', cls, where))
+                B = A64(v0, x0, FSMem('A64', cls, where))
                 wo = []
                 try:
                     e32, _ = fs_walk(A, prog32, 32, 0, 'ret', wo)
@@ -1007,24 +1139,28 @@ def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', '
                 findings += fs_side_findings(tag, (A, B), wo)
                 if e64 == 'ret':
                     fs_abi(tag, B, x0, v0, findings)
-                fs_compare(tag, A.mem, B.mem, findings)
+                if form == 'fused':
+                    nf = fs_expect(tag, A.mem, B, findings)
+                fs_compare(tag, A.mem, B.mem, findings, FS_WANT[form])
                 words.append(len(A.mem.smap))
             if loops:
-                d = fs_induction(k, name, prog32, prog64, findings)
+                d = fs_induction(k, name, prog32, prog64, findings, form)
                 if d:
                     details.append(d + '; n = 32, 64, 96: %s output words' % ', '.join(map(str, words)))
             else:
-                details.append('%s: %s output words' % (name, ', '.join(map(str, words))))
+                details.append('%s: %s output words%s' % (name, ', '.join(map(str, words)),
+                                                          '; %d fused values' % nf if form == 'fused' else ''))
     return findings, details
 
 
-def report_final(f, details, path, prefix, kernels=('x4', 'x8', 'x8_t')):
+def report_final(f, details, path, prefix, kernels=('x4', 'x8', 'x8_t'), form='plain'):
     if not f:
-        print('check-asm %s %s_{%s}_{f,i}: EQUIVALENT in the final state under the preconditions %s (every output '
+        print('check-asm %s %s_{%s}_{f,i}: EQUIVALENT in the final state %sunder the preconditions %s (every output '
               'word: the same expression with the same operations and operand order, the same written words; whole '
               'functions at n = 32, 64, 96 and one iteration j from the induction-proven loop-head state; x19-x30, SP '
               'and the low halves of v8-v15 preserved, no x18; closed vocabulary, .4s only; neon64_asm.h form)' % (
-                  os.path.basename(path), prefix, ','.join(kernels), FS_PRE))
+                  os.path.basename(path), prefix, ','.join(kernels),
+                  'to the fused form of the A32 source ' if form == 'fused' else '', FS_PRE))
         for d in details:
             print('   ' + d)
     else:
@@ -1045,13 +1181,17 @@ def main():
                     help='trace (default): the same word events in the same order; final-state: the same final content '
                          'of every output word and the final ABI state, under the printed preconditions')
     ap.add_argument('--kernels', default=','.join(KERN), help='the kernels to check, separated by commas (default all)')
+    ap.add_argument('--form', default='plain', choices=('plain', 'fused'),
+                    help='fused (final-state mode only): compare with the A32 source in the fused form')
     a = ap.parse_args()
+    if a.form == 'fused' and a.mode != 'final-state':
+        ap.error('--form fused needs --mode final-state')
     kernels = tuple(a.kernels.split(','))
     if len(set(kernels)) != len(kernels) or not set(kernels) <= set(KERN):
         ap.error('--kernels: expected distinct names of %s' % ', '.join(KERN))
     if a.mode == 'final-state':
-        f, details = check_final(a.src, a.asm, a.prefix, kernels, include_dir=a.include_dir, cpp=a.cpp)
-        report_final(f, details, a.asm, a.prefix, kernels)
+        f, details = check_final(a.src, a.asm, a.prefix, kernels, include_dir=a.include_dir, cpp=a.cpp, form=a.form)
+        report_final(f, details, a.asm, a.prefix, kernels, a.form)
     else:
         f = check(a.src, a.asm, a.prefix, a.image, kernels, include_dir=a.include_dir, cpp=a.cpp)
         report(f, a.asm, a.prefix, kernels)
