@@ -99,10 +99,10 @@ if(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
   message(WARNING "Dynamic code is not supported on AArch64, disabling dynamic code.")
   set(DISABLE_DYNAMIC_CODE ON)
 endif(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
-if(FFTS_TARGET_ANDROID_ARM32)
-  # the static kernels: no memory that is both writable and executable in an application
+if(ANDROID)
+  # static code on every ABI: no memory that is both writable and executable in an application
   set(DISABLE_DYNAMIC_CODE ON)
-endif(FFTS_TARGET_ANDROID_ARM32)
+endif(ANDROID)
 
 # check existence of various headers
 check_include_file(malloc.h    HAVE_MALLOC_H)
