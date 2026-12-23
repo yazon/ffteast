@@ -41,6 +41,7 @@ Options, `-D<option>=ON` or `OFF`:
     ENABLE_STATIC                       Build libffts.a. Default ON.
     ENABLE_SHARED                       Build libffts.so. Default OFF.
     GENERATE_POSITION_INDEPENDENT_CODE  Position-independent code. Default OFF.
+    ENABLE_JNI                          Build libffts_jni.so for the Java class. Default OFF.
 
 AArch64 Linux, cross build on an x86-64 host with the GNU cross compiler (Debian and Ubuntu:
 `gcc-aarch64-linux-gnu libc6-dev-arm64-cross`) and a test run under qemu (`qemu-user`):
@@ -77,6 +78,23 @@ Using
 block in row-major order. A real forward transform of N floats gives N/2 + 1 complex values. Transforms are not
 normalised: a backward transform after a forward one gives N times the input. Compile and link with
 `pkg-config --cflags --libs ffts`.
+
+
+Java
+----
+
+The class `nz.ac.waikato.ffts.FFTS` in `java/src` calls the library through JNI, on Android and on a Linux JVM (Java 8 or
+later). Configure with `-DENABLE_JNI=ON`, which builds `libffts_jni.so` with the library inside, and add `java/src` to the
+Java sources of the program.
+
+    try (FFTS plan = FFTS.complex(FFTS.FORWARD, N)) {
+        plan.execute(in, out);                         // two float arrays of 2 * N elements
+    }
+
+`FFTS.complex` and `FFTS.real` make plans of one and of two dimensions; `inputLength()` and `outputLength()` give the array
+lengths. `execute` also takes offsets into the arrays, and direct `FloatBuffer`s. A plan keeps native memory until
+`close()`. It runs one transform at a time; different plans run in parallel. Sizes that are not supported throw
+`IllegalArgumentException`.
 
 
 Performance
