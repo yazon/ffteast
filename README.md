@@ -13,12 +13,13 @@ Transform in the South, from commit `b22d839`, and ports its NEON code to AArch6
 * Real transforms in one dimension, of a power-of-two size N ≥ 4, and in two, N1 × N2 with any N1 ≥ 2 and a power of
   two N2 ≥ 4.
 * SIMD code for x86 (SSE), 32-bit ARM (NEON, Linux and Android) and AArch64 (NEON, Armv8.0-A, Linux and Android);
-  portable C code elsewhere.
+  portable C code elsewhere, and for x86 on Android. No build generates code at run time.
 * The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Those of the
   passes after the first use fused multiply-add, so the results differ from those of the 32-bit ARM NEON build in the
   last bits.
 
-The library, its header and its pkg-config file keep the FFTS names: `libffts`, `ffts.h` and `ffts.pc`.
+The library, its header and its pkg-config file keep the FFTS names: `libffts`, `ffts.h` and `ffts.pc`. Not kept are the
+code generator of FFTS, which wrote the transforms at run time, its VFP code for 32-bit ARM and its AltiVec macros.
 
 
 Building
@@ -36,12 +37,14 @@ The install prefix is fixed at configure time; `cmake --install --prefix` does n
 Options, `-D<option>=ON` or `OFF`:
 
     ENABLE_NEON                         NEON code. Default ON on AArch64 Linux and on Android, OFF elsewhere.
-    ENABLE_VFP                          VFP code for 32-bit ARM. Default OFF.
-    DISABLE_DYNAMIC_CODE                No code generation at run time. Default OFF; always ON on AArch64 and Android.
     ENABLE_STATIC                       Build libffts.a. Default ON.
     ENABLE_SHARED                       Build libffts.so. Default OFF.
     GENERATE_POSITION_INDEPENDENT_CODE  Position-independent code. Default OFF.
     ENABLE_JNI                          Build libffts_jni.so for the Java class. Default OFF.
+
+On a 32-bit ARM machine whose CPU has NEON, a native build turns `ENABLE_NEON` on by itself. A cross build for 32-bit ARM
+Linux needs `-DENABLE_NEON=ON` and the compiler flags for NEON, such as `-march=armv7-a -mfpu=neon -mfloat-abi=hard`, in
+`CMAKE_C_FLAGS` and `CMAKE_ASM_FLAGS`.
 
 AArch64 Linux, cross build on an x86-64 host with the GNU cross compiler (Debian and Ubuntu:
 `gcc-aarch64-linux-gnu libc6-dev-arm64-cross`) and a test run under qemu (`qemu-user`):
@@ -144,9 +147,8 @@ API level 37.
 Notes
 -----
 
-* Buffers aligned to 16 bytes are recommended. The AArch64 code and the 32-bit ARM static NEON code give the same results
-  for any 4-byte alignment. The x86 SSE code and the 32-bit ARM NEON code generated at run time (not on Android) can fault
-  on a buffer that is not aligned to 16 bytes.
+* The x86 SSE code needs buffers aligned to 16 bytes and can fault on others. All other code needs the alignment of a
+  float, 4 bytes, and gives the same results for any such buffer; 16 bytes are recommended there too.
 * In place, `ffts_execute(p, buf, buf)` gives the out-of-place result for complex 1-D, real 1-D (`buf` holds N + 2
   floats) and complex 2-D transforms, except complex 1-D of a power-of-two N ≥ 32, which gives wrong results. Other
   transforms are not tested in place.
@@ -166,10 +168,6 @@ Notes
 * The largest size of one complex dimension is 2^28, and 2^27 if it is not a power of two; on 32-bit targets it is 2^26 and
   2^25. A real dimension can be twice as large. The constructors return NULL for larger sizes.
 
-Known bugs, inherited from FFTS:
-
-* 32-bit ARM builds with VFP code generated at run time crash for power-of-two sizes of 32 or more.
-
 
 Testing
 -------
@@ -180,4 +178,4 @@ The test gate, `tests/gate/run_gate.sh`, runs in CI on every pull request; see `
 Licence
 -------
 
-BSD 3-Clause, see `LICENSE`. The files under `src/arch/` keep their MIT licence (`src/arch/LICENSE`).
+BSD 3-Clause, see `LICENSE`.
