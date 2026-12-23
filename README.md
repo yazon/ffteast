@@ -43,9 +43,9 @@ Options, `-D<option>=ON` or `OFF`:
     GENERATE_POSITION_INDEPENDENT_CODE  Position-independent code. Default OFF.
     ENABLE_JNI                          Build libffts_jni.so for the Java class. Default OFF.
 
-On a 32-bit ARM Linux machine whose CPU has NEON, a native build has the NEON code whatever `ENABLE_NEON` says. A cross
-build for 32-bit ARM Linux needs `-DENABLE_NEON=ON` and the compiler flags for NEON, such as `-march=armv7-a -mfpu=neon
--mfloat-abi=hard`, in `CMAKE_C_FLAGS` and `CMAKE_ASM_FLAGS`.
+On a 32-bit ARM Linux machine whose CPU has NEON, a native build has the NEON code by default. A cross build for 32-bit
+ARM Linux needs `-DENABLE_NEON=ON` and the compiler flags for NEON, such as `-march=armv7-a -mfpu=neon -mfloat-abi=hard`,
+in `CMAKE_C_FLAGS` and `CMAKE_ASM_FLAGS`.
 
 AArch64 Linux, cross build on an x86-64 host with the GNU cross compiler (Debian and Ubuntu:
 `gcc-aarch64-linux-gnu libc6-dev-arm64-cross`) and a test run under qemu (`qemu-user`):
