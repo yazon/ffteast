@@ -10,7 +10,10 @@
  * qsort of the C library, for one, does without its buffer. Every plan is run and compared bit for bit with a plan that
  * was made without a failure, and must leave no block when it is freed.
  *
- * One line per constructor, sizes, sign and mode: <constructor> <sizes> <sign> <once|on> failures=<k> chk=<flags>
+ * Then it asks for sizes for which the amount of memory would wrap around, or that are larger than the library supports:
+ * the constructor must return NULL and leave no block (mode "large").
+ *
+ * One line per constructor, sizes, sign and mode: <constructor> <sizes> <sign> <once|on|large> failures=<k> chk=<flags>
  * chk: P a plan with other results, or none without a failure, L a block left, N no allocation was seen, "-" none. The last line is
  * "END alloc_fail lines=<n> flagged=<n>"; the exit status is 0 whenever the program reaches it.
  */
@@ -123,6 +126,26 @@ int main(void)
                        sign, persistent ? "on" : "once", k, plan ? "P" : "", leak ? "L" : "", k ? "" : "N", plan || leak || !k ? "" : "-");
                 fflush(stdout);
             }
+        }
+    }
+    for (c = 0; c < 11; c++) {
+        /* the largest power of two, half of the bits of a size and all of them */
+        const size_t m = (size_t) 1 << (sizeof m > 4 ? 28 : 26), h = (size_t) 1 << (sizeof h * 4), all = (size_t) -1;
+        const size_t large[11][4] = {
+            { C1, 2 * m }, { C1, m + 1 }, { C1, m / 2 + 1 }, { C1, all / 2 + 1 }, { C1, all }, { C2, h, h }, { C2, all / 2 + 1, 2 },
+            { C3, h, h, 2 }, { R1, 4 * m }, { R2, h, h }, { R2, all / 1024, 1024 }
+        };
+        for (sign = -1; sign <= 1; sign += 2) {
+            ffts_plan_t *p;
+            live = 0;
+            left = -1;
+            counting = 1;
+            p = make(large[c], sign);
+            counting = 0;
+            lines++;
+            flagged += p || live;
+            printf("%s %zux%zux%zu %d large failures=0 chk=%s%s%s\n", name[large[c][0]], large[c][1], large[c][2], large[c][3], sign,
+                   p ? "P" : "", live ? "L" : "", p || live ? "" : "-");
         }
     }
     printf("END alloc_fail lines=%ld flagged=%ld\n", lines, flagged);
