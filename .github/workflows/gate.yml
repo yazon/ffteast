@@ -3,9 +3,9 @@
 #
 # The gate (tests/gate/run_gate.sh) in CI. One job; the event selects its tier and its name:
 #   pull request into main   full tier      "gate (full tier)"      the check that guards merges: keep the name
-#   nightly schedule         full tier      "gate (full tier)"
+#   nightly schedule         release tier   "gate (release tier)"   full, every size in every variant, GCC 14 and CMake 4
 #   push to main             quick tier     "gate (quick tier)"
-#   manual dispatch          release tier   "gate (release tier)"   full + GCC 14 and CMake 4, installed only here
+#   manual dispatch          release tier   "gate (release tier)"   the same
 # Every tier has the Android stage, so every run needs the Android NDK r30: the runner image's copy if it has that
 # revision, else the cached one, else one installed with the runner's sdkmanager (then cached, keyed on the version).
 # That stage also runs 32-bit Android programs, which need process ids of at most 65535: a step lowers kernel.pid_max.
@@ -38,11 +38,11 @@ env:
 
 jobs:
   gate:
-    name: gate (${{ github.event_name == 'push' && 'quick' || github.event_name == 'workflow_dispatch' && 'release' || 'full' }} tier)
+    name: gate (${{ github.event_name == 'push' && 'quick' || (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && 'release' || 'full' }} tier)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      GATE_TIER: ${{ github.event_name == 'push' && 'quick' || github.event_name == 'workflow_dispatch' && 'release' || 'full' }}
+      GATE_TIER: ${{ github.event_name == 'push' && 'quick' || (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && 'release' || 'full' }}
     steps:
       - name: Check out the full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

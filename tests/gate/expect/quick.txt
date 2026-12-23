@@ -103,7 +103,7 @@ S6.runs         1196  runs of the eight out-of-place kinds on the generic C buil
 S6.a32          812   complex runs of the generic C build equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
 S6.a32n         252   real 1-D runs of the generic C build equal to a32n
 S6.e3           336   real 1-D and 2-D runs of the generic C build equal to e3 (252 + 84)
-S6.shared       1980  runs of the generic C build's shared-library harness, byte-identical to its static one
+S6.shared       1812  runs of the generic C build's shared-library harness, byte-identical to its static one
 S6.bound        156   pattern-0 out-of-place runs of the generic C build with a reference within the numeric error bound (40 complex pow2 1-D, 22 pow2 2-D, 8 pow2 3-D on the formula; 86 on the relative metrics)
 S6.ip_c1d_small 56    in-place runs of the generic C build equal to out of place, complex 1-D N <= 16
 S6.ip_bluestein 280   in-place runs of the generic C build equal to out of place, Bluestein
@@ -115,7 +115,7 @@ S6.kern.build   2     libffts.a and libffts.so of the library under test: the de
 S6.kern.configure 3   kernel objects of the default list in its libffts.a (no ARM32 assembly, HAVE_NEON and -ffp-contract=off, no CMake warning)
 S6.kern.runs    1196  runs of the eight out-of-place kinds on the library under test, all checks clean
 S6.kern.model   1932  runs of the library under test equal to its C model, every kind but the unsupported in-place pow2 N >= 32
-S6.kern.shared  1980  runs of the library under test's shared-library harness, byte-identical to its static one
+S6.kern.shared  1812  runs of the library under test's shared-library harness, byte-identical to its static one
 S6.kern.bound   156   pattern-0 out-of-place runs of the library under test within the numeric error bound
 S6.kern.ip      784   in-place runs of the library under test equal to out of place (the four kinds)
 S6.kern.differs 868   out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
@@ -127,7 +127,7 @@ S6.plain.runs   1196  runs of the eight out-of-place kinds on the plain library,
 S6.plain.a32    812   complex runs of the plain library equal to a32
 S6.plain.a32n   252   real 1-D runs of the plain library equal to a32n
 S6.plain.e3     336   real 1-D and 2-D runs of the plain library equal to e3
-S6.plain.shared 1980  runs of the plain library's shared-library harness, byte-identical to its static one
+S6.plain.shared 1812  runs of the plain library's shared-library harness, byte-identical to its static one
 S6.plain.bound  156   pattern-0 out-of-place runs of the plain library within the numeric error bound
 S6.plain.ip     784   in-place runs of the plain library equal to out of place (the four kinds)
 S6.plain.symmetry 4895760 comparisons of e2e/symmetry.c on the plain library, its seven identities, none violated
@@ -187,6 +187,7 @@ R.c2d           3174  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT on 
 R.alloc         354   the same on ARM32 config A, ARM32 generic C and x86-64 (118 each)
 R.plans         2646  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A, ARM32 generic C and x86-64 builds of the work tree (882 each)
 R.default_off   4     default configures of the work tree outside AArch64 Linux and Android (ARM32, the toolchain file alone; x86-64; AArch64 as an Apple and as a Windows target, configure only) with ENABLE_NEON OFF and no HAVE_NEON, as b22d839
+R.native32      2     configures as on a 32-bit ARM machine with NEON: on by default, off if it is switched off
 R.a32_text      12    ARM32 config A objects compared by .text (libffts.a, ffts_test); exactly the six that inline the allocator, ffts_transpose.c and the assembly objects differ
 R.a32_kernels   1736  instructions of neon32_static.S in ARM32 config A equal to b22d839's without the alignment hints; 11 hidden ARM functions
 R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)

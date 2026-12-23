@@ -286,6 +286,7 @@ R.c2d           3174  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT on 
 R.alloc         354   the same on ARM32 config A, ARM32 generic C and x86-64 (118 each)
 R.plans         2646  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A, ARM32 generic C and x86-64 builds of the work tree (882 each)
 R.default_off   4     default configures of the work tree outside AArch64 Linux and Android (ARM32, the toolchain file alone; x86-64; AArch64 as an Apple and as a Windows target, configure only) with ENABLE_NEON OFF and no HAVE_NEON, as b22d839
+R.native32      2     configures as on a 32-bit ARM machine with NEON: on by default, off if it is switched off
 R.a32_text      12    ARM32 config A objects compared by .text (libffts.a, ffts_test); exactly the six that inline the allocator, ffts_transpose.c and the assembly objects differ
 R.a32_kernels   1736  instructions of neon32_static.S in ARM32 config A equal to b22d839's without the alignment hints; 11 hidden ARM functions
 R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)

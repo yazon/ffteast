@@ -23,9 +23,16 @@ NFAIL=0
 declare -A CNT=()
 RECORD=
 
-summary_line() { echo "SUMMARY $NPASS PASS $NFAIL FAIL"; }
+summary_line() { SUMMARY_DONE=1; echo "SUMMARY $NPASS PASS $NFAIL FAIL"; }
 # infrastructure error: exit 2 (the summary counts the error as one more failure)
 die() { echo "ERROR: $*" >&2; NFAIL=$((NFAIL + 1)); summary_line; exit 2; }
+# gate_exit: the EXIT trap of run_gate.sh. Without a summary the script was stopped by a command that failed where none may:
+# an error of the gate (exit 2) and not a verdict
+gate_exit() {
+    [ -z "${SUMMARY_DONE:-}" ] || return 0
+    echo "INFO: last criterion before the stop: $(tail -n 1 "$RECORD" 2> /dev/null | cut -d' ' -f1)"
+    die "the gate stopped by itself (${STOP_AT:-in a function}); what follows did not run"
+}
 
 rec() {
     local id=$1 n=$2
@@ -467,6 +474,15 @@ lines_eval() {
 # calls of e2e/alloc_fail.c that stand every failed allocation
 c2d_eval() { lines_eval c2d c2d_dft "$@"; }
 alloc_eval() { lines_eval alloc alloc_fail "$@"; }
+
+# same_runs <A> <B>: the run lines of the harness output B are those of A, byte for byte, up to the size limit of B (its
+# line "LIMIT ffts_hash <points>"; without one every line)
+same_runs() {
+    local l
+    l=$(sed -n 's/^LIMIT ffts_hash //p' "$2" 2> /dev/null | sort -n | head -n 1 || true)
+    cmp -s <(runs_upto "$1" "${l:-0}") <(runs_upto "$2" 0)
+}
+runs_upto() { awk -v l="$2" '/ chk=/ { n = split($2, d, "x"); p = 1; for (i = 1; i <= n; i++) p *= d[i]; if (!l || p <= l) print }' "$1" 2> /dev/null; }
 
 # hash_file <name> <kind...>: concatenate the per-kind outputs of <name>, in the given order, to $WORK/res/<name>.txt
 hash_file() {
