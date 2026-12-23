@@ -6,8 +6,8 @@ cmake_minimum_required(VERSION 2.8.12...3.28 FATAL_ERROR)
 project(ffts C ASM)
 
 # TODO: to support AutoConfigure building, this should came from "template" file
-set(FFTS_MAJOR 0)
-set(FFTS_MINOR 14)
+set(FFTS_MAJOR 1)
+set(FFTS_MINOR 0)
 set(FFTS_MICRO 0)
 
 set(FFTS_VERSION "ffts-${FFTS_MAJOR}.${FFTS_MINOR}.${FFTS_MICRO}")
