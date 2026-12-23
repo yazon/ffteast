@@ -53,7 +53,8 @@
 #       generators' source src/neon_static.s has its pinned sha256. plain: the generated plain x source equals its
 #       pinned sha256 (PLAIN_SHA) and the one regen.sh --plain writes; check_x48.py --form plain proves it equivalent to
 #       the A32 source in its final-state mode on the six functions and in its trace mode on x4, which keeps the A32
-#       access order; its .text is pinned
+#       access order; its .text is pinned. ARM32: src/neon32_static.S equals, byte for byte, what tools/neon32/derive.py
+#       writes from the assembly sources of b22d839
 #   S2  static checks of the AArch64 objects of the generic C builds (-DENABLE_NEON=OFF: glibc and the NDK; static and
 #       shared libraries): no fused multiply-add, no FPCR/FPSR access, no x18 in the NDK objects; the compiler warnings
 #       of these builds are within the pinned sets (lib.sh) and they have no linker warning; each shared library exports
@@ -152,7 +153,18 @@
 #       tier: the harness linked statically against bionic runs under qemu-aarch64 -cpu cortex-a53, prints the glibc
 #       hash file of the same configure in S6 and logs no aligned_alloc failure; the default builds also equal the
 #       model of S6, and e2e/plan_args.c gives the lines
-#       of S6 against the default build at API 37. Full tier, BTI (API 37, the default
+#       of S6 against the default build at API 37. 32-bit ARM (armeabi-v7a): the default configure at API 21, whose C
+#       code is Thumb, full tier also at API 37, in ARM mode and with -DENABLE_NEON=OFF. The default configure has
+#       ENABLE_NEON ON and no run-time code without any option; libffts.a, libffts.so and ffts_test build without a
+#       linker warning and with the pinned compiler warnings; libffts.so exports exactly the API; the ten kernels and
+#       neon_transpose8 of src/neon32_static.S are hidden functions in ARM state with the instructions of a32; no text
+#       relocation, no executable stack, no fused operation, no FPSCR write. Programs linked statically against the
+#       32-bit bionic run under qemu-arm: the harness equals a32 (complex kinds, real 1-D) and, for real 2-D, ARM32
+#       config A of the work tree (R), also with the buffers 4 and 8 bytes after a 64-byte boundary (quick tier: the
+#       short kinds); every transpose of ab/ab_loops.c equals its definition; e2e/plan_args.c, real 2-D included, and
+#       e2e/plan_mem.c, without sanitizers, are clean. Full tier: each refused floating-point flag stops the configure.
+#       That C library stops a program whose process id is above 65535, so these programs run in a process id namespace
+#       (bwrap) or, where kernel.pid_max is at most 65535, directly; else exit 2. Full tier, BTI (API 37, the default
 #       configure: the S1 kernels): btik with -mbranch-protection=standard on the C and ASM flags, btic on the C flags
 #       only (CMakeLists.txt copies it to the ASM flags), linked with -z force-bti; every kernel object, libffts.so and
 #       program carries the property BTI, PAC, the ten entries start with bti c; under qemu-aarch64 -cpu max (BTI
@@ -194,28 +206,43 @@
 #       NaN changes, and in an fmla, where only NaNs in the tables show it) differ from the model at exactly their
 #       sizes N; the odd last column skipped in the last h mod 8 rows and a zip2 result stored for a zip1 result differ
 #       in the transposes and fail their definition check
-#   R   regression: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t fix) run
-#       by run, the ARM32 real 2-D fault included, with as many fused multiply-adds; the .text of the ARM32 config A
-#       objects equals b22d839's except in the six objects that inline the aligned allocator; the source changes
-#       against b22d839 are within the allowed list; the ARM32 config A build compiles the plan-layout asserts of
-#       src/ffts_static.c; the twiddle-table layout of 7 preprocessor configurations (ARM32 with NEON, VFP or
-#       neither, AArch64 with NEON or not, x86-64 with SSE or not): the FFTS_LUT_LAYOUT_* macro of
+#   R   regression and ARM32: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t
+#       fix) run by run in every kind but real 2-D, with as many fused multiply-adds; the .text of the ARM32 config A
+#       objects equals b22d839's except in the six objects that inline the aligned allocator, in ffts_transpose.c and in
+#       the assembly, where src/neon32_static.S takes the place of src/neon.s and src/neon_static.s with the same
+#       instructions, without their alignment hints; the source changes against b22d839 are within the allowed list; the
+#       ARM32 config A build compiles the plan-layout asserts of src/ffts_static.c. What b22d839 cannot do on ARM32:
+#       real 2-D equals e3 (and real 1-D a32n) in a config A build whose real loops are the C ones; config A gives the
+#       same output with the buffers 4 and 8 bytes after a 64-byte boundary (quick tier: the short kinds); generic C
+#       (the toolchain file and no run-time code) equals a32, a32n and e3 in every kind; every transpose of
+#       ab/ab_loops.c equals its definition in both, and e2e/plan_args.c finds every plan right in both (on x86-64 its
+#       1-D plans). The twiddle-table layout of 9 preprocessor configurations (ARM32 with NEON or VFP, static and
+#       run-time code, or neither, AArch64 with NEON or not, x86-64 with SSE or not): the FFTS_LUT_LAYOUT_* macro of
 #       src/ffts_internal.h (-E -dM) and the layout the three layout sites of src/ffts.c select (-fdirectives-only)
 #       equal their pins, and the sites of b22d839 select the pinned upstream layout (unchanged except AArch64 with
-#       NEON, which gets A); the ARM32 default configure (the toolchain file alone) and the x86-64 default build leave
-#       ENABLE_NEON OFF and HAVE_NEON undefined, as b22d839 did, and so do two AArch64 configures (configure only, the
-#       GNU cross compiler, try_compile as static libraries) that CMake treats as Apple and as Windows targets, where
-#       the kernels' ELF form does not apply. Full tier: the x86-64 -march=haswell and ARM32 -mfpu=neon-vfpv4 builds
+#       NEON, which gets A, and generic C on ARM32, which gets B). The ARM32 default configure (the toolchain file
+#       alone) and the x86-64 default build leave ENABLE_NEON OFF and HAVE_NEON undefined, as b22d839 did, and so do two
+#       AArch64 configures (configure only, the GNU cross compiler, try_compile as static libraries) that CMake treats
+#       as Apple and as Windows targets, where the kernels' ELF form does not apply. Full tier: the x86-64
+#       -march=haswell and ARM32 -mfpu=neon-vfpv4 builds
 #       equal b22d839's run by run, with as many fused multiply-adds
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
 #       numeric error, three defects of the plan code (MEM_PLANTS, for the sanitizer build of S6), changes outside the
-#       allowed-diff list, three defects of the twiddle-table layout selector
-#       (AArch64 with NEON not on A, the ARM32 layout-C branch removed, the table loops of src/ffts.c back on the
-#       upstream gates; each red in exactly its configurations of R's table), the defaults of ENABLE_NEON swapped in a
+#       allowed-diff list, four defects of the twiddle-table layout selector
+#       (AArch64 with NEON not on A, the layout-C branch of the VFP run-time code removed, layout C for every ARM32
+#       build without NEON, the table loops of src/ffts.c back on the upstream gates; each red in exactly its
+#       configurations of R's table), the defaults of ENABLE_NEON swapped in a
 #       copy of CMakeLists.txt (its default AArch64 build fails the default-is-NEON check of S2, its four default
 #       configures of R the default-is-OFF check of R), the Apple and Windows exclusions removed from the condition of
-#       the default in another copy (its Apple and Windows AArch64 configures fail the check of R), a toolchain emulator
+#       the default in another copy (its Apple and Windows AArch64 configures fail the check of R). The ARM32 checks:
+#       src/neon32_static.S with a changed byte (S1), with a changed instruction, an alignment hint, without its .type
+#       or its .hidden lines (the check of R and S7), and three sources that derive.py must refuse; config A with
+#       b22d839's assembly, whose hints stop it at offsets 4 and 8; three weaker conditions of neon_transpose8, which
+#       the transposes and real 2-D see; generic C with the twiddle table in layout C, whose results are wrong; the
+#       Thumb build of Android with an assembly object without .type, which stops at once; planted objects for the
+#       static checks of S7; copies of CMakeLists.txt whose armeabi-v7a configure has no NEON or keeps the run-time code
+#       and, in the full tier, accepts -ffast-math; the rule for the process ids. A toolchain emulator
 #       without -cpu cortex-a53, planted
 #       objects with a fused multiply-add, an FPCR access and an x18 use and a shared library with an extra exported
 #       function (S2), a planted compiler and a planted linker warning (S2, S7), each plan offset of
@@ -293,14 +320,15 @@
 #       x86-64 default and the NDK API 37 default without a CMake warning (the AArch64 dynamic-code warning aside),
 #       and builds a library under test that is byte-identical to the CMake 3 build of S6
 # Exit status: 0 every criterion passed, 1 a criterion failed, 2 infrastructure (a missing tool, among them the NDK
-# and, in the release tier, GCC 14 and CMake 4; a failed reference build; a usage error), 3 reference drift (a
-# reference hash file or a golden file differs from its pin).
+# and, in the release tier, GCC 14 and CMake 4; no small process ids for the 32-bit Android programs; a failed reference
+# build; a usage error), 3 reference drift (a reference hash file or a golden file differs from its pin).
 # Environment: GATE_JOBS (parallel harness processes, default nproc), GATE_JOB_TIMEOUT (seconds per harness process,
 # default 1800), GATE_MUTANT_TIMEOUT (seconds per process of a mutant, default 300); ANDROID_NDK_ROOT or
 # ANDROID_NDK_HOME (the NDK directory; otherwise ndk/30.0.16248370 under ANDROID_HOME or ANDROID_SDK_ROOT); release
 # tier: GATE_GCC14 (default aarch64-linux-gnu-gcc-14), GATE_CMAKE4 (the CMake 4 executable; required). Host: x86-64
-# Linux with the Ubuntu 24.04 cross toolchains, qemu-user, cmake, python3, pkg-config, and the Android NDK r30; the
-# full tier runs an x86-64 -march=haswell build, so its host needs AVX2 and FMA.
+# Linux with the Ubuntu 24.04 cross toolchains, qemu-user, cmake, python3, pkg-config, the Android NDK r30, and
+# bubblewrap or a kernel.pid_max of at most 65535 (S7); the full tier runs an x86-64 -march=haswell build, so its host
+# needs AVX2 and FMA.
 set -euo pipefail
 export LC_ALL=C PYTHONDONTWRITEBYTECODE=1
 umask 022
@@ -430,9 +458,19 @@ if on R && [ "$FULL" = 1 ]; then
     grep -qw avx2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo ||
         die "stage R of the full tier runs an x86-64 -march=haswell build natively: the host needs AVX2 and FMA"
 fi
+# Stage S7 runs programs linked with the 32-bit C library of Android, which stops a process whose id is above 65535:
+# PID32 is the command that gives them a small process id, or empty where the system has no larger ones (lib.sh)
+PID32=
+if on S7; then
+    pm=$(cat /proc/sys/kernel/pid_max 2> /dev/null || echo unknown)
+    PID32=$(pid32_prefix bwrap "$pm") ||
+        die "stage S7 runs programs of 32-bit Android, whose C library stops a process whose id is above 65535, and here kernel.pid_max is $pm and no process id namespace can be made: install bubblewrap and allow unprivileged user namespaces, or lower the limit (sysctl -w kernel.pid_max=65535)"
+    info "process ids of the 32-bit Android programs: ${PID32:-kernel.pid_max is $pm, they run directly}"
+fi
+export PID32
 
 KIND8="c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip"
-KIND7="c1d c1d_small bluestein c2d c3d r1d c1d_ip"         # r2d faults on ARM32 and x86-64 upstream
+KIND7="c1d c1d_small bluestein c2d c3d r1d c1d_ip"         # r2d faults on x86-64, and on ARM32 in b22d839
 KIND_OOP="c1d c1d_small bluestein c2d c3d r1d r2d"          # the out-of-place kinds
 IPKIND="c1d_small_ip bluestein_ip r1d_ip c2d_ip"
 IPPAIR="c1d_small=c1d_small_ip bluestein=bluestein_ip r1d=r1d_ip c2d=c2d_ip"
@@ -440,8 +478,26 @@ KIND12="$KIND8 $IPKIND"
 KIND11="$KIND_OOP $IPKIND"                                 # every kind but the unsupported in-place pow2 N >= 32
 KIND_A32="$KIND7 $IPKIND"
 FL32V4="-march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -marm"
-# the six objects that inline ffts_aligned_malloc (src/ffts_internal.h), whose .text the allocator change alters
-ALLOC6="ffts.c,ffts_chirp_z.c,ffts_nd.c,ffts_real.c,ffts_real_nd.c,ffts_trig.c"
+# the objects of ARM32 config A that may differ from b22d839's (R): the six that inline ffts_aligned_malloc
+# (src/ffts_internal.h), ffts_transpose.c, and the assembly objects: src/neon32_static.S in the place of src/neon.s and
+# src/neon_static.s
+A32_TEXT="ffts.c,ffts_chirp_z.c,ffts_nd.c,ffts_real.c,ffts_real_nd.c,ffts_transpose.c,ffts_trig.c,neon.s,neon32_static.S,neon_static.s"
+A32_OBJ=CMakeFiles/ffts_static.dir/src
+# the runs of the ARM32 builds (R, S7) with the buffers 4 and 8 bytes after a 64-byte boundary: every out-of-place kind
+# in the full tier, the short ones in the quick tier
+OFFK="c1d_small bluestein c2d c3d r2d"; [ "$FULL" = 0 ] || OFFK=$KIND_OOP
+# 32-bit ARM Android (S7), the NDK builds of armeabi-v7a: v7a21 the default configure at API 21, whose C code is Thumb;
+# full tier also v7a37 at API 37, v7am in ARM mode (ANDROID_ARM_MODE=arm) and v7ag generic C (-DENABLE_NEON=OFF), both
+# at API 21; V7N those with the NEON code. V7K the kinds that are compared with a32
+V7N=v7a21; V7B=v7a21; V7K="c1d c1d_small bluestein c2d c3d r1d"
+if [ "$FULL" = 1 ]; then V7N="v7a21 v7a37 v7am"; V7B="$V7N v7ag"; V7K="$V7K $IPKIND"; fi
+v7api() { case $1 in v7a37) echo 37 ;; *) echo 21 ;; esac; }
+# defects of src/ffts_transpose.c on ARM32 (S8): <name>|<condition of the assembly>, in the place of the one that asks
+# for multiples of 8 in both sizes
+A32_COND='    if (!(w % 8) && !(h % 8)) {'
+A32_TRANS='any|    if (1) {
+width|    if (!(w % 8)) {
+height|    if (!(h % 8)) {'
 # the sanitizer build (S6, S8) and its controls: <name>|<source>|<line>|<replacement>, exact lines of a copy of the work
 # tree, each of which must occur once. leak: ffts_free tells shared real plans by their sizes, which the constructor
 # changes; overread: the real table generator reads past the end of its table; nullplan: the complex constructor returns
@@ -450,7 +506,7 @@ MEM_FLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer -include $HERE/e2e/
 MEM_PLANTS='leak|ffts_real_nd.c|                if (p->plans[i] == p->plans[j]) {|                if (p->Ns[i] == p->Ns[j]) {
 overread|ffts_trig.c|    for (i = 0; i < log_2 - 1; i++) {|    for (i = 0; i <= log_2; i++) {
 nullplan|ffts_nd.c|            if (!p->plans[i]) {|            if (!p->plans) {'
-# the floating-point flags that CMakeLists.txt refuses on AArch64
+# the floating-point flags that CMakeLists.txt refuses on AArch64 and on 32-bit ARM Android
 GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on"
 # the sha256 of the three kernel sources that tools/neon64/regen.sh writes from src/neon_static.s (S1); x is the fused
 # form, whose twiddle products use fmla and fmls
@@ -797,6 +853,65 @@ neon_default() {
     echo ", $n of 3 kernel objects compiled from src/"
     [ "${a:-0}" = 0 ] && [ -f "$WORK/log/$1.args" ] && [ "$v" = ON ] && [ "$h" -gt 0 ] && [ "$c" = "$NV_DEFAULT" ] && [ "$n" = 3 ]
 }
+# a32_derive <src dir> <output file>: the work tree's tools/neon32/derive.py; prints its exit status and message, if
+# any, and returns 0 if it wrote the file
+a32_derive() {
+    local s=0 r
+    rm -f "$2"
+    r=$(python3 -I -B "$WORK/src/b/tools/neon32/derive.py" "$1" "$2" 2>&1) || s=$?
+    echo "derive.py exit $s${r:+, '$(head -n 1 <<< "$r")'}"
+    [ "$s" = 0 ] && [ -f "$2" ]
+}
+# v7a_cfg <build>: "<ENABLE_NEON> <flags.make with HAVE_NEON> <flags.make with DYNAMIC_DISABLED> <neon32_static.S
+# objects> <objects of the run-time code or of upstream's assembly>" of an armeabi-v7a build, static and shared library
+v7a_cfg() {
+    local b=$WORK/b/$1 v h
+    read -r v h <<< "$(neon_cfg "$1")"
+    echo "$v $h $(grep -l -- '-DDYNAMIC_DISABLED' "$b"/CMakeFiles/ffts_{static,shared}.dir/flags.make 2> /dev/null | wc -l)" \
+        "$(find "$b/CMakeFiles" -name 'neon32_static.S.o' 2> /dev/null | wc -l)" \
+        "$(find "$b/CMakeFiles" \( -name 'codegen.c.o' -o -name 'neon*.s.o' -o -name 'vfp.s.o' \) 2> /dev/null | wc -l)"
+}
+# v7a_default <build>: the default armeabi-v7a configure built the NEON library without run-time code: neither
+# -DENABLE_NEON nor -DDISABLE_DYNAMIC_CODE among its CMake arguments, the probe for 32-bit ARM Android true, ENABLE_NEON
+# ON, HAVE_NEON and DYNAMIC_DISABLED defined for both libraries, src/neon32_static.S in both and no other assembly or
+# code generator, and no mprotect among the imports of libffts.so; prints what it found and returns 0 or 1
+v7a_default() {
+    local a p c m
+    a=$(grep -cE -- '^-D(ENABLE_NEON|DISABLE_DYNAMIC_CODE)[:=]' "$WORK/log/$1.args" 2> /dev/null || true)
+    p=$(sed -n 's/^FFTS_TARGET_ANDROID_ARM32:INTERNAL=//p' "$WORK/b/$1/CMakeCache.txt" 2> /dev/null || true)
+    c=$(v7a_cfg "$1"); m=$(elf_mprotect "$WORK/b/$1/libffts.so")
+    # shellcheck disable=SC2086
+    set -- "$1" $c
+    echo "ENABLE_NEON $2 ($([ "${a:-0}" = 0 ] && echo 'not given' || echo given)), probe ${p:-0}, HAVE_NEON in $3 and DYNAMIC_DISABLED in $4 flags.make, $5 neon32_static.S and $6 other assembly or generator objects, $m import(s) of mprotect"
+    [ "${a:-0}" = 0 ] && [ -f "$WORK/log/$1.args" ] && [ "${p:-0}" = 1 ] && [ "$c" = 'ON 2 2 2 0' ] && [ "$m" = 0 ] && [ -f "$WORK/b/$1/libffts.so" ]
+}
+# v7a_guards <configure name>: the configures <name>1... (one per flag of GUARDS) and <name>cfg (-ffast-math in the
+# release flags) of armeabi-v7a stopped with CMakeLists.txt's error for that flag; prints "<number that did> <exit
+# statuses>"; returns 0 if all did
+v7a_guards() {
+    local g i=0 n=0 c d="" b
+    for g in $GUARDS -ffast-math; do
+        i=$((i + 1)); b=$1$i; [ $i -le 6 ] || b=${1}cfg
+        c=$(cat "$WORK/log/$b.cfgrc" 2> /dev/null || echo missing)
+        if [ "$c" = 1 ] && grep -qF "FFTS: '$g' is not supported on 32-bit ARM Android" "$WORK/log/$b.cfg"; then n=$((n + 1)); fi
+        d="$d, $g$([ $i -le 6 ] || echo ' (release flags)'): exit $c"
+    done
+    echo "$n ${d#, }"
+    [ $n = 7 ]
+}
+# tr_ok <name>...: the runs tr_<name> of ab/ab_loops.c, part tr, complete, every transpose equal to its definition and
+# no line flagged; prints "<lines without a flag> <a summary per run>"; returns 0 or 1
+tr_ok() {
+    local b f a n=0 st=0 d=""
+    for b in "$@"; do
+        f=$WORK/res/x/tr_$b.txt
+        a=$(grep -c '^tr .* bad=0 chk=-$' "$f" 2> /dev/null || true); a=${a:-0}
+        ab_done "$f" ab_loops > /dev/null && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f")" ] || st=1
+        n=$((n + a)); d="$d; $b: $(tail -n 1 "$f" 2> /dev/null | cut -c1-60)$(head -n 1 "${f%.txt}.err" 2> /dev/null | cut -c1-80)"
+    done
+    echo "$n ${d#; }"
+    return $st
+}
 TC64=$HERE/toolchains/aarch64-gnu.cmake
 TC32=$HERE/toolchains/arm32-gnueabihf.cmake
 EMU64="qemu-aarch64;-cpu;cortex-a53;-L;/usr/aarch64-linux-gnu"
@@ -1002,8 +1117,28 @@ if on S3 || { on S6 && [ "$FULL" = 1 ]; }; then
     { st=0; bash "$HERE/oracle/gen_golden.sh" "$WORK/g" > "$WORK/log/s3_golden.txt" 2>&1 || st=$?
       echo "$st" > "$WORK/log/s3_golden.rc"; } &
 fi
-PLANT_CONTRACT=-; PLANT_ALLOC=-; PLANT_LAYOUTB=-; PLANT_NDEF=-; PLANT_NELF=-
+EDIT_A32R=-
+if on R; then
+    # ARM32 with the C real loops: a copy of the work tree with the four ARM32 inline assembly blocks of src/ffts_real.c
+    # turned off, as patches/a32n.patch does it in the reference a32n, so that its real transforms have references
+    cp -a "$WORK/src/b" "$WORK/src/a32r"
+    # Without exactly four edited lines there is no such tree, and every criterion on it fails
+    EDIT_A32R=$(layout_mutate "$WORK/src/b/src/ffts_real.c" "$WORK/src/a32r/src/ffts_real.c" '#if defined(__ARM_NEON__) && defined(__arm__)' '#if 0')
+    [ "$EDIT_A32R" = 4 ] || mv "$WORK/src/a32r" "$WORK/src/failed.a32r"
+fi
+PLANT_CONTRACT=-; PLANT_ALLOC=-; PLANT_LAYOUTB=-; PLANT_NDEF=-; PLANT_NELF=-; PLANT_NDYN=-; PLANT_NFP=-
 if on S8; then
+    # copies of CMakeLists.txt for the S8 controls of 32-bit ARM Android: run-time code not switched off there, and,
+    # full tier, its floating-point policy for AArch64 only
+    cp -a "$WORK/src/b" "$WORK/src/ndyn"
+    PLANT_NDYN=$(layout_mutate "$WORK/src/b/CMakeLists.txt" "$WORK/src/ndyn/CMakeLists.txt" \
+        'if(FFTS_TARGET_ANDROID_ARM32)' 'if(FALSE AND FFTS_TARGET_ANDROID_ARM32)')
+    if [ "$FULL" = 1 ]; then
+        cp -a "$WORK/src/b" "$WORK/src/nfp"
+        PLANT_NFP=$(layout_mutate "$WORK/src/b/CMakeLists.txt" "$WORK/src/nfp/CMakeLists.txt" \
+            'if((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")' \
+            'if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")')
+    fi
     # the copies of the work tree for the controls of the sanitizer build
     PLANT_MEM=""
     while IFS='|' read -r p s f1 t1; do
@@ -1011,7 +1146,7 @@ if on S8; then
         PLANT_MEM="$PLANT_MEM$(LC_ALL=C layout_mutate "$WORK/src/b/src/$s" "$WORK/src/mem_$p/src/$s" "$f1" "$t1")"
     done <<< "$MEM_PLANTS"
     # copies of the work tree's CMakeLists.txt for the S8 controls of the default checks of S2 and R: the defaults of
-    # ENABLE_NEON swapped (OFF on AArch64 Linux and Android, ON elsewhere), and the condition of the default without
+    # ENABLE_NEON swapped (OFF on AArch64 Linux and on Android, ON elsewhere), and the condition of the default without
     # its Apple and Windows exclusions (ON on every AArch64 target)
     cp -a "$WORK/src/b" "$WORK/src/ndef"; cp -a "$WORK/src/b" "$WORK/src/nelf"
     PLANT_NDEF=$(layout_mutate "$WORK/src/b/CMakeLists.txt" "$WORK/src/ndef/CMakeLists.txt" \
@@ -1059,6 +1194,7 @@ CONTRACT=(-DCMAKE_TOOLCHAIN_FILE="$TC64")
 NDKA=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a)   # + -DANDROID_PLATFORM
 NDKCC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
 NDK_APIS=37; [ "$FULL" = 0 ] || NDK_APIS="21 37"
+NDK32=("${NDKA[0]}" -DANDROID_ABI=armeabi-v7a)   # + -DANDROID_PLATFORM: 32-bit ARM Android
 if on RT; then
     # the AArch64 toolchain file with GCC 14 as C and assembler compiler, nothing else changed
     TC14=$WORK/rt/aarch64-gnu-gcc14.cmake
@@ -1093,18 +1229,36 @@ if on S7; then
         BUILD_JOBS=1 build "ng$api" "$WORK/src/b" "${NDKA[@]}" -DANDROID_PLATFORM=android-$api -DENABLE_SHARED=ON -DENABLE_NEON=OFF &
         BUILDS+=("ndk$api" "ng$api")
     done
+    # 32-bit ARM Android, with nothing but the ABI and the API level, and in the full tier the ARM mode and generic C
+    for b in $V7B; do
+        F=(); case $b in v7am) F=(-DANDROID_ARM_MODE=arm) ;; v7ag) F=(-DENABLE_NEON=OFF) ;; esac
+        BUILD_JOBS=1 build "$b" "$WORK/src/b" "${NDK32[@]}" -DANDROID_PLATFORM=android-"$(v7api "$b")" -DENABLE_SHARED=ON "${F[@]}" &
+        BUILDS+=("$b")
+    done
+    if [ "$FULL" = 1 ]; then
+        i=0
+        for g in $GUARDS; do
+            i=$((i + 1)); configure "v7guard$i" "$WORK/src/b" "${NDK32[@]}" -DANDROID_PLATFORM=android-21 "-DCMAKE_C_FLAGS=$g" & BUILDS+=("v7guard$i")
+        done
+        configure v7guardcfg "$WORK/src/b" "${NDK32[@]}" -DANDROID_PLATFORM=android-21 "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -ffast-math" &
+        BUILDS+=(v7guardcfg)
+    fi
 fi
 if on S2 && [ "$FULL" = 1 ]; then
     i=0
     for g in $GUARDS; do i=$((i + 1)); configure "guard$i" "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC64" "-DCMAKE_C_FLAGS=$g" & BUILDS+=("guard$i"); done
     configure guardcfg "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC64" "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -ffast-math" & BUILDS+=(guardcfg)
 fi
+# ARM32 on Linux: ra32 config A of the work tree (R; S7 compares the real 2-D transforms of Android with it), ra32n the
+# same with the C real loops, ra32g generic C, the toolchain file and no run-time code (R)
+if on R || on S7; then build ra32 "$WORK/src/b" "${A32[@]}" & BUILDS+=(ra32); fi
 # R: also, for the default of ENABLE_NEON, the ARM32 default configure of the work tree (the toolchain file alone) and
 # its AArch64 configures as an Apple and as a Windows target
-if on R; then build ra32 "$WORK/src/b" "${A32[@]}" & build x86p "$WORK/src/p" & build x86b "$WORK/src/b" &
+if on R; then build ra32n "$WORK/src/a32r" "${A32[@]}" & build x86p "$WORK/src/p" & build x86b "$WORK/src/b" &
+              build ra32g "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC32" -DDISABLE_DYNAMIC_CODE=ON &
               configure ra32d "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC32" &
               for s in mac win; do configure "ra64$s" "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$WORK/log/tc64_$s.cmake" & done
-              BUILDS+=(ra32 x86p x86b ra32d ra64mac ra64win); fi
+              BUILDS+=(ra32n ra32g x86p x86b ra32d ra64mac ra64win); fi
 if on R && [ "$FULL" = 1 ]; then
     build ra32v4 "$WORK/src/b" "${A32V4[@]}" & build a32v4p "$WORK/src/p" "${A32V4[@]}" &
     build x86hb "$WORK/src/b" -DCMAKE_C_FLAGS=-march=haswell & build x86hp "$WORK/src/p" -DCMAKE_C_FLAGS=-march=haswell &
@@ -1116,6 +1270,12 @@ if on S8; then
     # configures as Apple and as Windows
     build ndef64 "$WORK/src/ndef" -DCMAKE_TOOLCHAIN_FILE="$TC64" & configure ndefa32 "$WORK/src/ndef" -DCMAKE_TOOLCHAIN_FILE="$TC32" &
     configure ndefx86 "$WORK/src/ndef" & BUILDS+=(ndef64 ndefa32 ndefx86)
+    # 32-bit ARM Android: the swapped defaults, run-time code left on, full tier: -ffast-math without its policy
+    configure ndefv7a "$WORK/src/ndef" "${NDK32[@]}" -DANDROID_PLATFORM=android-21 -DENABLE_SHARED=ON &
+    configure ndynv7a "$WORK/src/ndyn" "${NDK32[@]}" -DANDROID_PLATFORM=android-21 -DENABLE_SHARED=ON & BUILDS+=(ndefv7a ndynv7a)
+    if [ "$FULL" = 1 ]; then
+        configure nfpv7a "$WORK/src/nfp" "${NDK32[@]}" -DANDROID_PLATFORM=android-21 -DCMAKE_C_FLAGS=-ffast-math & BUILDS+=(nfpv7a)
+    fi
     while IFS='|' read -r p _; do
         build "mem_$p" "$WORK/src/mem_$p" -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=$MEM_FLAGS" & BUILDS+=("mem_$p")
     done <<< "$MEM_PLANTS"
@@ -1441,7 +1601,9 @@ if on S7 && [ "$FULL" = 1 ] && built ndk37; then
         "$WORK/b/ndk37/libffts.a" -lm || true
 fi
 if on R; then
-    if built ra32; then hl plans_ra32 "${CC32[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/ra32/libffts.a" -lm -static || true; fi
+    for b in ra32 ra32g; do
+        if built $b; then hl plans_$b "${CC32[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/$b/libffts.a" -lm -static || true; fi
+    done
     if built x86b; then hl plans_x86b "${CCX[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/x86b/libffts.a" -lm || true; fi
 fi
 # the memory check of the plans (e2e/plan_mem.c) on the sanitizer builds: the work tree (S6) and the controls (S8)
@@ -1468,8 +1630,85 @@ if on RT; then
         if built $b; then hl $b "$GCC14" -O2 -ffp-contract=off -I"$WORK/src/b/include" "$HASH" "$WORK/b/$b/libffts.a" -lm -static || true; fi
     done
 fi
+# hl32 <name> <libffts.a> [<source>] [<C flags...>]: a program of ARM32 Linux, e2e/ffts_hash.c by default
+hl32() {
+    local n=$1 l=$2 s=${3:-$HASH}
+    shift $(($# < 3 ? $# : 3))
+    hl "$n" "${CC32[@]}" -I"$WORK/src/b/include" "$@" "$s" "$l" -lm -static
+}
+# hl32b <name> <API level> <libffts.a> [<source>] [<C flags...>]: the same linked statically with the C library of
+# 32-bit ARM Android, by the NDK's clang
+hl32b() {
+    local n=$1 api=$2 l=$3 s=${4:-$HASH}
+    shift $(($# < 4 ? $# : 4))
+    hl "$n" "$NDKCC" --target=armv7a-linux-androideabi"$api" -O2 -ffp-contract=off -static -I"$WORK/src/b/include" "$@" "$s" "$l" -lm
+}
+if { on R || on S7; } && built ra32; then hl32 ra32 "$WORK/b/ra32/libffts.a" || true; fi
 if on R; then
-    if built ra32; then hl ra32 "${CC32[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/ra32/libffts.a" -lm -static || true; fi
+    # the transposes alone (ab/ab_loops.c, part tr), with the definitions of each library: ffts_transpose is hidden
+    for b in ra32n ra32g; do if built $b; then hl32 $b "$WORK/b/$b/libffts.a" || true; fi; done
+    for b in ra32 ra32g; do
+        # shellcheck disable=SC2046
+        if built $b; then hl32 tr_$b "$WORK/b/$b/libffts.a" "$HERE/ab/ab_loops.c" $(static_flags "$WORK/b/$b") || true; fi
+    done
+fi
+if on S7; then
+    # 32-bit ARM Android: the end-to-end harness, the constructor checks, the memory check without sanitizers, the
+    # transposes
+    for b in $V7B; do
+        built "$b" || continue
+        a=$(v7api "$b"); l=$WORK/b/$b/libffts.a
+        hl32b "$b" "$a" "$l" || true
+        hl32b "plans_$b" "$a" "$l" "$PLANS" || true
+        hl32b "pmem_$b" "$a" "$l" "$HERE/e2e/plan_mem.c" || true
+        # shellcheck disable=SC2046
+        hl32b "tr_$b" "$a" "$l" "$HERE/ab/ab_loops.c" $(static_flags "$WORK/b/$b") || true
+    done
+fi
+PREP_A32=
+if on S8; then
+    # the controls of the ARM32 checks: programs linked with a copy of a build's libffts.a in which one object is
+    # replaced. a32_lib <name> <build> <object to take out> <object>...: the copy s8/a32/<name>/libffts.a; PREP_A32
+    # collects the names of the controls that could not be prepared
+    a32_lib() {
+        local d=$WORK/s8/a32/$1 b=$WORK/b/$2/libffts.a o=$3 n
+        shift 3
+        mkdir -p "$d"
+        n=$(arm-linux-gnueabihf-ar t "$b" 2> /dev/null | grep -cxF "$o" || true)
+        [ "$n" = 1 ] && cp "$b" "$d/libffts.a" && arm-linux-gnueabihf-ar d "$d/libffts.a" "$o" && arm-linux-gnueabihf-ar r "$d/libffts.a" "$@" 2> /dev/null
+    }
+    mkdir -p "$WORK/s8/a32/layout/src"
+    # hints: config A with upstream's assembly objects, so with the alignment hints
+    { a32_lib hints ra32 neon32_static.S.o "$WORK/b/a32/$A32_OBJ/neon.s.o" "$WORK/b/a32/$A32_OBJ/neon_static.s.o" &&
+        hl32 a32_hints "$WORK/s8/a32/hints/libffts.a"; } || PREP_A32="$PREP_A32 hints"
+    # the condition of the assembly transpose (A32_TRANS): each form in config A, without any condition also in the
+    # build with the C real loops
+    while IFS='|' read -r p to; do
+        d=$WORK/s8/a32/$p; mkdir -p "$d"
+        # shellcheck disable=SC2046
+        { [ "$(layout_mutate "$KSRC/ffts_transpose.c" "$d/ffts_transpose.c" "$A32_COND" "$to")" = 1 ] &&
+            arm-linux-gnueabihf-gcc $(static_flags "$WORK/b/ra32") -c "$d/ffts_transpose.c" -o "$d/ffts_transpose.c.o" 2> "$WORK/log/s8_a32_$p.txt" &&
+            a32_lib "$p" ra32 ffts_transpose.c.o "$d/ffts_transpose.c.o" &&
+            hl32 "tr_a32_$p" "$d/libffts.a" "$HERE/ab/ab_loops.c" $(static_flags "$WORK/b/ra32"); } || PREP_A32="$PREP_A32 $p"
+    done <<< "$A32_TRANS"
+    { a32_lib r2d ra32n ffts_transpose.c.o "$WORK/s8/a32/any/ffts_transpose.c.o" && hl32 a32_r2d "$WORK/s8/a32/r2d/libffts.a"; } || PREP_A32="$PREP_A32 r2d"
+    # layout: generic C with the twiddle table of the VFP run-time code, as upstream
+    cp "$KSRC"/*.h "$KSRC/ffts.c" "$WORK/s8/a32/layout/src/"
+    # shellcheck disable=SC2046
+    { [ "$(layout_mutate "$KSRC/ffts_internal.h" "$WORK/s8/a32/layout/src/ffts_internal.h" \
+            '#elif defined(__arm__) && defined(HAVE_VFP) && !defined(DYNAMIC_DISABLED)' '#elif defined(__arm__)')" = 1 ] &&
+        arm-linux-gnueabihf-gcc $(static_flags "$WORK/b/ra32g") -c "$WORK/s8/a32/layout/src/ffts.c" -o "$WORK/s8/a32/layout/ffts.c.o" 2> "$WORK/log/s8_a32_layout.txt" &&
+        a32_lib layout ra32g ffts.c.o "$WORK/s8/a32/layout/ffts.c.o" && hl32 a32_layout "$WORK/s8/a32/layout/libffts.a"; } || PREP_A32="$PREP_A32 layout"
+    # type: the default Android build (Thumb) with an assembly object whose symbols have no type; the linker only warns
+    mkdir -p "$WORK/s8/a32/type"
+    grep -v '^  \.type ' "$KSRC/neon32_static.S" > "$WORK/s8/a32/type/neon32_static.S" || true
+    # shellcheck disable=SC2046
+    { [ "$(diff "$KSRC/neon32_static.S" "$WORK/s8/a32/type/neon32_static.S" | grep -c '^<')" = 11 ] &&
+        "$NDKCC" --target=armv7a-linux-androideabi21 $(sed -n 's/^ASM_FLAGS = //p' "$WORK/b/v7a21/CMakeFiles/ffts_static.dir/flags.make") \
+            -c "$WORK/s8/a32/type/neon32_static.S" -o "$WORK/s8/a32/type/neon32_static.S.o" 2> "$WORK/log/s8_a32_type.txt" &&
+        a32_lib type v7a21 neon32_static.S.o "$WORK/s8/a32/type/neon32_static.S.o" && hl32b v7a_type 21 "$WORK/s8/a32/type/libffts.a"; } || PREP_A32="$PREP_A32 type"
+fi
+if on R; then
     if built x86p; then hl x86p "${CCX[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/x86p/libffts.a" -lm || die "cannot link the pristine x86-64 harness"; fi
     if built x86b; then hl x86b "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/x86b/libffts.a" -lm || true; fi
 fi
@@ -1671,10 +1910,20 @@ fi
     # library under test with a mutated kernel, and the unchanged one under RMode = RM
     if on S6; then echo "X|sym_kern|q64|h/sym_kern|"; echo "X|sym_plain|q64|h/sym_plain|"; fi
     if on S8; then echo "X|sym_round01|q64|h/sym_round01|"; echo "X|sym_rm|q64|h/sym_kern|-f rm"; fi
-    # the constructor checks; real 2-D transforms crash on ARM32 and x86-64, so only the 1-D plans run there (-1)
+    # the constructor checks; real 2-D transforms crash on x86-64, so only the 1-D plans run there (-1)
     if on S6; then echo "X|plans_lut|q64|h/plans_lut|"; echo "X|plans_gen|q64|h/plans_gen|"; fi
     if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; fi
-    if on R; then echo "X|plans_ra32|q32|h/plans_ra32|-1"; echo "X|plans_x86b|native|h/plans_x86b|-1"; fi
+    if on R; then
+        for b in ra32 ra32g; do echo "X|plans_$b|q32|h/plans_$b|"; echo "X|tr_$b|q32|h/tr_$b|-f 0 tr"; done
+        echo "X|plans_x86b|native|h/plans_x86b|-1"
+    fi
+    if on S7; then
+        for b in $V7B; do
+            echo "X|plans_$b|q32b|h/plans_$b|"; echo "X|pmem_$b|q32b|h/pmem_$b|"; echo "X|tr_$b|q32b|h/tr_$b|-f 0 tr"
+        done
+    fi
+    # the controls of the transposes of ARM32: they stop at once or print flagged lines
+    if on S8; then while IFS='|' read -r p _; do echo "X|tr_a32_$p|q32|h/tr_a32_$p|-f 0 tr"; done <<< "$A32_TRANS"; fi
     if on S8; then echo "X|plans_e3|q64|h/plans_e3|-c"; echo "X|plans_nan|q64|h/plans_lut|-p"; fi
     # the memory check of the plans
     if on S6; then echo "X|mem_b|native|h/mem_b|"; fi
@@ -1737,7 +1986,7 @@ fi
     fi
     for k in c1d r1d r1d_ip bluestein bluestein_ip c2d c2d_ip c3d r2d c1d_ip c1d_small c1d_small_ip; do
         if on S0; then
-            case " $KIND_A32 r2d " in *" $k "*) echo "a32|q32|h/a32||$k" ;; esac
+            case " $KIND_A32 " in *" $k "*) echo "a32|q32|h/a32||$k" ;; esac
             [ "$k" != r1d ] || echo "a32n|q32|h/a32n||$k"
             echo "e3|q64|h/e3||$k"
         fi
@@ -1766,8 +2015,20 @@ fi
             case " $KIND8 " in *" $k "*) for api in $NDK_APIS; do echo "bionic$api|q64|h/bionic$api||$k"; echo "kb$api|q64|h/kb$api||$k"; done ;; esac
             case $k in c1d | bluestein | c2d) echo "bti|qmax|h/bti||$k" ;; esac
         fi
+        if on S7; then
+            # 32-bit ARM Android; S7 compares its real 2-D transforms with those of ra32
+            for b in $V7B; do
+                case " $V7K r2d " in *" $k "*) echo "$b|q32b|h/$b||$k" ;; esac
+                case " v7a21 v7ag " in *" $b "*) case " $OFFK " in *" $k "*) for o in 4 8; do echo "${b}_o$o|q32b|h/$b|-o $o|$k"; done ;; esac ;; esac
+            done
+        fi
+        if on R || on S7; then
+            case " $KIND7 r2d " in *" $k "*) if on R || [ "$k" = r2d ]; then echo "ra32|q32|h/ra32||$k"; fi ;; esac
+        fi
         if on R; then
-            case " $KIND7 r2d " in *" $k "*) echo "ra32|q32|h/ra32||$k" ;; esac
+            case " $OFFK " in *" $k "*) for o in 4 8; do echo "ra32_o$o|q32|h/ra32|-o $o|$k"; done ;; esac
+            case $k in r1d | r2d) echo "ra32n|q32|h/ra32n||$k" ;; esac
+            case " $KIND_OOP c1d_small_ip bluestein_ip c2d_ip " in *" $k "*) echo "ra32g|q32|h/ra32g||$k" ;; esac
             case " $KIND7 " in *" $k "*) echo "x86p|native|h/x86p||$k"; echo "x86b|native|h/x86b||$k" ;; esac
         fi
         if on R && [ "$FULL" = 1 ]; then
@@ -1780,6 +2041,12 @@ fi
             [ "$k" != c1d_small ] || echo "plant_stop|q64|h/plant_stop||$k"
             case $k in c1d_small | bluestein) echo "plant_err|q64|h/plant_err|-e|$k" ;; esac
             case $k in bluestein | c2d) echo "round01|q64|h/round01|-e|$k" ;; esac
+            # the controls of the ARM32 checks
+            case $k in
+                c2d) for o in 0 4 8; do echo "a32_hints_o$o|q32|h/a32_hints|-o $o|$k"; done
+                     echo "a32_layout|q32|h/a32_layout||$k"; echo "v7a_type|q32b|h/v7a_type||$k" ;;
+                r2d) echo "a32_r2d|q32|h/a32_r2d||$k" ;;
+            esac
             if [ "$FULL" = 1 ]; then
                 case $k in bluestein | r1d) echo "contract|q64|h/contract||$k" ;; esac
                 case $k in bluestein | r1d | r2d) echo "noalloc21|q64|h/noalloc21||$k"; echo "noalloc37|q64|h/noalloc37||$k" ;; esac
@@ -1890,6 +2157,10 @@ if on S1; then
     h=$(sha256sum < "$WORK/src/b/src/neon_static.s" 2> /dev/null | cut -c1-64 || true)
     check S1.neon_static 1 "the generators' source src/neon_static.s has sha256 ${h:0:16}..., pinned ${NEON_STATIC_SHA:0:16}..." \
         [ "$h" = "$NEON_STATIC_SHA" ]
+    # the ARM32 assembly src/neon32_static.S: what the work tree's tools/neon32/derive.py writes from b22d839's sources
+    st=0; r=$(a32_derive "$WORK/src/p/src" "$WORK/s1/neon32_static.S") || st=1
+    cmp -s "$WORK/s1/neon32_static.S" "$KSRC/neon32_static.S" || st=1
+    verdict S1.a32_source 1 "$st" "the committed ARM32 assembly src/neon32_static.S ($(wc -l < "$KSRC/neon32_static.S" 2> /dev/null || echo no) lines) equals, byte for byte, what tools/neon32/derive.py writes from src/neon_static.s and src/neon.s of b22d839: $r"
     # the plain x kernels, which no committed source contains: their source against the pin, and the one that
     # regen.sh --plain writes against it; both modes of the checker (the trace mode on x4); the .text pin
     st=0; h=$(plain_sha "$PXS") || st=1
@@ -2717,6 +2988,119 @@ if on S7; then
         st=0; r=$(plans_eval ndk37) || st=1
         verdict S7.plans "${r%% *}" "$st" "e2e/plan_args.c, static against bionic, on the default build at API 37: calls with the right answer: ${r#* }"
     fi
+    # --- 32-bit ARM Android, armeabi-v7a (V7B): the static NEON code of src/neon32_static.S by default
+    echo "== S7 Android: NDK r30 builds of the work tree for 32-bit ARM (armeabi-v7a): $V7B"
+    nb=$(wc -w <<< "$V7B"); nn=$(wc -w <<< "$V7N")
+    st=0; d=""
+    for b in $V7B; do
+        read -r wo wa <<< "$(cmake_warnings "$WORK/log/$b.cfg")"
+        grep -q '^-- Generating done' "$WORK/log/$b.cfg" 2> /dev/null && [ "$wo$wa" = 00 ] || st=1
+        d="$d; $b: $(grep -E '^-D(ANDROID|ENABLE_NEON|DISABLE)' "$WORK/log/$b.args" 2> /dev/null | tr '\n' ' '): $((wo + wa)) CMake warning(s)"
+    done
+    verdict S7.v7a.configure "$nb" "$st" "configure with the NDK toolchain file, armeabi-v7a and -DENABLE_SHARED=ON: generated without a CMake warning${d}"
+    st=0; d=""; n=0; i=0
+    for b in $V7B; do
+        bd=$WORK/b/$b; w="ON 2 2 2 0"; m=Thumb
+        case $b in v7am) m=ARM ;; v7ag) w="OFF 0 2 0 0" ;; esac
+        a=0; for f in libffts.a libffts.so ffts_test; do if [ -f "$bd/$f" ]; then a=$((a + 1)); fi; done
+        fw=$(cat "$bd/CMakeFiles/ffts_shared.dir/link.txt" "$bd/CMakeFiles/ffts_test.dir/link.txt" 2> /dev/null | grep -c -- '-Wl,--fatal-warnings' || true)
+        lw=$(ndk_linker_warnings "$WORK/log/$b.build")
+        fc=$(grep -l -- '-ffp-contract=off' "$bd/CMakeFiles/ffts_static.dir/flags.make" "$bd/CMakeFiles/ffts_shared.dir/flags.make" 2> /dev/null | wc -l)
+        r=$(v7a_cfg "$b"); s=$(api_state "$bd/libffts.so")
+        built "$b" && [ $a = 3 ] && [ "$fw" = 2 ] && [ "$lw" = 0 ] && [ "$fc" = 2 ] && [ "$r" = "$w" ] && [ "$s" = $m ] || st=1
+        n=$((n + a))
+        d="$d; $b: exit $(cat "$WORK/log/$b.rc" 2> /dev/null), $a of libffts.a, libffts.so and ffts_test, C code in $s state (want $m), ENABLE_NEON, HAVE_NEON, DYNAMIC_DISABLED, neon32_static.S and other assembly objects: $r (want $w), -Wl,--fatal-warnings in $fw of the 2 links, $lw linker warning(s), -ffp-contract=off in $fc of the 2 flags.make"
+    done
+    verdict S7.v7a.build "$n" "$st" "the armeabi-v7a builds (static and shared library, ffts_test)${d}"
+    if [ "$st" != 0 ]; then
+        for b in $V7B; do grep -E 'error:|warning:' "$WORK/log/$b.build" 2> /dev/null | sed "s|$WORK/src/b/||" | indent || true; done
+    fi
+    st=0; d=""
+    for b in $V7N; do r=$(v7a_default "$b") || st=1; d="$d; $b: $r"; done
+    verdict S7.v7a.default "$nn" "$st" "the armeabi-v7a configure without -DENABLE_NEON and -DDISABLE_DYNAMIC_CODE builds the static NEON code and no run-time code${d}"
+    st=0; n=0; d=""
+    for b in $V7B; do
+        k=clang_neon; [ "$b" != v7ag ] || k=clang
+        r=$(warn_check "$WORK/log/$b.build" "$WORK/src/b" $k) || { st=1; sed 1d <<< "$r"; }
+        read -r a m <<< "$(head -n 1 <<< "$r")"; n=$((n + a)); d="$d; $b: $a distinct, $m outside the set"
+    done
+    verdict S7.v7a.warn "$n" "$st" "the compiler warnings of the armeabi-v7a builds are within the pinned sets of the NDK's clang (lib.sh)${d}"
+    api_funcs "$WORK/src/b/include/ffts.h" > "$WORK/s7/api.txt"; na=$(wc -l < "$WORK/s7/api.txt")
+    st=0; d=""; n=0
+    for b in $V7B; do
+        dynsym_funcs "$WORK/b/$b/libffts.so" > "$WORK/s7/dyn.$b.txt"
+        if [ "$na" = 8 ] && cmp -s "$WORK/s7/api.txt" "$WORK/s7/dyn.$b.txt"; then n=$((n + 1)); else st=1; fi
+        d="$d; $b: $(wc -l < "$WORK/s7/dyn.$b.txt")"
+    done
+    verdict S7.v7a.dynsym "$n" "$st" "libffts.so of the armeabi-v7a builds exports exactly the $na API functions of include/ffts.h${d}"
+    st=0; d=""; n=0
+    for b in $V7N; do
+        r=$(a32_kern_ok "$WORK/b/$b/$A32_OBJ/neon32_static.S.o" "$WORK/b/a32/$A32_OBJ/neon_static.s.o" "$WORK/b/a32/$A32_OBJ/neon.s.o") || st=1
+        n=$((n + ${r%% *})); d="$d; $b: ${r#* }"
+    done
+    verdict S7.v7a.asm "$n" "$st" "src/neon32_static.S as the NDK's clang assembles it: the ten kernels and neon_transpose8 are hidden functions in ARM state with the instructions of a32's objects (GNU as, b22d839) and without their alignment hints${d}"
+    F=(); for b in $V7B; do F+=("$WORK/b/$b/libffts.so" "$WORK/b/$b/ffts_test"); done
+    st=0; r=$(elf_ok "${F[@]}") || st=1
+    verdict S7.v7a.elf "${r%%;*}" "$st" "libffts.so and ffts_test of the armeabi-v7a builds: no text relocation, a non-executable stack: ${r%%;*} of ${#F[@]} files${r#"${r%%;*}"}"
+    st=0; d=""; n=0
+    for b in $V7B; do
+        arm-linux-gnueabihf-objdump -d --no-show-raw-insn "$WORK/b/$b/libffts.a" "$WORK/b/$b/libffts.so" > "$WORK/s7/dis.$b.txt" 2> /dev/null || st=1
+        a=$(grep -c ' file format ' "$WORK/s7/dis.$b.txt" || true); m=$(a32_fused "$WORK/s7/dis.$b.txt"); s=$(a32_fpscr "$WORK/s7/dis.$b.txt")
+        w=10; [ "$b" != v7ag ] || w=9
+        [ "$a" = $w ] && [ "$m" = 0 ] && [ "$s" = 0 ] || st=1
+        n=$((n + a)); d="$d; $b: $a objects, $m fused, $s FPSCR writes"
+    done
+    verdict S7.v7a.fused "$n" "$st" "no fused multiply-add and no write of the FPSCR in libffts.a and libffts.so of the armeabi-v7a builds${d}"
+    if [ "$FULL" = 1 ]; then
+        st=0; r=$(v7a_guards v7guard) || st=1
+        verdict S7.v7a.guard "${r%% *}" "$st" "the armeabi-v7a configure stops with its FATAL_ERROR for each refused floating-point flag in CMAKE_C_FLAGS and for -ffast-math in CMAKE_C_FLAGS_RELEASE: ${r#* }"
+    fi
+    # the runs, each program linked statically against bionic. The complex kinds and real 1-D have the reference a32;
+    # the real 2-D transforms equal those of the ARM32 Linux build of the work tree, whose 2-D code R compares with e3
+    for b in $V7B; do
+        hash_file "$b" $V7K r2d
+        st=0; probs=$(runs_done "$b" $V7K r2d) || st=1
+        [ -z "$probs" ] || printf '%s\n' "$probs"
+        nl=$(cat "$WORK/res/$b".*.err 2> /dev/null | grep -c . || true); [ "$nl" = 0 ] || st=1
+        r=$(cmph "$WORK/ref/a32.txt" "$WORK/res/$b.txt" $V7K 2>&1) || st=1
+        n=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r")
+        a=${b#v7a}; case $b in v7am) a=arm ;; v7ag) a=generic ;; esac
+        verdict "S7.v7a.run_$a" "${n:--}" "$st" "the harness against $b under qemu-arm == a32 (b22d839), complex and real 1-D: $r; $nl line(s) on stderr"
+    done
+    st=0; n=0; d=""; runs_done ra32 r2d || st=1
+    for b in $V7B; do
+        r=$(cmph "$WORK/res/ra32.r2d.txt" "$WORK/res/$b.txt" r2d 2>&1) || st=1
+        a=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r"); n=$((n + ${a:-0})); d="$d; $b: $r"
+    done
+    verdict S7.v7a.r2d "$n" "$st" "the real 2-D transforms of the armeabi-v7a builds == those of ARM32 config A of the work tree (gnueabihf)${d}"
+    # the references of the out-of-place kinds: a32 and, for the real 2-D transforms, the unshifted runs of ra32
+    cat "$WORK/ref/a32.txt" "$WORK/res/ra32.r2d.txt" > "$WORK/res/a32_oop.txt" 2> /dev/null || true
+    for o in 4 8; do
+        st=0; n=0; d=""
+        for b in v7a21 v7ag; do
+            case " $V7B " in *" $b "*) ;; *) continue ;; esac
+            hash_file "${b}_o$o" $OFFK
+            probs=$(runs_done "${b}_o$o" $OFFK) || { st=1; printf '%s\n' "$probs"; }
+            r=$(cmph "$WORK/res/a32_oop.txt" "$WORK/res/${b}_o$o.txt" $OFFK 2>&1) || st=1
+            a=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r"); n=$((n + ${a:-0})); d="$d; $b: $r"
+        done
+        verdict "S7.v7a.off$o" "$n" "$st" "the same with the buffers $o bytes after a 64-byte boundary ($OFFK)${d}"
+    done
+    # shellcheck disable=SC2086
+    { st=0; r=$(tr_ok $V7B) || st=1; }
+    verdict S7.v7a.transpose "${r%% *}" "$st" "ab/ab_loops.c tr on the armeabi-v7a builds: transposes w, h = 1...40 and 15 larger shapes, buffers next to a PROT_NONE page, 0, 4, 8 and 12 bytes after it or flush before it, equal to their definition: ${r#* }"
+    # shellcheck disable=SC2086
+    { st=0; r=$(plans_eval $V7B) || st=1; }
+    verdict S7.v7a.plans "${r%% *}" "$st" "e2e/plan_args.c on the armeabi-v7a builds, real 2-D transforms included: calls with the right answer: ${r#* }"
+    st=0; n=0; d=""
+    for b in $V7B; do
+        f=$WORK/res/x/pmem_$b
+        ab_done "$f.txt" plan_mem || st=1
+        a=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true); a=${a:-0}
+        { [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f.txt")" ] && [ ! -s "$f.err" ]; } || st=1
+        n=$((n + a)); d="$d; $b: $(tail -n 1 "$f.txt" 2> /dev/null)"
+    done
+    verdict S7.v7a.mem "$n" "$st" "e2e/plan_mem.c on the armeabi-v7a builds, odd 2-D sizes included: every plan runs and is freed${d}"
     info "S7 evaluation: $(since "$t")"
 fi
 
@@ -2913,26 +3297,50 @@ if on R; then
     st=0; r=$(allowed_diff "$WORK/log/r_diff.txt") || st=$?
     [ -z "$r" ] || printf '%s\n' "$r"
     verdict R.allowed "$n" "$st" "the $n source changes under src/, include/ and tests/test.c against b22d839 are within the allowed-diff list ($(awk '{ print $1 }' "$WORK/log/r_diff.txt" | sort | uniq -c | awk '{ printf "%s %s ", $2, $1 }'))"
-    # the twiddle-table layout of the 7 preprocessor configurations (lib.sh LAYOUT_CFG): the FFTS_LUT_LAYOUT_* macro of
+    # the twiddle-table layout of the 9 preprocessor configurations (lib.sh LAYOUT_CFG): the FFTS_LUT_LAYOUT_* macro of
     # the work tree's src/ffts_internal.h and the layout its three sites in src/ffts.c select equal the pinned layout,
-    # and the sites of b22d839 select the pinned upstream one: unchanged except AArch64 with HAVE_NEON, which gets A
+    # and the sites of b22d839 select the pinned upstream one: unchanged except AArch64 with HAVE_NEON, which gets A,
+    # and generic C on ARM32, which gets B
     st=0; r=$(layout_table "$WORK/src/b" "$WORK/src/p") || st=$?
     printf '%s\n' "$r" > "$WORK/log/r_layout.txt"
     printf '%s\n' "$r" | indent
     n=$(grep -c . <<< "$r" || true)
     lsq() { sed -nE "s/$1/\\1/p" <<< "$r" | tr '\n' ' ' | sed 's/ $//'; }
-    verdict R.layout "$n" "$st" "twiddle-table layout of the $n preprocessor configurations (ARM32 NEON, VFP, none; AArch64 NEON, none; x86-64 SSE, none): macro $(lsq '.*: macro ([^,]*),.*'), ffts.c sites $(lsq '.*, ffts\.c sites ([^ ]*) .*'); b22d839 sites $(lsq '.*; b22d839 sites ([^;]*);.*'); $st configuration(s) off their pins"
+    verdict R.layout "$n" "$st" "twiddle-table layout of the $n preprocessor configurations (ARM32 NEON static and run-time code, VFP static and run-time code, none; AArch64 NEON, none; x86-64 SSE, none): macro $(lsq '.*: macro ([^,]*),.*'), ffts.c sites $(lsq '.*, ffts\.c sites ([^ ]*) .*'); b22d839 sites $(lsq '.*; b22d839 sites ([^;]*);.*'); $st configuration(s) off their pins"
     hash_file ra32 $KIND7; hash_file x86p $KIND7; hash_file x86b $KIND7
     st=0; probs=$( { runs_done ra32 $KIND7; runs_done x86p $KIND7; runs_done x86b $KIND7; } ) || st=1
     [ -z "$probs" ] || printf '%s\n' "$probs"
     gate_cmp R.a32 "ARM32 config A of the work tree == a32 (b22d839), every kind but real 2-D" "$WORK/ref/a32.txt" "$WORK/res/ra32.txt" $KIND7
-    sig() { echo "exit $(cat "$WORK/res/$1.r2d.rc" 2> /dev/null), $(grep -c . "$WORK/res/$1.r2d.txt" || true) lines, stderr '$(head -n 1 "$WORK/res/$1.r2d.err" 2> /dev/null)'"; }
-    sa=$(sig a32); sb=$(sig ra32)
-    check R.r2d 1 "ARM32 real 2-D, work tree: $sb; a32: identical (upstream neon_transpose8 alignment fault)" \
-        bash -c "[ \"\$1\" = \"\$2\" ] && grep -q 'signal 7' '$WORK/res/ra32.r2d.err' && cmp -s '$WORK/res/a32.r2d.txt' '$WORK/res/ra32.r2d.txt'" _ "$sa" "$sb"
+    # a32_run <id> <description> <reference file> <test> <kind or ref=test...>: gate_cmp of the runs res/<test>.<kind>
+    # of an ARM32 build; if one of them did not complete, nothing is left to compare and the criterion fails
+    a32_run() {
+        local id=$1 d=$2 a=$3 b=$4
+        shift 4
+        hash_file "$b" "${@##*=}"
+        runs_done "$b" "${@##*=}" || : > "$WORK/res/$b.txt"
+        gate_cmp "$id" "$d" "$a" "$WORK/res/$b.txt" "$@"
+    }
+    # the real transforms of ARM32: config A with the C real loops has the references a32n and e3. With its inline
+    # assembly, which sums a real 1-D transform in another order, R.plans compares real 2-D with a DFT, and the
+    # unshifted runs are the reference of those with shifted buffers
+    a32_run R.a32n "ARM32 config A of the work tree with the C real loops ($EDIT_A32R of 4 blocks of src/ffts_real.c off, as in a32n), real 1-D == a32n (b22d839)" "$WORK/ref/a32n.txt" ra32n r1d
+    a32_run R.r2d "the same build, real 2-D == e3 (AArch64 generic C of b22d839; ARM32 stops there with an alignment fault)" "$WORK/ref/e3.txt" ra32n r2d
+    # generic C on ARM32, which reads the twiddle table in layout B
+    a32_run R.a32g "ARM32 generic C of the work tree (the toolchain file and -DDISABLE_DYNAMIC_CODE=ON), complex kinds, in place too == a32" \
+        "$WORK/ref/a32.txt" ra32g c1d c1d_small bluestein c2d c3d c1d_small_ip bluestein_ip c2d_ip
+    a32_run R.a32g_r1d "the same build, real 1-D == a32n" "$WORK/ref/a32n.txt" ra32g r1d
+    a32_run R.a32g_r2d "the same build, real 2-D == e3" "$WORK/ref/e3.txt" ra32g r2d
+    cat "$WORK/ref/a32.txt" "$WORK/res/ra32.r2d.txt" > "$WORK/res/a32_oop.txt" 2> /dev/null || true
+    for o in 4 8; do
+        # shellcheck disable=SC2086
+        a32_run R.a32_off$o "ARM32 config A of the work tree with the buffers $o bytes after a 64-byte boundary == a32, real 2-D == its unshifted runs ($OFFK)" \
+            "$WORK/res/a32_oop.txt" ra32_o$o $OFFK
+    done
+    st=0; r=$(tr_ok ra32 ra32g) || st=1
+    verdict R.a32_transpose "${r%% *}" "$st" "ab/ab_loops.c tr on ARM32 config A and generic C of the work tree: transposes w, h = 1...40 and 15 larger shapes, buffers next to a PROT_NONE page, 0, 4, 8 and 12 bytes after it or flush before it, equal to their definition: ${r#* }"
     gate_cmp R.x86 "x86-64 default configure of the work tree == b22d839 (+ the double_t fix), every kind but real 2-D" "$WORK/res/x86p.txt" "$WORK/res/x86b.txt" $KIND7
-    st=0; r=$(plans_eval ra32 x86b) || st=1
-    verdict R.plans "${r%% *}" "$st" "e2e/plan_args.c -1 (only the 1-D plans run) on the ARM32 config A and x86-64 default builds of the work tree: calls with the right answer: ${r#* }"
+    st=0; r=$(plans_eval ra32 ra32g x86b) || st=1
+    verdict R.plans "${r%% *}" "$st" "e2e/plan_args.c on the ARM32 config A, ARM32 generic C and x86-64 default builds of the work tree (x86-64: -1, only the 1-D plans run): calls with the right answer: ${r#* }"
     # the default of ENABLE_NEON outside AArch64 Linux and Android stays OFF, as in b22d839: the ARM32 default configure
     # of the work tree (the toolchain file alone), its x86-64 default build, and its AArch64 configures as an Apple and
     # as a Windows target, where the AArch64 probe is true and only the exclusions keep the default OFF
@@ -2945,10 +3353,14 @@ if on R; then
         d="$d; $b: configure exit ${c:-missing}, AArch64 probe ${a:-0}, $r"
     done
     verdict R.default_off "$n" "$st" "the default configures of the work tree outside AArch64 Linux and Android leave ENABLE_NEON OFF (CMakeCache.txt) and HAVE_NEON undefined (flags.make), as b22d839 did: ARM32 (ra32d, the toolchain file alone), x86-64 (x86b), and AArch64 as an Apple (ra64mac) and as a Windows target (ra64win; configure only, the GNU cross compiler)${d}"
-    # .text of the ARM32 config A objects: only the objects that inline the aligned allocator may differ
+    # .text of the ARM32 config A objects: only those of A32_TEXT differ or exist in one tree; the assembly objects by
+    # instruction
     read -r n dl <<< "$(text_diff arm-linux-gnueabihf-objdump "$WORK/b/a32" "$WORK/b/ra32")"
-    check R.a32_text "$n" "ARM32 config A, .text (with relocations) of the $n objects of libffts.a and ffts_test, work tree against b22d839: differing ${dl//,/ }; allowed to differ: exactly the six that inline ffts_aligned_malloc (${ALLOC6//,/ })" \
-        bash -c "[ '$n' -gt 0 ] && [ '$dl' = '$ALLOC6' ]"
+    r=""; for b in a32 ra32; do for f in neon.s neon_static.s neon32_static.S; do if [ -f "$WORK/b/$b/$A32_OBJ/$f.o" ]; then r="$r $b:$f"; fi; done; done
+    st=0; { [ "$n" -gt 0 ] && [ "$dl" = "$A32_TEXT" ] && [ "$r" = " a32:neon.s a32:neon_static.s ra32:neon32_static.S" ]; } || st=1
+    verdict R.a32_text "$n" "$st" "ARM32 config A, .text (with relocations) of the $n objects of libffts.a and ffts_test, work tree against b22d839: differing or in one tree only ${dl//,/ }; allowed: exactly the six that inline ffts_aligned_malloc, ffts_transpose.c, and neon32_static.S (work tree) for neon.s and neon_static.s (b22d839) (${A32_TEXT//,/ })"
+    st=0; r=$(a32_kern_ok "$WORK/b/ra32/$A32_OBJ/neon32_static.S.o" "$WORK/b/a32/$A32_OBJ/neon_static.s.o" "$WORK/b/a32/$A32_OBJ/neon.s.o") || st=1
+    verdict R.a32_kernels "${r%% *}" "$st" "src/neon32_static.S in ARM32 config A: the ten kernels and neon_transpose8 are hidden functions in ARM state with the instructions of b22d839's objects and without their alignment hints: ${r#* }"
     # the plan-layout asserts of ffts_static.c in the ARM32 config A build of the work tree, which defines HAVE_NEON
     # and DYNAMIC_DISABLED: its compile of ffts_static.c, preprocessed, holds them
     f32=$(static_flags "$WORK/b/ra32")
@@ -3058,11 +3470,12 @@ if on S8; then
         bash -c "[ $s1 = 1 ] && [ $n = 4 ]"
     # the twiddle-table layout: planted defects of the selector in copies of the work tree's src/ and include/, each a
     # set of exact-line edits with its pinned number of lines; the R.layout table must go red in exactly the pinned
-    # configurations, and the unchanged copy in none. aarch64: AArch64 with HAVE_NEON no longer gets A; elif: the ARM32
-    # layout-C branch removed; sites: both table loops of src/ffts.c back on the upstream __arm__/HAVE_NEON gates (the
-    # macro still says A there, so only the sites check sees it)
+    # configurations, and the unchanged copy in none. aarch64: AArch64 with HAVE_NEON no longer gets A; elif: the
+    # layout-C branch of the VFP run-time code removed; portable: layout C for every ARM32 build without NEON, as
+    # upstream; sites: both table loops of src/ffts.c back on the upstream __arm__/HAVE_NEON gates (the macro still says
+    # A or B there, so only the sites check sees it)
     st=0; n=0; d=""
-    for lmu in null aarch64 elif sites; do
+    for lmu in null aarch64 elif portable sites; do
         LDIR=$WORK/s8/layout/$lmu
         mkdir -p "$LDIR"; cp -a "$WORK/src/b/src" "$WORK/src/b/include" "$LDIR/"
         case $lmu in
@@ -3070,10 +3483,13 @@ if on S8; then
             aarch64) lwn=1; lpin="AArch64 NEON"
                 nch=$(layout_mutate "$WORK/src/b/src/ffts_internal.h" "$LDIR/src/ffts_internal.h" \
                     '#if defined(HAVE_NEON) && (defined(__arm__) || defined(__aarch64__))' '#if defined(HAVE_NEON) && defined(__arm__)') ;;
-            elif) lwn=2; lpin="ARM32 VFP,ARM32 none"
+            elif) lwn=2; lpin="ARM32 VFP run-time"
                 nch=$(layout_mutate "$WORK/src/b/src/ffts_internal.h" "$LDIR/src/ffts_internal.h" \
-                    '#elif defined(__arm__)' '' '#define FFTS_LUT_LAYOUT_C 1' '') ;;
-            *) lwn=4; lpin="AArch64 NEON"
+                    '#elif defined(__arm__) && defined(HAVE_VFP) && !defined(DYNAMIC_DISABLED)' '' '#define FFTS_LUT_LAYOUT_C 1' '') ;;
+            portable) lwn=1; lpin="ARM32 VFP,ARM32 none"
+                nch=$(layout_mutate "$WORK/src/b/src/ffts_internal.h" "$LDIR/src/ffts_internal.h" \
+                    '#elif defined(__arm__) && defined(HAVE_VFP) && !defined(DYNAMIC_DISABLED)' '#elif defined(__arm__)') ;;
+            *) lwn=4; lpin="ARM32 VFP,ARM32 none,AArch64 NEON"
                 nch=$(layout_mutate "$WORK/src/b/src/ffts.c" "$LDIR/src/ffts.c" \
                     '#if defined(FFTS_LUT_LAYOUT_A) || defined(FFTS_LUT_LAYOUT_C)' '#if defined(__arm__)' \
                     '#ifdef FFTS_LUT_LAYOUT_A' '#ifdef HAVE_NEON') ;;
@@ -3084,7 +3500,7 @@ if on S8; then
         d="$d; $lmu ($nch lines changed): ${lred:-none} red"
         if [ "$nch" = "$lwn" ] && [ "$lred" = "$lpin" ]; then [ "$lmu" = null ] || n=$((n + 1)); else st=1; fi
     done
-    verdict S8.layout "$n" "$st" "planted defects of the twiddle-table layout selector, each red in exactly its pinned configurations of the R.layout table (the unchanged copy in none): $n of 3 as pinned${d}"
+    verdict S8.layout "$n" "$st" "planted defects of the twiddle-table layout selector, each red in exactly its pinned configurations of the R.layout table (the unchanged copy in none): $n of 4 as pinned${d}"
     # the defaults of ENABLE_NEON swapped in a copy of CMakeLists.txt (OFF on AArch64 Linux and Android, ON elsewhere):
     # the default AArch64 build of the copy must fail the default-is-NEON check of S2.neon_default, and its four
     # configures of R.default_off (ARM32, x86-64, AArch64 as Apple and as Windows) the default-is-OFF check; the
@@ -3093,7 +3509,7 @@ if on S8; then
     rc=$(cat "$WORK/log/ndef64.rc" 2> /dev/null || echo missing)
     s=0; r=$(neon_default ndef64) || s=1
     check S8.default_neon 1 "CMakeLists.txt with the defaults of ENABLE_NEON swapped ($PLANT_NDEF lines changed), the default AArch64 build of the copy (exit $rc): the default-is-NEON check of S2 exits $s: $r" \
-        bash -c "[ '$PLANT_NDEF' = 2 ] && [ '$rc' = 0 ] && [ $s = 1 ] && [[ \"\$1\" == 'ENABLE_NEON OFF (not given on the command line), HAVE_NEON in 0 flags.make, '*', 0 of 3 kernel objects compiled from src/' ]]" _ "$r"
+        bash -c "[ '$PLANT_NDEF' = 3 ] && [ '$rc' = 0 ] && [ $s = 1 ] && [[ \"\$1\" == 'ENABLE_NEON OFF (not given on the command line), HAVE_NEON in 0 flags.make, '*', 0 of 3 kernel objects compiled from src/' ]]" _ "$r"
     for set in off elf; do
         st=0; n=0; d=""
         case $set in off) bl="ndefa32 ndefx86 ndefmac ndefwin" ;; *) bl="nelfmac nelfwin" ;; esac
@@ -3109,6 +3525,124 @@ if on S8; then
                verdict S8.default_elf "$n" "$st" "CMakeLists.txt with the condition of the default without its Apple and Windows exclusions ($PLANT_NELF lines changed), its AArch64 configures as an Apple and as a Windows target: the default-is-OFF check of R goes red on $n of 2${d}" ;;
         esac
     done
+    # --- the ARM32 checks (S1, R, S7)
+    # the assembly source: a changed byte in the committed file, and sources that derive.py must refuse: kernels with
+    # one load and its alignment hint more, neon_transpose8 with one hint less, a macro call in another form
+    mkdir -p "$WORK/s8/a32"; o=$WORK/s8/a32; st=0; n=0; d=""
+    c=$(dd if="$KSRC/neon32_static.S" bs=1 skip=4000 count=1 2> /dev/null)
+    cp "$KSRC/neon32_static.S" "$o/byte.S"
+    if [ "$c" = x ]; then printf y; else printf x; fi | dd of="$o/byte.S" bs=1 seek=4000 conv=notrunc 2> /dev/null
+    if ! cmp -s "$WORK/s1/neon32_static.S" "$o/byte.S" && cmp -s "$WORK/s1/neon32_static.S" "$KSRC/neon32_static.S"; then n=1; d="; one byte changed: differs"; fi
+    for p in "more|neon_static.s|154 alignment hints in neon_static.s, not 153" "less|neon.s|95 alignment hints in neon_transpose8, not 96" \
+             "call|neon_static.s|9 macro calls, not 10"; do
+        IFS='|' read -r nm f w <<< "$p"
+        mkdir -p "$o/$nm"; cp "$WORK/src/p/src/neon.s" "$WORK/src/p/src/neon_static.s" "$o/$nm/"
+        awk -v p="$nm" 'p == "more" && !k && /, :128\]/ { print; k = 1 }
+            p == "less" && !k && t && /, :128\]/ { sub(/, :128\]/, "]"); k = 1 } /neon_transpose8:/ { t = 1 }
+            p == "call" && !k && /^neon_static_x4, forward=1$/ { sub(/x4/, "x4 "); k = 1 } { print }' "$WORK/src/p/src/$f" > "$o/$nm/$f"
+        s=0; r=$(a32_derive "$o/$nm" "$o/$nm/out.S") || s=1
+        if [ $s = 1 ] && [ "$r" = "derive.py exit 1, 'derive.py: $w'" ] && [ ! -e "$o/$nm/out.S" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $nm: $r"
+    done
+    [ "$n" = 4 ] || st=1
+    verdict S8.a32_source "$n" "$st" "the comparison of S1.a32_source with one byte of src/neon32_static.S changed, and derive.py on sources with an alignment hint more in the kernels, one less in neon_transpose8 and a macro call changed, which it refuses without writing a file${d}"
+    # the kernel check of R and S7 on copies of the assembly with one defect each: the unchanged copy passes
+    st=0; n=0; d=""; mkdir -p "$o/kern"
+    for p in "null|^1736 .*, 0 of them not upstream's; alignment hints: upstream 402, here 0; 11 hidden ARM functions, 0 other" \
+             "insn|^1736 .*, [1-9][0-9]* of them not upstream's; alignment hints: upstream 402, here 0; 11 hidden" \
+             "hint|^1736 .*, 0 of them not upstream's; alignment hints: upstream 402, here [1-9][0-9]*; 11 hidden" \
+             "type|^1736 .*, 0 of them not upstream's; alignment hints: upstream 402, here 0; 0 hidden ARM functions, 11 other" \
+             "hidden|^1736 .*, 0 of them not upstream's; alignment hints: upstream 402, here 0; 0 hidden ARM functions, 11 other"; do
+        IFS='|' read -r nm w <<< "$p"
+        awk -v p="$nm" 'p == "insn" && !k && /^[ \t]*vadd\.f32/ { sub(/vadd/, "vsub"); k = 1 }
+            p == "hint" && !k && /^[ \t]*vld1\.32.*\[r[0-9]+\]/ { sub(/\]/, ", :128]"); k = 1 }
+            (p == "type" && /^  \.type /) || (p == "hidden" && /^  \.hidden /) { next } { print }' "$KSRC/neon32_static.S" > "$o/kern/$nm.S"
+        # shellcheck disable=SC2086
+        arm-linux-gnueabihf-gcc $FL32 -c "$o/kern/$nm.S" -o "$o/kern/$nm.o" 2> "$WORK/log/s8_a32_kern_$nm.txt" || true
+        s=0; r=$(a32_kern_ok "$o/kern/$nm.o" "$WORK/b/a32/$A32_OBJ/neon_static.s.o" "$WORK/b/a32/$A32_OBJ/neon.s.o") || s=1
+        if grep -qE "$w" <<< "$r" && [ $s = "$([ "$nm" = null ] && echo 0 || echo 1)" ]; then [ "$nm" = null ] || n=$((n + 1)); else st=1; fi
+        d="$d; $nm: ${r#* }"
+    done
+    verdict S8.a32_kernels "$n" "$st" "the check of R.a32_kernels and S7.v7a.asm on src/neon32_static.S with one instruction changed, one alignment hint added, without its .type lines and without its .hidden lines: $n of 4 red as pinned${d}"
+    # the controls that run (the section of the harness binaries): PREP_A32 names those that could not be prepared
+    st=0; n=0; d=""
+    case " $PREP_A32 " in *" hints "*) st=1 ;; esac
+    r=$(cmph "$WORK/ref/a32.txt" "$WORK/res/a32_hints_o0.c2d.txt" c2d 2>&1) || st=1
+    for f in 4 8; do
+        e=$(cat "$WORK/res/a32_hints_o$f.c2d.rc" 2> /dev/null || echo missing); s=$(head -n 1 "$WORK/res/a32_hints_o$f.c2d.err" 2> /dev/null | cut -c1-60)
+        if [[ $e =~ ^[0-9]+$ ]] && [ "$e" -gt 128 ] && [[ $s == *'signal 7 '* ]]; then n=$((n + 1)); else st=1; fi
+        d="$d; $f bytes: exit $e, $s"
+    done
+    verdict S8.a32_hints "$n" "$st" "ARM32 config A of the work tree with b22d839's assembly objects, whose loads and stores keep the alignment hints, complex 2-D: aligned buffers == a32 ($r); shifted buffers stop with an alignment fault${d}"
+    st=0; n=0; d=""
+    while IFS='|' read -r p to; do
+        f=$WORK/res/x/tr_a32_$p; e=$(cat "$f.rc" 2> /dev/null || echo missing); s=0; tr_ok "a32_$p" > /dev/null || s=1
+        r=$(head -n 1 "$f.err" 2> /dev/null | cut -c1-60); a=$(grep -c '^tr .* chk=[A-Z]' "$f.txt" 2> /dev/null || true)
+        case " $PREP_A32 " in *" $p "*) s=0 ;; esac
+        if [ $s = 1 ] && { { [ "$e" = 139 ] && [[ $r == 'ab_loops: fault in tr '* ]]; } || [ "${a:-0}" -gt 0 ]; }; then n=$((n + 1)); else st=1; fi
+        d="$d; '${to#    }': exit $e, ${a:-0} flagged line(s), ${r:-nothing on stderr}"
+    done <<< "$A32_TRANS"
+    e=$(cat "$WORK/res/a32_r2d.r2d.rc" 2> /dev/null || echo missing); s=0; r=$(cmph "$WORK/ref/e3.txt" "$WORK/res/a32_r2d.r2d.txt" r2d 2>&1 | cut -c1-60) || s=1
+    case " $PREP_A32 " in *" r2d "*) s=0 ;; esac
+    if [ $s = 1 ] && [ "$e" != missing ]; then n=$((n + 1)); else st=1; fi
+    verdict S8.a32_transpose "$n" "$st" "src/ffts_transpose.c in ARM32 config A with another condition for neon_transpose8: the transposes of ab/ab_loops.c go red with each${d}; without a condition, real 2-D against e3 (R.r2d): exit $e, $r"
+    st=0; e=$(cat "$WORK/res/a32_layout.c2d.rc" 2> /dev/null || echo missing); r=$(cmph "$WORK/ref/a32.txt" "$WORK/res/a32_layout.c2d.txt" c2d 2>&1) && st=1
+    n=$(sed -nE 's|^([0-9]+)/([0-9]+) identical.*|\1 \2|p' <<< "$r" | awk '{ print $2 - $1 }'); [ "${n:-0}" -gt 0 ] || st=1
+    case " $PREP_A32 " in *" layout "*) st=1 ;; esac
+    verdict S8.a32_layout "${n:--}" "$st" "ARM32 generic C with the twiddle table in layout C, as upstream (one line of src/ffts_internal.h changed), complex 2-D against a32 (R.a32g): exit $e, $(cut -c1-90 <<< "$r")"
+    st=0; e=$(cat "$WORK/res/v7a_type.c2d.rc" 2> /dev/null || echo missing); s=$(head -n 1 "$WORK/res/v7a_type.c2d.err" 2> /dev/null | cut -c1-60)
+    n=$(grep -c 'warning: .*interworking not performed' "$WORK/log/link.v7a_type" 2> /dev/null || true)
+    { [[ $e =~ ^[0-9]+$ ]] && [ "$e" -gt 128 ] && [ "${n:-0}" -gt 0 ]; } || st=1
+    case " $PREP_A32 " in *" type "*) st=1 ;; esac
+    verdict S8.v7a_type 1 "$st" "the default armeabi-v7a build (Thumb) with src/neon32_static.S assembled without its .type lines: the linker warns ${n:-0} times that a call does not change the instruction set, and the harness stops at once (complex 2-D: exit $e, $s)"
+    # the static checks of S7.v7a: a shared library with a text relocation, one with an executable stack, one that
+    # imports mprotect, an object with a fused multiply-add and one that writes the FPSCR; the plain library passes
+    st=0; n=0; d=""; mkdir -p "$o/elf"
+    printf '\t.text\n\t.globl pf\n\t.type pf, %%function\npf:\n\t.word pg\n\t.data\n\t.globl pg\npg:\n\t.word 0\n' > "$o/elf/textrel.s"
+    printf '\t.text\n\t.globl pf\n\t.type pf, %%function\npf:\n\tbx lr\n\t.section .note.GNU-stack,"",%%progbits\n' > "$o/elf/null.s"; cp "$o/elf/null.s" "$o/elf/stack.s"
+    printf '#include <sys/mman.h>\nint pf(void *p) { return mprotect(p, 4096, PROT_READ); }\n' > "$o/elf/mprotect.c"
+    for p in null: textrel:-Wl,-z,notext stack:-Wl,-z,execstack mprotect:; do
+        nm=${p%%:*}; f=$o/elf/$nm.s; [ $nm != mprotect ] || f=$o/elf/$nm.c
+        # shellcheck disable=SC2086
+        "$NDKCC" --target=armv7a-linux-androideabi21 -shared -fPIC ${p#*:} "$f" -o "$o/elf/$nm.so" > "$WORK/log/s8_elf_$nm.txt" 2>&1 || st=1
+        s=0; r=$(elf_ok "$o/elf/$nm.so") || s=1; r="${r#*; }"; [ $nm != mprotect ] || { r="$(elf_mprotect "$o/elf/$nm.so") import(s)"; s=0; [ "$r" = '0 import(s)' ] || s=1; }
+        if [ $s = "$([ $nm = null ] && echo 0 || echo 1)" ]; then [ $nm = null ] || n=$((n + 1)); else st=1; fi
+        d="$d; $nm: $([ $s = 0 ] && echo passes || echo "red, ${r#"${o#"$WORK"/}"/elf/}")"
+    done
+    for p in "vfma:vfma.f32 q0, q1, q2:1 0" "fpscr:vmsr fpscr, r0:0 1"; do
+        IFS=: read -r nm ins w <<< "$p"
+        printf '\t.fpu neon-vfpv4\n\t.text\n\t.arm\n\t%s\n\tbx lr\n' "$ins" > "$o/elf/$nm.s"
+        arm-linux-gnueabihf-gcc -march=armv7-a -mfloat-abi=hard -mfpu=neon-vfpv4 -c "$o/elf/$nm.s" -o "$o/elf/$nm.o" > "$WORK/log/s8_elf_$nm.txt" 2>&1 || st=1
+        arm-linux-gnueabihf-objdump -d --no-show-raw-insn "$o/elf/$nm.o" > "$o/elf/$nm.dis" 2> /dev/null || st=1
+        r="$(a32_fused "$o/elf/$nm.dis") $(a32_fpscr "$o/elf/$nm.dis")"
+        if [ "$r" = "$w" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $ins: fused and FPSCR counts $r"
+    done
+    verdict S8.v7a_elf "$n" "$st" "planted objects for the static checks of S7.v7a (text relocation, executable stack, import of mprotect, fused multiply-add, FPSCR write): $n of 5 seen, the plain library passes${d}"
+    # the defaults of CMakeLists.txt on 32-bit ARM Android: ENABLE_NEON swapped, run-time code not switched off
+    st=0; n=0; d=""
+    for p in "ndefv7a|$PLANT_NDEF|3|ENABLE_NEON OFF (not given), probe 1, HAVE_NEON in 0 and DYNAMIC_DISABLED in 2 flags.make, " \
+             "ndynv7a|$PLANT_NDYN|1|ENABLE_NEON ON (not given), probe 1, HAVE_NEON in 2 and DYNAMIC_DISABLED in 0 flags.make, "; do
+        IFS='|' read -r b c w to <<< "$p"
+        e=$(cat "$WORK/log/$b.cfgrc" 2> /dev/null || echo missing); s=0; r=$(v7a_default "$b") || s=1
+        if [ "$c" = "$w" ] && [ "$e" = 0 ] && [ $s = 1 ] && [ "${r#"$to"}" != "$r" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $b ($c line(s) changed): configure exit $e, $r"
+    done
+    verdict S8.v7a_default "$n" "$st" "the default armeabi-v7a configure of copies of CMakeLists.txt, with the defaults of ENABLE_NEON swapped and with run-time code not switched off: the check of S7.v7a.default goes red on $n of 2${d}"
+    if [ "$FULL" = 1 ]; then
+        e=$(cat "$WORK/log/nfpv7a.cfgrc" 2> /dev/null || echo missing); s=$(grep -cF "is not supported on 32-bit ARM Android" "$WORK/log/nfpv7a.cfg" 2> /dev/null || true)
+        check S8.v7a_guard 1 "CMakeLists.txt with its floating-point policy for AArch64 only ($PLANT_NFP line changed), the armeabi-v7a configure with -ffast-math: exit $e, $s refusal(s), so S7.v7a.guard would be red" \
+            [ "$PLANT_NFP $e $s" = "1 0 0" ]
+    fi
+    # the process ids of the 32-bit Android programs (lib.sh pid32_prefix): without a working bwrap and with a larger
+    # kernel.pid_max the gate must stop, and at the limit they run directly
+    st=0; n=0; d=""
+    for p in "4194304|1" "65536|1" "65535|0"; do
+        s=0; r=$(pid32_prefix /nonexistent/bwrap "${p%|*}") || s=1
+        if [ $s = "${p#*|}" ] && [ -z "$r" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; kernel.pid_max ${p%|*}: $([ $s = 0 ] && echo accepted || echo refused)"
+    done
+    verdict S8.v7a_pid "$n" "$st" "the rule for the process ids of the 32-bit Android programs without a working bwrap${d}"
     # a toolchain emulator without -cpu cortex-a53
     sed 's/;-cpu;cortex-a53//' "$TC64" > "$WORK/s8/aarch64-gnu.cmake"
     s1=0; toolchain_ok "$WORK/s8/aarch64-gnu.cmake" "$EMU64" || s1=$?
