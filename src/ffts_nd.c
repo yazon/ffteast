@@ -122,6 +122,17 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
         return NULL;
     }
 
+    /* a size of 0 would divide by zero; ffts_init_1d refuses a size of 1 */
+    for (i = 0; i < rank; i++) {
+        if (!Ns[i]) {
+            return NULL;
+        }
+    }
+
+    if (rank < 1) {
+        return NULL;
+    }
+
     if (rank == 1) {
          return ffts_init_1d(Ns[0], sign);
     }
