@@ -4,11 +4,11 @@
 """check_eo.py -- independent final-state equivalence checker for A64 versions of the leaf kernels
 neon_static_e_{f,i} and neon_static_o_{f,i}.
 
-Independence: this file has its OWN A32 front end (macro expansion of src/neon_static.s, parsing, instruction semantics
-written from the ISA pseudocode) and its OWN A64 front end; it imports nothing from gen_dsplit.py (a checker that shares
-the generator's A32 lowering is common-mode with it). It reads src/neon_static.s, <include-dir>/ffts_asm_offsets.h (the
-plan fields, by name, for the ILP32 literals of the A32 source and the .equ names of the A64 source) and the .S under
-test.
+Independence: this file has its OWN A32 front end (macro expansion of tools/upstream/neon_static.s, parsing, instruction
+semantics written from the ISA pseudocode) and its OWN A64 front end; it imports nothing from gen_dsplit.py (a checker
+that shares the generator's A32 lowering is common-mode with it). It reads that source, <include-dir>/ffts_asm_offsets.h
+(the plan fields, by name, for the ILP32 literals of the A32 source and the .equ names of the A64 source) and the .S
+under test.
 
 What it proves: for every plan of the enumeration below, both directions, every output word ends with the same symbolic
 expression as in the A32 source (the same operations with the same operand order, which also fixes the NaN payload
@@ -46,7 +46,7 @@ Model (both sides):
   * The plans. Each loop iteration of the A32 source consumes 16 bytes of each of the 8 input streams and two
     offsets[] entries and writes two 64-byte output blocks; EE runs i0 times, the seam block (EO in e, OE in o) once, OO
     and EE2 i1 times each, so each stream of N bytes and the N/8 offsets[] entries are consumed exactly when
-    N = 16*(i0 + 1 + 2*i1) (real plans: src/ffts.c, i0 + i1 + i2 = N/8 leaves, halved). The walks run every
+    N = 16*(i0 + 1 + 2*i1) (real plans: ffts_init_1d of src/ffts.c). The walks run every
     (i0, i1) in {1..5} x {0..4} with that N (32..224) and offsets[k] symbolic, so every parity of every loop count and
     the i1 = 0 skip are taken, and each loop runs up to 5 (EE) or 4 (OO, EE2) times. Branches are decided by the
     concrete flags; a branch on a symbolic value is a finding. This is an enumeration, not an induction: the proof holds
@@ -72,13 +72,14 @@ lsl/lsr/asr (immediate), and/ands/tst (immediate); b, b.<cond>, cbz/cbnz, tbz/tb
 forward and backward; ret; nop. The .S must be in the neon64_asm.h form, with plan offsets only as
 `.equ PLAN_X, FFTS_PLAN_X` names (a literal plan offset is a finding).
 
-usage: check_eo.py --src src/neon_static.s --func e|o --asm FILE.S [--prefix P] [--include-dir DIR] [--cpp CMD]
-                   [--i0 LIST] [--i1 LIST] [--all]
-       (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default the dir of --src; --i0/--i1: comma-separated
+usage: check_eo.py --src tools/upstream/neon_static.s --func e|o --asm FILE.S [--prefix P] [--include-dir DIR]
+                   [--cpp CMD] [--i0 LIST] [--i1 LIST] [--all]
+       (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default src/ of this tree; --i0/--i1: comma-separated
         counts instead of 1,2,3,4,5 and 0,1,2,3,4; --all: print every finding)
 """
 import argparse, os, re, shlex, subprocess, sys
 
+TREE_SRC = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src'))
 KERN = {'e': (36, 420), 'o': (422, 815)}
 I0S, I1S = (1, 2, 3, 4, 5), (0, 1, 2, 3, 4)
 WS = ('ee_ws', 'eo_ws', 'oe_ws')
@@ -1203,7 +1204,7 @@ def abi(tag, B, x0, out):
 
 def check(src_path, asm_path, func, prefix='neon_static', include_dir=None, cpp='gcc', i0s=I0S, i1s=I1S):
     """(findings by function: {name: [(plan, [finding])]}, global findings, details)"""
-    inc = include_dir or os.path.dirname(os.path.abspath(src_path))
+    inc = include_dir or TREE_SRC
     hdr = read_offsets_header(os.path.join(inc, 'ffts_asm_offsets.h'))
     src = open(src_path, encoding='utf-8').read().split('\n')
     names = ['%s_%s_%s' % (prefix, func, d) for d in 'fi']
@@ -1305,7 +1306,7 @@ def main():
     ap.add_argument('--asm', required=True)
     ap.add_argument('--func', required=True, choices=('e', 'o'))
     ap.add_argument('--prefix', default='neon_static')
-    ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: that of --src)')
+    ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: src/ of this tree)')
     ap.add_argument('--cpp', default='gcc', help='C preprocessor driver (default gcc)')
     ap.add_argument('--i0', default=','.join(map(str, I0S)))
     ap.add_argument('--i1', default=','.join(map(str, I1S)))
