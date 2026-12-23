@@ -512,6 +512,15 @@ executed, because upstream's real 2-D code crashes there. The control `S8.plans`
 computes wrongly. The control `S8.plans_nan` puts a NaN into the output of every executed plan: each must fail the
 comparison.
 
+`e2e/plan_mem.c` makes, runs and frees plans of every kind and of many sizes (`S6.mem`). It is linked against an x86-64
+build of the work tree with the address and leak sanitizers, so an access outside an object, a constant table included,
+and a block that `ffts_free` leaves are both reported. `e2e/portable.h` turns the SSE code of that build off, because
+its aligned loads stop on some buffers of the 2-D transforms; what remains is the C code that every target shares. The
+kernels and the AdvSIMD loops are not in this build: S3 and S4 run them between inaccessible pages, and AB the loops.
+The program also checks that a complex size of 1 has no plan. The control `S8.mem` plants three defects, one each in
+`ffts_real_nd.c`, `ffts_trig.c` and `ffts_nd.c`: a lost plan, a read past the end of a table, and a plan with a missing
+part.
+
 ## Stage H and the deny-list
 
 Stage H (`hygiene.sh`) checks everything a push would publish: local paths, names of private documents, e-mail

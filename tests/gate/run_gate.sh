@@ -143,7 +143,9 @@
 #       of the library under test. e2e/plan_args.c: the constructors of the real transforms accept exactly the sizes and
 #       ranks that give right results (compared with a double-precision DFT) and return NULL for every other one, in the
 #       library under test and the generic C build. e2e/symmetry.c: seven exact identities of the transform hold in
-#       plain, and the six that the fused form keeps in the library under test
+#       plain, and the six that the fused form keeps in the library under test. e2e/plan_mem.c on an x86-64 build of the
+#       portable C with the address and leak sanitizers (e2e/portable.h): plans of every kind are made, run and freed
+#       without an access outside an object and without a lost block, and a complex size of 1 is refused
 #   S7 Android: the work tree configured with the NDK r30 toolchain file and the shared library on (arm64-v8a; API 37,
 #       full tier also API 21), with -DENABLE_NEON=OFF (generic C) and with default options (NEON, the S1 kernels):
 #       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning. Full
@@ -207,7 +209,8 @@
 #       equal b22d839's run by run, with as many fused multiply-adds
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
-#       numeric error, changes outside the allowed-diff list, three defects of the twiddle-table layout selector
+#       numeric error, three defects of the plan code (MEM_PLANTS, for the sanitizer build of S6), changes outside the
+#       allowed-diff list, three defects of the twiddle-table layout selector
 #       (AArch64 with NEON not on A, the ARM32 layout-C branch removed, the table loops of src/ffts.c back on the
 #       upstream gates; each red in exactly its configurations of R's table), the defaults of ENABLE_NEON swapped in a
 #       copy of CMakeLists.txt (its default AArch64 build fails the default-is-NEON check of S2, its four default
@@ -439,6 +442,14 @@ KIND_A32="$KIND7 $IPKIND"
 FL32V4="-march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -marm"
 # the six objects that inline ffts_aligned_malloc (src/ffts_internal.h), whose .text the allocator change alters
 ALLOC6="ffts.c,ffts_chirp_z.c,ffts_nd.c,ffts_real.c,ffts_real_nd.c,ffts_trig.c"
+# the sanitizer build (S6, S8) and its controls: <name>|<source>|<line>|<replacement>, exact lines of a copy of the work
+# tree, each of which must occur once. leak: ffts_free tells shared real plans by their sizes, which the constructor
+# changes; overread: the real table generator reads past the end of its table; nullplan: the complex constructor returns
+# a plan although the plan of one dimension is missing
+MEM_FLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer -include $HERE/e2e/portable.h"
+MEM_PLANTS='leak|ffts_real_nd.c|                if (p->plans[i] == p->plans[j]) {|                if (p->Ns[i] == p->Ns[j]) {
+overread|ffts_trig.c|    for (i = 0; i < log_2 - 1; i++) {|    for (i = 0; i <= log_2; i++) {
+nullplan|ffts_nd.c|            if (!p->plans[i]) {|            if (!p->plans) {'
 # the floating-point flags that CMakeLists.txt refuses on AArch64
 GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on"
 # the sha256 of the three kernel sources that tools/neon64/regen.sh writes from src/neon_static.s (S1); x is the fused
@@ -993,6 +1004,12 @@ if on S3 || { on S6 && [ "$FULL" = 1 ]; }; then
 fi
 PLANT_CONTRACT=-; PLANT_ALLOC=-; PLANT_LAYOUTB=-; PLANT_NDEF=-; PLANT_NELF=-
 if on S8; then
+    # the copies of the work tree for the controls of the sanitizer build
+    PLANT_MEM=""
+    while IFS='|' read -r p s f1 t1; do
+        cp -a "$WORK/src/b" "$WORK/src/mem_$p"
+        PLANT_MEM="$PLANT_MEM$(LC_ALL=C layout_mutate "$WORK/src/b/src/$s" "$WORK/src/mem_$p/src/$s" "$f1" "$t1")"
+    done <<< "$MEM_PLANTS"
     # copies of the work tree's CMakeLists.txt for the S8 controls of the default checks of S2 and R: the defaults of
     # ENABLE_NEON swapped (OFF on AArch64 Linux and Android, ON elsewhere), and the condition of the default without
     # its Apple and Windows exclusions (ON on every AArch64 target)
@@ -1099,6 +1116,9 @@ if on S8; then
     # configures as Apple and as Windows
     build ndef64 "$WORK/src/ndef" -DCMAKE_TOOLCHAIN_FILE="$TC64" & configure ndefa32 "$WORK/src/ndef" -DCMAKE_TOOLCHAIN_FILE="$TC32" &
     configure ndefx86 "$WORK/src/ndef" & BUILDS+=(ndef64 ndefa32 ndefx86)
+    while IFS='|' read -r p _; do
+        build "mem_$p" "$WORK/src/mem_$p" -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=$MEM_FLAGS" & BUILDS+=("mem_$p")
+    done <<< "$MEM_PLANTS"
     for s in mac win; do
         configure "ndef$s" "$WORK/src/ndef" -DCMAKE_TOOLCHAIN_FILE="$WORK/log/tc64_$s.cmake" &
         configure "nelf$s" "$WORK/src/nelf" -DCMAKE_TOOLCHAIN_FILE="$WORK/log/tc64_$s.cmake" &
@@ -1131,7 +1151,8 @@ fi
 if on S6; then
     build nplain "$WORK/src/plain" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON "-DFFTS_A64_NEON_SOURCES=$NV_PLAIN" &
     build nmodel "$WORK/src/model" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON -DCMAKE_C_FLAGS=-DREF_FUSED "-DFFTS_A64_NEON_SOURCES=$NV_SCAF" &
-    BUILDS+=(nplain nmodel)
+    build mem_b "$WORK/src/b" -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=$MEM_FLAGS" &
+    BUILDS+=(nplain nmodel mem_b)
 fi
 if on S5; then build e3z "$WORK/src/e3z" "${E3[@]}" & BUILDS+=(e3z); fi
 if on S8; then
@@ -1423,6 +1444,10 @@ if on R; then
     if built ra32; then hl plans_ra32 "${CC32[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/ra32/libffts.a" -lm -static || true; fi
     if built x86b; then hl plans_x86b "${CCX[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/x86b/libffts.a" -lm || true; fi
 fi
+# the memory check of the plans (e2e/plan_mem.c) on the sanitizer builds: the work tree (S6) and the controls (S8)
+for p in b $(cut -d'|' -f1 <<< "$MEM_PLANTS"); do
+    if built "mem_$p"; then hl "mem_$p" "${CCX[@]}" -g -fsanitize=address -I"$WORK/src/b/include" "$HERE/e2e/plan_mem.c" "$WORK/b/mem_$p/libffts.a" -lm || true; fi
+done
 if on S8; then hl plans_e3 "${CC64[@]}" -I"$WORK/src/p/include" "$PLANS" "$WORK/b/e3/libffts.a" -lm -static || true; fi
 if on S8 && built lut; then
     hl plant_stop "${CC64[@]}" -DFFTS_HASH_PLANT_STOP=28 -I"$WORK/src/b/include" "$HASH" "$WORK/b/lut/libffts.a" -lm -static || true
@@ -1651,6 +1676,9 @@ fi
     if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; fi
     if on R; then echo "X|plans_ra32|q32|h/plans_ra32|-1"; echo "X|plans_x86b|native|h/plans_x86b|-1"; fi
     if on S8; then echo "X|plans_e3|q64|h/plans_e3|-c"; echo "X|plans_nan|q64|h/plans_lut|-p"; fi
+    # the memory check of the plans
+    if on S6; then echo "X|mem_b|native|h/mem_b|"; fi
+    if on S8; then while IFS='|' read -r p _; do echo "X|mem_$p|native|h/mem_$p|"; done <<< "$MEM_PLANTS"; fi
     if on S7 && [ "$FULL" = 1 ]; then
         # the BTI programs: bti_ind under BTI enforcement and on the Armv8.0-A baseline, the negative control
         echo "X|bti_ind|qmax|h/bti_ind|"; echo "X|bti_ind_a53|q64|h/bti_ind|"; echo "X|bti_probe|qmax|h/bti_probe|"
@@ -2540,6 +2568,11 @@ if on S6; then
     fi
     st=0; r=$(plans_eval lut gen) || st=1
     verdict S6.plans "${r%% *}" "$st" "constructors of the real transforms, e2e/plan_args.c on the library under test (lut) and the generic C build (gen): calls with the right answer (a plan exactly for 1-D N = 2^k >= 4 and rank 2 with N1 >= 2, N2 = 2^k >= 4; else NULL; the small plans compared with a DFT): ${r#* }"
+    f=$WORK/res/x/mem_b
+    st=0; ab_done "$f.txt" plan_mem || st=1
+    n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
+    { [ "${n:-0}" -gt 0 ] && [ "$n" = "$(grep -c ' chk=' "$f.txt")" ] && [ ! -s "$f.err" ]; } || st=1
+    verdict S6.mem "${n:--}" "$st" "e2e/plan_mem.c on the portable C of the work tree built for x86-64 with the address and leak sanitizers: calls with the right answer, their plans run and freed; $(grep -c ' got=null ' "$f.txt" 2> /dev/null || true) complex sizes of 1 refused; sanitizer: $(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed "s|$WORK|<work>|g" || echo 'nothing to report')"
     info "S6 evaluation: $(since "$t")"
 fi
 
@@ -2993,6 +3026,22 @@ if on S8; then
     n=$(grep -c ' res=bad chk=D$' "$f" 2> /dev/null || true)
     { [ "${n:-0}" -gt 0 ] && [ "$(grep -c ' chk=[^-]' "$f")" = "$n" ] && ! grep -q ' res=ok ' "$f"; } || st=1
     verdict S8.plans_nan "${n:--}" "$st" "e2e/plan_args.c -p (the first output word of every executed plan made a NaN) on the library under test: $(tail -n 1 "$f" 2> /dev/null); every executed plan fails the comparison with the DFT"
+    # the memory check of the plans: three defects of the plan code, each seen as what it is
+    st=0; n=0; d=""
+    [ "$PLANT_MEM" = 111 ] || { st=1; d="; replaced lines $PLANT_MEM, not 111"; }
+    while IFS='|' read -r p _; do
+        f=$WORK/res/x/mem_$p; e=$(cat "$f.rc" 2> /dev/null || echo missing)
+        r=$(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed -E 's|^SUMMARY: AddressSanitizer: ||; s|/[^ ]*/src/|src/|' || true); ok=0
+        case $p in
+            leak) [ "$e" != 0 ] && [[ $r =~ ^[0-9]+\ byte\(s\)\ leaked ]] && ok=1 ;;
+            overread) [ "$e" != 0 ] && [[ $r =~ ^global-buffer-overflow\ .*\ in\ ffts_generate_table_1d_real_32f$ ]] && ok=1 ;;
+            nullplan) a=$(grep -c ' chk=X$' "$f.txt" 2> /dev/null || true); r="$a plans for a size of 1"
+                      [ "$e" = 0 ] && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c '^2d .* want=null got=plan chk=X$' "$f.txt")" ] && ok=1 ;;
+        esac
+        if [ $ok = 1 ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: exit $e, ${r:-nothing}"
+    done <<< "$MEM_PLANTS"
+    verdict S8.mem "$n" "$st" "e2e/plan_mem.c on three copies of the work tree with one defect of the plan code each (MEM_PLANTS), built as in S6.mem: each reported as what it is${d}"
     # a planted numeric error (every output word x (1 + 2^-19) in the error check): every checked run over the bound
     hash_file plant_err c1d_small bluestein
     s1=0; r1=$(cmph --bound "$WORK/res/plant_err.txt" c1d_small bluestein 2>&1) || s1=$?
