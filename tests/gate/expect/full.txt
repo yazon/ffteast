@@ -192,6 +192,8 @@ S6.model.build  2     libffts.a and libffts.so of the C model of the library und
 S6.model.configure 2  objects of the stand-ins in its libffts.a (no assembly; HAVE_NEON, -DREF_FUSED and -ffp-contract=off, the dynamic-code warning alone)
 S6.plans        1764  constructor calls of e2e/plan_args.c with the right answer (882 on the library under test, 882 on the generic C build)
 S6.mem          3464  calls of e2e/plan_mem.c with the right answer, their plans run and freed, on the portable C built with the address and leak sanitizers
+S6.mem_sse      3464  the same with the static SSE code of x86-64
+S6.c2d          2116  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT (1058 on the library under test, 1058 on the generic C build)
 S7.configure    2     NDK r30 configures of the work tree with -DENABLE_NEON=OFF and the shared library, API 21 and 37, with only the AArch64 dynamic-code warning
 S7.build        6     NDK API 21 and 37 generic C build products (libffts.a without NEON objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.bionic21     1196  runs of the eight out-of-place kinds, harness static against the bionic API 21 generic C build, equal to the glibc generic C build, no aligned_alloc failure
@@ -228,6 +230,10 @@ S7.v7a.off8     2296  the same 8 bytes off
 S7.v7a.transpose 25840 transposes of the loop harness on the four builds equal to their definition (6460 each)
 S7.v7a.plans    3528  constructor calls of e2e/plan_args.c with the right answer on the four builds, real 2-D plans run too (882 each)
 S7.v7a.mem      13856 constructor calls of e2e/plan_mem.c with the right answer on the four builds, every plan run and freed (3464 each)
+S7.x64.build    8     API functions exported by the default x86_64 Android build, which has no run-time code
+S7.x64.run      812   complex runs of the x86_64 Android build equal to a32
+S7.x64.plans    882   constructor calls of e2e/plan_args.c with the right answer, x86_64 Android build
+S7.x64.c2d      1058  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT, x86_64 Android build
 AB.base         2     base libraries built from git archive v0.10.0 with the options of the library under test (glibc) and of the default NDK API 37 build: NEON, the default kernel list
 AB.fpcr0        8184  A/B harness lines under FPCR = 0 (every kind, shape, sign, buffer offset and pattern, and the NaN-pair sweeps): cand, the plain library, byte-identical to base
 AB.fzdn        7948  A/B harness lines under FPCR = FZ|DN (no sweeps; three patterns for shapes of 2^16 points or more): cand byte-identical to base
@@ -276,7 +282,9 @@ R.a32_off4      1148  runs of every out-of-place kind of ARM32 config A with the
 R.a32_off8      1148  the same 8 bytes off
 R.a32_transpose 12920 transposes of the loop harness on ARM32 config A and generic C equal to their definition (6460 each)
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
-R.plans         2646  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A, ARM32 generic C and x86-64 default builds of the work tree (882 each; real 2-D plans run on ARM32)
+R.x86s          1064  runs of the x86-64 static build of the work tree equal to b22d839 with run-time code (every kind out of place but real 2-D)
+R.c2d           4232  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT on ARM32 config A, ARM32 generic C, x86-64 default and x86-64 static (1058 each)
+R.plans         3528  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A, ARM32 generic C, x86-64 default and x86-64 static builds of the work tree (882 each)
 R.default_off   4     default configures of the work tree outside AArch64 Linux and Android (ARM32, the toolchain file alone; x86-64; AArch64 as an Apple and as a Windows target, configure only) with ENABLE_NEON OFF and no HAVE_NEON, as b22d839
 R.a32_text      12    ARM32 config A objects compared by .text (libffts.a, ffts_test); exactly the six that inline the allocator, ffts_transpose.c and the assembly objects differ
 R.a32_kernels   1736  instructions of neon32_static.S in ARM32 config A equal to b22d839's without the alignment hints; 11 hidden ARM functions
@@ -290,6 +298,7 @@ S8.halfrun      28    runs printed by a harness that stops cleanly after half of
 S8.plans        198   plans that b22d839, without the constructor checks, makes for even sizes and ranks it computes wrongly, each seen by e2e/plan_args.c
 S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison with a DFT when one output word is a NaN
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
+S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
 S8.layout       4     planted defects of the twiddle-table layout selector, each red in exactly its pinned configurations of R.layout

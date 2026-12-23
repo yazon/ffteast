@@ -392,6 +392,20 @@ plans_eval() {
     return $st
 }
 
+# c2d_eval <build...>: the runs c2d_<build> of e2e/c2d_dft.c; prints "<transforms equal to the DFT> <a summary per build>";
+# status 1 if a run is incomplete or a transform is flagged
+c2d_eval() {
+    local b f n=0 a st=0 d=""
+    for b in "$@"; do
+        f=$WORK/res/x/c2d_$b.txt
+        a=$(grep -c ' chk=-$' "$f" 2> /dev/null || true); a=${a:-0}
+        ab_done "$f" c2d_dft > /dev/null && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f")" ] || st=1
+        n=$((n + a)); d="$d; $b: $(tail -n 1 "$f" 2> /dev/null || echo missing)"
+    done
+    echo "$n ${d#; }"
+    return $st
+}
+
 # hash_file <name> <kind...>: concatenate the per-kind outputs of <name>, in the given order, to $WORK/res/<name>.txt
 hash_file() {
     local name=$1 k
