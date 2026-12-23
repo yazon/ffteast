@@ -204,6 +204,10 @@ public final class FFTSTest {
         expect(IllegalArgumentException.class, "too large", () -> FFTS.complex(-1, 1 << 30));
         expect(IllegalArgumentException.class, "too large 2-D", () -> FFTS.complex(-1, 1 << 20, 1 << 20));
         expect(IllegalArgumentException.class, "too large real", () -> FFTS.real(-1, 1 << 20, 1 << 20));
+        expect(IllegalArgumentException.class, "2^29", () -> FFTS.complex(-1, 1 << 29));
+        expect(IllegalArgumentException.class, "2^27 + 1", () -> FFTS.complex(1, (1 << 27) + 1));
+        expect(IllegalArgumentException.class, "2^29 rows", () -> FFTS.complex(1, 1 << 29, 2));
+        expect(IllegalArgumentException.class, "real 2^30", () -> FFTS.real(1, 1 << 30));
         expect(NullPointerException.class, "null sizes", () -> FFTS.complex(-1, (int[]) null));
     }
 

@@ -288,8 +288,8 @@ R.x86_haswell   1112  runs of the x86-64 -march=haswell build of the work tree e
 # J: the Java class and its JNI layer
 J.build         7     native methods exported by libffts_jni.so for x86-64 Linux, and nothing else
 J.javac         1     class file of the Java class, compiled for Java 8 without a warning
-J.contract      1624  checks of java/test/FFTSTest.java on the JVM with -Xcheck:jni
-J.faults        1737  the same with every allocation of the library and of the JNI layer failing in turn
+J.contract      1628  checks of java/test/FFTSTest.java on the JVM with -Xcheck:jni
+J.faults        1741  the same with every allocation of the library and of the JNI layer failing in turn
 J.android       3     Android ABIs whose libffts_jni.so exports the same methods and needs the C and math libraries only
 J.control       3     planted defects of the JNI layer, each refused by the test
 
