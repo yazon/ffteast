@@ -47,21 +47,18 @@ ffts_free_nd_real(ffts_plan_t *p)
     if (p->plans) {
         int i, j;
 
+        /* two dimensions can share a plan: free it at its last place in the list. The sizes do not tell which plans are
+         * shared, because the constructor changes them. */
         for (i = 0; i < p->rank; i++) {
-            ffts_plan_t *plan = p->plans[i];
+            for (j = i + 1; j < p->rank; j++) {
+                if (p->plans[i] == p->plans[j]) {
+                    break;
+                }
+            }
 
-			if (plan) {
-				for (j = 0; j < i; j++) {
-					if (p->Ns[i] == p->Ns[j]) {
-						plan = NULL;
-						break;
-					}
-				}
-
-				if (plan) {
-					ffts_free(plan);
-				}
-			}
+            if (j == p->rank && p->plans[i]) {
+                ffts_free(p->plans[i]);
+            }
         }
 
         free(p->plans);
