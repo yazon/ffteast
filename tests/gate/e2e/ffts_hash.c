@@ -6,12 +6,14 @@
  *
  * One source, built for ARM32 (qemu-arm), AArch64 (qemu-aarch64 -cpu cortex-a53) and x86-64 (native).
  * For every (kind, shape, sign, pattern) it fills the input from its own PRNG (splitmix64, seeded from the run key),
- * runs ffts_execute through the public API, and prints one line:
+ * runs ffts_execute through the public API, and prints one line. The runs of one shape and sign share a plan, so a plan
+ * that a transform changes gives wrong hashes in the runs that follow:
  *     <kind> <shape> <sign> <pattern> <hash64> nz=<-0 words> nan=<NaN words> chk=<flags>
  * hash64 = own 64-bit multiply/xorshift hash of every output word (bit patterns, so +0/-0 and NaN payloads count).
  * chk flags (any letter = a defect of that build; "-" = clean):
  *     P plan NULL, G guard words before/after the output overwritten, I input modified (out of place only),
- *     R a second execute of the same plan gave different bits (state leak, e.g. a kernel writing plan state),
+ *     R a second execute of the same plan on the same input gave different bits (state leak, e.g. a kernel writing plan
+ *       state); above 4096 points for the first pattern only, because the emulated transforms dominate the run time,
  *     F (only with -f) the floating-point control register differs after the run from the value the harness set
  * The PRNG, the hash, the seven input patterns, the kinds c1d ... c1d_ip and the checks are those of the hash files the
  * gate's reference digests were first taken from; changing any of them changes every hash and is reference drift.
@@ -47,6 +49,8 @@
  *                library): 0 = IEEE (FZ = DN = 0, round to nearest), fzdn = flush-to-zero and default NaN, rm = IEEE
  *                with RMode = RM (round toward minus infinity).
  *                AArch64 FPCR, AArch32 FPSCR control bits; refused on other architectures. Adds the F check.
+ *     -m <points> leave out the transforms of more than that many points (default: none). The output then has a line
+ *                "LIMIT ffts_hash <points>", which makes cmp_hash.py leave them out of the other file too.
  *     -z         canonicalise NaNs before hashing: every NaN word is hashed as 0x7fc00000 (nan= still counts them)
  *     -s         special-value patterns instead of patterns 0-6, printed as s0-s6 (no error mode):
  *                s0 uniform x 2^-120 (results near and below the smallest normal), s1 random subnormals,
@@ -260,7 +264,7 @@ static const char *kinds[NKINDS] = { "c1d", "c1d_small", "bluestein", "c2d", "c3
 /* the out-of-place kind whose shapes, inputs and semantics an in-place kind repeats (itself for kinds 0-7) */
 static const int base_kind[NKINDS] = { 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 5, 3 };
 static int errmode = 0, special = 0, canon = 0, nfail = 0;
-static size_t offset = 0;
+static size_t offset = 0, max_points = 0;
 static long nruns = 0;
 static double worst_err[NKINDS], worst_max[NKINDS], worst_f[NKINDS], worst_r[NKINDS];
 
@@ -291,6 +295,12 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
     const char *seed_name = kx >= 8 ? kinds[bk] : kind;
     size_t total = 1, half_last, nin, nout, i, d, gstart, lead = GUARD_FLOATS + offset / 4;
     char shape[64], patname[8]; int sl = 0;
+    static ffts_plan_t *p;                     /* the plan of the last run, used again for the same shape and sign */
+    static int prank, psign, preal;
+    static size_t pNs[3];
+    for (d = 0; d < (size_t) rank; d++) total *= Ns[d];
+    if (max_points && total > max_points) return;
+    total = 1;
     for (d = 0; d < (size_t) rank; d++) { total *= Ns[d]; sl += snprintf(shape + sl, sizeof shape - sl, d ? "x%zu" : "%zu", Ns[d]); }
     if (special) snprintf(patname, sizeof patname, "s%d", pat); else snprintf(patname, sizeof patname, "%d", pat);
     half_last = Ns[rank - 1] / 2 + 1;
@@ -316,8 +326,10 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
     for (i = 0; i < lead; i++) { obase[i] = fbits(GUARD_WORD); }
     for (i = 0; i < obytes / 4 + GUARD_FLOATS; i++) out[i] = fbits(GUARD_WORD);
 
-    ffts_plan_t *p;
-    if (!real) p = rank == 1 ? ffts_init_1d(Ns[0], sign) : rank == 2 ? ffts_init_2d(Ns[0], Ns[1], sign) : ffts_init_nd(rank, Ns, sign);
+    if (p && (prank != rank || psign != sign || preal != real || memcmp(pNs, Ns, rank * sizeof *Ns))) { ffts_free(p); p = NULL; }
+    prank = rank; psign = sign; preal = real; memcpy(pNs, Ns, rank * sizeof *Ns);
+    if (p) { /* the same plan */ }
+    else if (!real) p = rank == 1 ? ffts_init_1d(Ns[0], sign) : rank == 2 ? ffts_init_2d(Ns[0], Ns[1], sign) : ffts_init_nd(rank, Ns, sign);
     else p = rank == 1 ? ffts_init_1d_real(Ns[0], sign) : ffts_init_2d_real(Ns[0], Ns[1], sign);
     char chk[8]; int cl = 0;
     nruns++;
@@ -336,7 +348,8 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
     if (gbad) chk[cl++] = 'G';
     if (!inplace && memcmp(in, in_copy, nin * 4)) chk[cl++] = 'I';
     /* rerun: same plan, fresh output buffer */
-    if (inplace) { memcpy(out2, in_copy, nin * 4); ffts_execute(p, out2, out2); }
+    if (total > 4096 && pat) memcpy(out2, out, nout * 4);
+    else if (inplace) { memcpy(out2, in_copy, nin * 4); ffts_execute(p, out2, out2); }
     else { memcpy(in, in_copy, nin * 4); ffts_execute(p, in, out2); }
     if (memcmp(out, out2, nout * 4)) chk[cl++] = 'R';
     if (fp_set && (fp_get() & FP_MASK) != fp_want) chk[cl++] = 'F';
@@ -389,7 +402,6 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
     }
     printf("\n");
     fflush(stdout);
-    ffts_free(p);
     free(ibase); free(in_copy); free(obase); free(o2base);
 #ifdef FFTS_HASH_PLANT_STOP
     if (nruns >= FFTS_HASH_PLANT_STOP) { printf("END ffts_hash defects=0\n"); fflush(stdout); exit(0); }
@@ -405,7 +417,7 @@ static int want(int argc, char **argv, int first, const char *k)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: ffts_hash [-e] [-o <bytes>] [-f 0|fzdn|rm] [-z] [-s] [kind ...]\n"
+    fprintf(stderr, "usage: ffts_hash [-e] [-o <bytes>] [-f 0|fzdn|rm] [-m <points>] [-z] [-s] [kind ...]\n"
                     "kinds: c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip c1d_small_ip bluestein_ip r1d_ip c2d_ip\n");
     return 2;
 }
@@ -427,6 +439,10 @@ int main(int argc, char **argv)
             char *end; long v = strtol(argv[++a], &end, 10);
             if (*end || v < 0 || v > 60 || v % 4) return usage();
             offset = (size_t) v;
+        } else if (!strcmp(argv[a], "-m") && a + 1 < argc) {
+            char *end; long v = strtol(argv[++a], &end, 10);
+            if (*end || v < 1) return usage();
+            max_points = (size_t) v;
         } else if (!strcmp(argv[a], "-f") && a + 1 < argc) {
             a++;
             if (!strcmp(argv[a], "0")) fp_want = 0;
@@ -442,6 +458,7 @@ int main(int argc, char **argv)
         for (k = 0; k < NKINDS; k++) if (!strcmp(argv[i], kinds[k])) break;
         if (k == NKINDS) return usage();
     }
+    if (max_points) printf("LIMIT ffts_hash %zu\n", max_points);
     for (s = -1; s <= 1; s += 2) {
         for (k = 0; k < NKINDS; k++) {
             if (!want(argc, argv, a, kinds[k])) continue;

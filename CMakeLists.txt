@@ -51,9 +51,17 @@ else()
   set(FFTS_ENABLE_NEON_DEFAULT OFF)
 endif(FFTS_TARGET_AARCH64 AND NOT APPLE AND NOT WIN32)
 
+# A native build on 32-bit ARM finds out below whether the CPU has NEON, and that is its default. A value that was given,
+# with -D or by a parent project, or that an earlier configure has stored, is kept.
+if(DEFINED ENABLE_NEON)
+  set(FFTS_NEON_GIVEN ON)
+else()
+  set(FFTS_NEON_GIVEN OFF)
+endif(DEFINED ENABLE_NEON)
+
 # common options
 option(ENABLE_NEON
-  "Enables the use of NEON instructions (default ON on AArch64 Linux and on Android, OFF elsewhere)."
+  "Enables the use of NEON instructions (default ON on AArch64 Linux, on ARM Android and on 32-bit ARM Linux with NEON)."
   ${FFTS_ENABLE_NEON_DEFAULT}
 )
 
@@ -250,14 +258,18 @@ if(NOT CMAKE_CROSSCOMPILING)
         message("FFTS is using 'neon' FPU and 'softfp' float ABI")
         set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -mfpu=neon -mfloat-abi=softfp")
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mfpu=neon -mfloat-abi=softfp")
-        set(ENABLE_NEON ON)
+        set(FFTS_NEON_FOUND ON)
       endif(NOT NEON_SOFTFP_SUPPORTED)
     else()
       message("FFTS is using 'neon' FPU and 'hard' float ABI")
       set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -mfpu=neon -mfloat-abi=hard")
       set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mfpu=neon -mfloat-abi=hard")
-      set(ENABLE_NEON ON)
+      set(FFTS_NEON_FOUND ON)
     endif(NOT NEON_HARDFP_SUPPORTED)
+
+    if(FFTS_NEON_FOUND AND NOT FFTS_NEON_GIVEN)
+      set(ENABLE_NEON ON CACHE BOOL "Enables the use of NEON instructions." FORCE)
+    endif(FFTS_NEON_FOUND AND NOT FFTS_NEON_GIVEN)
 
     # The floating-point flags of the portable C code if NEON is not supported
     if(NOT NEON_HARDFP_SUPPORTED AND NOT NEON_SOFTFP_SUPPORTED)
