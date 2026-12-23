@@ -13,7 +13,7 @@ Transform in the South, from commit `b22d839`, and ports its NEON code to AArch6
 * Real transforms in one dimension, of a power-of-two size N ≥ 4, and in two, N1 × N2 with any N1 ≥ 2 and a power of
   two N2 ≥ 4.
 * SIMD code for x86 (SSE), 32-bit ARM (NEON, Linux and Android) and AArch64 (NEON, Armv8.0-A, Linux and Android);
-  portable C code elsewhere, and for x86 on Android. No build generates code at run time.
+  portable C code elsewhere. No build generates code at run time.
 * The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Those of the
   passes after the first use fused multiply-add, so the results differ from those of the 32-bit ARM NEON build in the
   last bits.

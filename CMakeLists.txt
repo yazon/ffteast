@@ -375,7 +375,27 @@ if(NOT CMAKE_CROSSCOMPILING)
     endif(HAVE_PMMINTRIN_H)
   endif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT FFTS_TARGET_AARCH64)
 else()
-  # TODO: Add detections for compiler support and headers
+  # x86-64, for Android for one: the instructions that the compiler may use for its target
+  check_c_source_compiles("
+    #if !defined(__x86_64__) || !defined(__SSE2__)
+    #error
+    #endif
+    int main(void) { return 0; }" FFTS_TARGET_SSE2)
+  check_c_source_compiles("
+    #ifndef __SSE3__
+    #error
+    #endif
+    int main(void) { return 0; }" FFTS_TARGET_SSE3)
+
+  if(FFTS_TARGET_SSE2)
+    set(HAVE_XMMINTRIN_H 1)
+    set(HAVE_EMMINTRIN_H 1)
+    add_definitions(-DHAVE_SSE -DHAVE_SSE2)
+    if(FFTS_TARGET_SSE3)
+      set(HAVE_PMMINTRIN_H 1)
+      add_definitions(-DHAVE_PMMINTRIN_H -DHAVE_SSE3)
+    endif(FFTS_TARGET_SSE3)
+  endif(FFTS_TARGET_SSE2)
 endif(NOT CMAKE_CROSSCOMPILING)
 
 # restore flags
