@@ -657,10 +657,15 @@ if(ENABLE_JNI)
     target_link_libraries(ffts_jni PRIVATE Threads::Threads)
   endif(NOT ANDROID)
 
+  # an application must load on devices with pages of 16 KiB; not every NDK and ABI has this as its default
+  if(ANDROID)
+    set(FFTS_JNI_PAGES "-Wl,-z,max-page-size=16384")
+  endif(ANDROID)
+
   # exports the native methods only, and leaves no symbol unresolved
   set(FFTS_JNI_MAP ${CMAKE_CURRENT_SOURCE_DIR}/java/jni/ffts_jni.map)
   set_target_properties(ffts_jni PROPERTIES
-    LINK_FLAGS "-Wl,--no-undefined -Wl,--version-script=\"${FFTS_JNI_MAP}\""
+    LINK_FLAGS "${FFTS_JNI_PAGES} -Wl,--no-undefined -Wl,--version-script=\"${FFTS_JNI_MAP}\""
     LINK_DEPENDS ${FFTS_JNI_MAP}
   )
 

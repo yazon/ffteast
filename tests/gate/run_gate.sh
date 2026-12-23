@@ -235,7 +235,7 @@
 #       double-precision DFT, every documented exception, offsets, direct buffers, threads and closed plans; the same
 #       with every allocation of the library and of the JNI layer failing in turn (java/test/alloc_hooks.c). The
 #       libraries of the three Android ABIs export the same methods, need only the C and math libraries, and have
-#       segments aligned to 16 KiB on the 64-bit ABIs. A project with add_subdirectory builds them too. Controls: three planted defects, each refused by the test
+#       segments aligned to 16 KiB. A project with add_subdirectory builds them too. Controls: three planted defects, each refused by the test
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
 #       numeric error, three defects of the plan code (MEM_PLANTS, for the sanitizer build of S6), changes outside the
@@ -3590,7 +3590,7 @@ overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|    
         need=$(readelf -dW "$l" 2> /dev/null | sed -nE 's/.*\(NEEDED\).*\[(.*)\]/\1/p' | sort | tr '\n' ' ')
         case $need in "libc.so libdl.so libm.so ") ;; *) ok=0 ;; esac
         al=$(readelf -lW "$l" 2> /dev/null | awk '$1 == "LOAD" { print $NF }' | sort -u | tr '\n' ' ')
-        case $a:$al in armeabi-v7a:0x*) ;; *:"0x4000 ") ;; *) ok=0 ;; esac
+        [ "$al" = "0x4000 " ] || ok=0
         if readelf -dW "$l" 2> /dev/null | grep -q TEXTREL; then ok=0; fi
         if readelf --dyn-syms -W "$l" 2> /dev/null | grep -qE ' UND (mprotect|mmap)(@|$)'; then ok=0; fi
         w=$(grep -c 'java/jni/.*warning:' "$WORK/log/jni_$a.build" 2> /dev/null || true); [ "$w" = 0 ] || ok=0
