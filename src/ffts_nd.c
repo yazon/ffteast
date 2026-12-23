@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -169,7 +174,7 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
 
         if (!p->plans[i]) {
             p->plans[i] = ffts_init_1d(p->Ns[i], sign);
-            if (!p->plans) {
+            if (!p->plans[i]) {
                 goto cleanup;
             }
         }
