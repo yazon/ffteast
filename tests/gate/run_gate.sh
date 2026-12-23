@@ -148,7 +148,8 @@
 #       portable C with the address and leak sanitizers (e2e/portable.h): plans of every kind are made, run and freed
 #       without an access outside an object and without a lost block, and a complex size of 1 is refused; the same on
 #       the static SSE code. e2e/c2d_dft.c: complex 2-D transforms of every shape up to 24 x 24 equal a DFT, in the library
-#       under test and the generic C build
+#       under test and the generic C build. e2e/alloc_fail.c lets every allocation of every constructor fail in turn, in
+#       both: NULL and no lost block, or a plan with the right results. S7 and R run it on their builds
 #   S7 Android: the work tree configured with the NDK r30 toolchain file and the shared library on (arm64-v8a; API 37,
 #       full tier also API 21), with -DENABLE_NEON=OFF (generic C) and with default options (NEON, the S1 kernels):
 #       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning. Full
@@ -511,6 +512,12 @@ MEM_FLAGS_SSE=${MEM_FLAGS%% -include*}
 MEM_PLANTS='leak|ffts_real_nd.c|                if (p->plans[i] == p->plans[j]) {|                if (p->Ns[i] == p->Ns[j]) {
 overread|ffts_trig.c|    for (i = 0; i < log_2 - 1; i++) {|    for (i = 0; i <= log_2; i++) {
 nullplan|ffts_nd.c|            if (!p->plans[i]) {|            if (!p->plans) {'
+# the controls of e2e/alloc_fail.c (S8), the same way: unchecked, unchecked_z: a missing block is used; lost: a block is
+# left when its neighbour is missing. The replacement of the last is nothing
+ALLOC_PLANTS='unchecked|ffts.c|            if (!w0 !! !w1 !! !w2) {|            if (!w0 !! !w1) {
+unchecked_z|ffts_chirp_z.c|    if (!p->buf)|    if (!p->B)
+lost|ffts.c|                ffts_aligned_free(w2);|'
+ALLOC_WRAP="-Wl,--wrap=malloc,--wrap=calloc,--wrap=aligned_alloc,--wrap=memalign,--wrap=posix_memalign,--wrap=free"
 # the floating-point flags that CMakeLists.txt refuses on AArch64 and on 32-bit ARM Android
 GUARDS="-ffast-math -Ofast -fno-signed-zeros -funsafe-math-optimizations -ffp-contract=fast -ffp-contract=on"
 # the sha256 of the three kernel sources that tools/neon64/regen.sh writes from src/neon_static.s (S1); x is the fused
@@ -1148,6 +1155,11 @@ if on S8; then
     cp -a "$WORK/src/b" "$WORK/src/x86t"
     PLANT_X86T=$(LC_ALL=C layout_mutate "$WORK/src/b/src/ffts_transpose.c" "$WORK/src/x86t/src/ffts_transpose.c" \
         '    if (!(w % TSIZE) && !(h % TSIZE)) {' '    if (w > 0 && h > 0) {')
+    PLANT_ALLOCF=
+    while IFS='|' read -r p f a b; do
+        cp -a "$WORK/src/b" "$WORK/src/af_$p"
+        PLANT_ALLOCF=$PLANT_ALLOCF$(LC_ALL=C layout_mutate "$WORK/src/b/src/$f" "$WORK/src/af_$p/src/$f" "${a//!!/||}" "${b//!!/||}")
+    done <<< "$ALLOC_PLANTS"
     # the copies of the work tree for the controls of the sanitizer build
     PLANT_MEM=""
     while IFS='|' read -r p s f1 t1; do
@@ -1293,6 +1305,7 @@ if on S8; then
     while IFS='|' read -r p _; do
         build "mem_$p" "$WORK/src/mem_$p" -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=$MEM_FLAGS" & BUILDS+=("mem_$p")
     done <<< "$MEM_PLANTS"
+    while IFS='|' read -r p _; do build "af_$p" "$WORK/src/af_$p" -DDISABLE_DYNAMIC_CODE=ON & BUILDS+=("af_$p"); done <<< "$ALLOC_PLANTS"
     for s in mac win; do
         configure "ndef$s" "$WORK/src/ndef" -DCMAKE_TOOLCHAIN_FILE="$WORK/log/tc64_$s.cmake" &
         configure "nelf$s" "$WORK/src/nelf" -DCMAKE_TOOLCHAIN_FILE="$WORK/log/tc64_$s.cmake" &
@@ -1638,6 +1651,19 @@ if on S7 && built x64a; then
     hl plans_x64a "${X64CC[@]}" "$PLANS" "$WORK/b/x64a/libffts.a" -lm || true
     hl c2d_x64a "${X64CC[@]}" "$C2D" "$WORK/b/x64a/libffts.a" -lm || true
 fi
+# every allocation of the constructors fails in turn (e2e/alloc_fail.c)
+hla() {   # hla <build> <compiler and flags...>
+    local b=$1; shift
+    if built "$b"; then hl "alloc_$b" "$@" -I"$WORK/src/b/include" "$HERE/e2e/alloc_fail.c" "$WORK/b/$b/libffts.a" -lm "$ALLOC_WRAP" || true; fi
+}
+if on S6; then for b in lut gen; do hla $b "${CC64[@]}" -static; done; fi
+if on R; then for b in ra32 ra32g; do hla $b "${CC32[@]}" -static; done; for b in x86b x86s; do hla $b "${CCX[@]}"; done; fi
+if on S7; then
+    hla x64a "$NDKCC" --target=x86_64-linux-android21 -O2 -ffp-contract=off -static
+    hla v7a21 "$NDKCC" --target=armv7a-linux-androideabi21 -O2 -ffp-contract=off -static
+    if [ "$FULL" = 1 ]; then hla ndk37 "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static; fi
+fi
+if on S8; then for p in $(cut -d'|' -f1 <<< "$ALLOC_PLANTS"); do hla "af_$p" "${CCX[@]}"; done; fi
 # the memory check of the plans (e2e/plan_mem.c) on the sanitizer builds: the work tree (S6) and the controls (S8)
 for p in b sse $(cut -d'|' -f1 <<< "$MEM_PLANTS"); do
     if built "mem_$p"; then hl "mem_$p" "${CCX[@]}" -g -fsanitize=address -I"$WORK/src/b/include" "$HERE/e2e/plan_mem.c" "$WORK/b/mem_$p/libffts.a" -lm || true; fi
@@ -1963,6 +1989,11 @@ fi
     if on S7; then echo "X|plans_x64a|native|h/plans_x64a|"; echo "X|c2d_x64a|native|h/c2d_x64a|"; fi
     if on S7; then for k in $KIND_OOPC; do echo "x64a|native|h/x64a||$k"; done; fi
     if on S8; then echo "X|c2d_x86t|native|h/c2d_x86t|"; fi
+    if on S6; then for b in lut gen; do echo "X|alloc_$b|q64|h/alloc_$b|"; done; fi
+    if on R; then for b in ra32 ra32g; do echo "X|alloc_$b|q32|h/alloc_$b|"; done; for b in x86b x86s; do echo "X|alloc_$b|native|h/alloc_$b|"; done; fi
+    if on S7; then echo "X|alloc_x64a|native|h/alloc_x64a|"; echo "X|alloc_v7a21|q32b|h/alloc_v7a21|"; fi
+    if on S7 && [ "$FULL" = 1 ]; then echo "X|alloc_ndk37|q64|h/alloc_ndk37|"; fi
+    if on S8; then while IFS='|' read -r p _; do echo "X|alloc_af_$p|native|h/alloc_af_$p|"; done <<< "$ALLOC_PLANTS"; fi
     if on S8; then while IFS='|' read -r p _; do echo "X|mem_$p|native|h/mem_$p|"; done <<< "$MEM_PLANTS"; fi
     if on S7 && [ "$FULL" = 1 ]; then
         # the BTI programs: bti_ind under BTI enforcement and on the Armv8.0-A baseline, the negative control
@@ -2888,6 +2919,8 @@ if on S6; then
     verdict S6.mem_sse "${n:--}" "$st" "the same with the static SSE code of x86-64; sanitizer: $(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed "s|$WORK|<work>|g" || echo 'nothing to report')"
     st=0; r=$(c2d_eval lut gen) || st=1
     verdict S6.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on the library under test (lut) and the generic C build (gen): complex 2-D transforms of the shapes 2...24 x 2...24 equal to a DFT: ${r#* }"
+    st=0; r=$(alloc_eval lut gen) || st=1
+    verdict S6.alloc "${r%% *}" "$st" "e2e/alloc_fail.c on the library under test (lut) and the generic C build (gen): constructor calls with every allocation failing in turn: ${r#* }"
     info "S6 evaluation: $(since "$t")"
 fi
 
@@ -3164,6 +3197,10 @@ if on S7; then
     verdict S7.x64.plans "${r%% *}" "$st" "e2e/plan_args.c on it, real 2-D transforms included: calls with the right answer: ${r#* }"
     st=0; r=$(c2d_eval x64a) || st=1
     verdict S7.x64.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on it: complex 2-D transforms equal to a DFT: ${r#* }"
+    B7="v7a21 x64a"; [ "$FULL" = 1 ] && B7="$B7 ndk37"
+    # shellcheck disable=SC2086
+    { st=0; r=$(alloc_eval $B7) || st=1; }
+    verdict S7.alloc "${r%% *}" "$st" "e2e/alloc_fail.c, static against bionic, on the default builds of the Android ABIs: constructor calls with every allocation failing in turn: ${r#* }"
     info "S7 evaluation: $(since "$t")"
 fi
 
@@ -3405,6 +3442,8 @@ if on R; then
     gate_cmp R.x86s "x86-64 with static code of the work tree == b22d839 with run-time code, every kind but real 2-D and the unsupported c1d_ip" "$WORK/res/x86p.txt" "$WORK/res/x86s.txt" $KIND_OOPC r1d
     st=0; r=$(c2d_eval ra32 ra32g x86b x86s) || st=1
     verdict R.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on ARM32 config A, ARM32 generic C and x86-64 with run-time (x86b) and with static code (x86s): complex 2-D transforms of the shapes 2...24 x 2...24 equal to a DFT: ${r#* }"
+    st=0; r=$(alloc_eval ra32 ra32g x86b x86s) || st=1
+    verdict R.alloc "${r%% *}" "$st" "e2e/alloc_fail.c on ARM32 config A, ARM32 generic C and x86-64 with run-time and with static code: constructor calls with every allocation failing in turn: ${r#* }"
     st=0; r=$(plans_eval ra32 ra32g x86b x86s) || st=1
     verdict R.plans "${r%% *}" "$st" "e2e/plan_args.c on the ARM32 config A, ARM32 generic C, x86-64 default and x86-64 static builds of the work tree: calls with the right answer: ${r#* }"
     # the default of ENABLE_NEON outside AArch64 Linux and Android stays OFF, as in b22d839: the ARM32 default configure
@@ -3520,6 +3559,20 @@ if on S8; then
         d="$d; $p: exit $e, ${r:-nothing}"
     done <<< "$MEM_PLANTS"
     verdict S8.mem "$n" "$st" "e2e/plan_mem.c on three copies of the work tree with one defect of the plan code each (MEM_PLANTS), built as in S6.mem: each reported as what it is${d}"
+    # the failed allocations: a missing block that is used stops the program, a block that is left is reported
+    st=0; n=0; d=""
+    [ "$PLANT_ALLOCF" = 111 ] || { st=1; d="; replaced lines $PLANT_ALLOCF, not 111"; }
+    while IFS='|' read -r p _; do
+        f=$WORK/res/x/alloc_af_$p; e=$(cat "$f.rc" 2> /dev/null || echo missing); ok=0
+        r=$(grep -m 1 ' chk=[^-]' "$f.txt" 2> /dev/null || true)
+        case $p in
+            unchecked*) [ "$e" = 139 ] && r="$(grep -c ' chk=-$' "$f.txt") line(s) before it" && ok=1 ;;
+            lost) [ "$e" = 0 ] && [[ $r == *' chk=L' ]] && ok=1 ;;
+        esac
+        if [ $ok = 1 ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: exit $e, ${r:-nothing}"
+    done <<< "$ALLOC_PLANTS"
+    verdict S8.alloc "$n" "$st" "e2e/alloc_fail.c on three copies of the work tree with one defect of an allocation check each (ALLOC_PLANTS): the unchecked blocks stop it with signal 11, the lost one is flagged${d}"
     # the SSE transpose for every shape: it leaves out the rows and columns behind the last whole block
     f=$WORK/res/x/c2d_x86t.txt
     st=0; ab_done "$f" c2d_dft || st=1

@@ -570,6 +570,13 @@ SIMD transposes of ARM32 and x86-64 move whole blocks of 8 × 8, and the shapes 
 generic C build (`S6.c2d`), on ARM32 and x86-64 (`R.c2d`) and on the x86_64 Android build (`S7.x64.c2d`). The control
 `S8.x86_transpose` removes the condition on x86-64: exactly the shapes with a size that is not a multiple of 8 fail.
 
+`e2e/alloc_fail.c` is linked with `ld --wrap` on the allocation functions and lets every allocation of every constructor
+fail, one after the other, once with the later ones succeeding and once with all of them failing. The call must return
+NULL and leave no block, or a plan with the same results as any other: the `qsort` of a C library works without its
+buffer. It runs on the library under test and the generic C build (`S6.alloc`), on ARM32 and x86-64 (`R.alloc`) and with
+the C library of Android (`S7.alloc`). The control `S8.alloc` removes two checks, which stops the program, and one
+`ffts_aligned_free`, which is reported as a lost block.
+
 The x86_64 Android build is for emulators. Its static programs run on the gate's host (`S7.x64.*`): complex results equal
 the ARM32 references, the others are compared with a DFT. `R.x86s` compares x86-64 with static code with `b22d839`, which
 generates its code at run time.

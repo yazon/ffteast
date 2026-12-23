@@ -138,6 +138,7 @@ S6.plans        1764  constructor calls of e2e/plan_args.c with the right answer
 S6.mem          3464  calls of e2e/plan_mem.c with the right answer, their plans run and freed, on the portable C built with the address and leak sanitizers
 S6.mem_sse      3464  the same with the static SSE code of x86-64
 S6.c2d          2116  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT (1058 on the library under test, 1058 on the generic C build)
+S6.alloc        192   constructor calls of e2e/alloc_fail.c that stand every failed allocation (96 on the library under test, 96 on the generic C build)
 S7.configure    1     NDK r30 configure of the work tree with -DENABLE_NEON=OFF and the shared library, API 37, with only the AArch64 dynamic-code warning
 S7.build        3     NDK API 37 generic C build products (libffts.a without NEON objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.neon_configure 1   NDK r30 configure of the work tree, default options (NEON, the committed kernels) and the shared library, API 37, with only the AArch64 dynamic-code warning
@@ -161,6 +162,7 @@ S7.x64.build    8     API functions exported by the default x86_64 Android build
 S7.x64.run      812   complex runs of the x86_64 Android build equal to a32
 S7.x64.plans    882   constructor calls of e2e/plan_args.c with the right answer, x86_64 Android build
 S7.x64.c2d      1058  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT, x86_64 Android build
+S7.alloc        192   constructor calls of e2e/alloc_fail.c that stand every failed allocation, on armeabi-v7a and x86_64 at API 21 (96 each)
 R.allowed       28    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        9     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
@@ -175,6 +177,7 @@ R.a32_transpose 12920 transposes of the loop harness on ARM32 config A and gener
 R.x86           1112  runs of the x86-64 default build of the work tree equal to b22d839 (every kind but real 2-D)
 R.x86s          1064  runs of the x86-64 static build of the work tree equal to b22d839 with run-time code (every kind out of place but real 2-D)
 R.c2d           4232  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT on ARM32 config A, ARM32 generic C, x86-64 default and x86-64 static (1058 each)
+R.alloc         384   constructor calls of e2e/alloc_fail.c that stand every failed allocation, on ARM32 config A, ARM32 generic C, x86-64 default and x86-64 static (96 each)
 R.plans         3528  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A, ARM32 generic C, x86-64 default and x86-64 static builds of the work tree (882 each)
 R.default_off   4     default configures of the work tree outside AArch64 Linux and Android (ARM32, the toolchain file alone; x86-64; AArch64 as an Apple and as a Windows target, configure only) with ENABLE_NEON OFF and no HAVE_NEON, as b22d839
 R.a32_text      12    ARM32 config A objects compared by .text (libffts.a, ffts_test); exactly the six that inline the allocator, ffts_transpose.c and the assembly objects differ
@@ -187,6 +190,7 @@ S8.halfrun      28    runs printed by a harness that stops cleanly after half of
 S8.plans        198   plans that b22d839, without the constructor checks, makes for even sizes and ranks it computes wrongly, each seen by e2e/plan_args.c
 S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison with a DFT when one output word is a NaN
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
+S8.alloc        3     planted defects of the allocation checks (two unchecked blocks, a lost one), each seen by e2e/alloc_fail.c
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list

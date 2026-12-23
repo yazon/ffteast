@@ -392,19 +392,25 @@ plans_eval() {
     return $st
 }
 
-# c2d_eval <build...>: the runs c2d_<build> of e2e/c2d_dft.c; prints "<transforms equal to the DFT> <a summary per build>";
-# status 1 if a run is incomplete or a transform is flagged
-c2d_eval() {
-    local b f n=0 a st=0 d=""
+# lines_eval <name> <program> <build...>: the runs <name>_<build> of a helper program that flags what is wrong (chk=);
+# prints "<lines without a flag> <a summary per build>"; status 1 if a run is incomplete or a line is flagged
+lines_eval() {
+    local b f n=0 a x st=0 d="" name=$1 prog=$2
+    shift 2
     for b in "$@"; do
-        f=$WORK/res/x/c2d_$b.txt
+        f=$WORK/res/x/${name}_$b.txt
         a=$(grep -c ' chk=-$' "$f" 2> /dev/null || true); a=${a:-0}
-        ab_done "$f" c2d_dft > /dev/null && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f")" ] || st=1
-        n=$((n + a)); d="$d; $b: $(tail -n 1 "$f" 2> /dev/null || echo missing)"
+        ab_done "$f" "$prog" > /dev/null && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f")" ] || st=1
+        x=$(grep -m 1 ' chk=[^-]' "$f" 2> /dev/null || true)
+        n=$((n + a)); d="$d; $b: $(tail -n 1 "$f" 2> /dev/null || echo missing)${x:+, first: $x}"
     done
     echo "$n ${d#; }"
     return $st
 }
+# c2d_eval <build...>: the complex 2-D transforms equal to the DFT, e2e/c2d_dft.c; alloc_eval <build...>: the constructor
+# calls of e2e/alloc_fail.c that stand every failed allocation
+c2d_eval() { lines_eval c2d c2d_dft "$@"; }
+alloc_eval() { lines_eval alloc alloc_fail "$@"; }
 
 # hash_file <name> <kind...>: concatenate the per-kind outputs of <name>, in the given order, to $WORK/res/<name>.txt
 hash_file() {
