@@ -126,12 +126,13 @@ void
 ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
 {
 #if defined(HAVE_NEON) && defined(__arm__)
-#if 0
-    neon_transpose4(in, out, w, h);
-#else
-    neon_transpose8(in, out, w, h);
+    /* neon_transpose8 moves blocks of 8 x 8 only; the code at the end takes the other shapes */
+    if (!(w % 8) && !(h % 8)) {
+        neon_transpose8(in, out, w, h);
+        return;
+    }
 #endif
-#elif defined(HAVE_NEON) && defined(__aarch64__)
+#if defined(HAVE_NEON) && defined(__aarch64__)
     ffts_transpose_a64(in, out, w, h);
 #elif HAVE_SSE2
     uint64_t FFTS_ALIGN(64) tmp[TSIZE*TSIZE];

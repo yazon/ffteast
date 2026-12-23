@@ -12,8 +12,8 @@ Transform in the South, from commit `b22d839`, and ports its NEON code to AArch6
 * Complex transforms of any size N ≥ 2, in one, two or more dimensions.
 * Real transforms in one dimension, of a power-of-two size N ≥ 4, and in two, N1 × N2 with any N1 ≥ 2 and a power of
   two N2 ≥ 4.
-* SIMD code for x86 (SSE), 32-bit ARM (NEON) and AArch64 (NEON, Armv8.0-A, Linux and Android); portable C code
-  elsewhere.
+* SIMD code for x86 (SSE), 32-bit ARM (NEON, Linux and Android) and AArch64 (NEON, Armv8.0-A, Linux and Android);
+  portable C code elsewhere.
 * The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Those of the
   passes after the first use fused multiply-add, so the results differ from those of the 32-bit ARM NEON build in the
   last bits.
@@ -35,9 +35,9 @@ The install prefix is fixed at configure time; `cmake --install --prefix` does n
 
 Options, `-D<option>=ON` or `OFF`:
 
-    ENABLE_NEON                         NEON code. Default ON on AArch64 Linux and Android, OFF elsewhere.
+    ENABLE_NEON                         NEON code. Default ON on AArch64 Linux and on Android, OFF elsewhere.
     ENABLE_VFP                          VFP code for 32-bit ARM. Default OFF.
-    DISABLE_DYNAMIC_CODE                No code generation at run time. Default OFF; always ON on AArch64.
+    DISABLE_DYNAMIC_CODE                No code generation at run time. Default OFF; always ON on AArch64 and Android.
     ENABLE_STATIC                       Build libffts.a. Default ON.
     ENABLE_SHARED                       Build libffts.so. Default OFF.
     GENERATE_POSITION_INDEPENDENT_CODE  Position-independent code. Default OFF.
@@ -56,6 +56,8 @@ Android, with NDK r30 in `$ANDROID_NDK_ROOT`, API level 21 or later:
     cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake \
         -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21
     cmake --build build
+
+For 32-bit ARM devices use `-DANDROID_ABI=armeabi-v7a`.
 
 BTI and PAC branch protection on AArch64: add `-DCMAKE_C_FLAGS=-mbranch-protection=standard` to the configure. CMake
 copies the option to the assembler flags. The kernels then start with BTI landing pads, and every object of the
@@ -116,8 +118,9 @@ API level 37.
 Notes
 -----
 
-* Buffers aligned to 16 bytes are recommended. The AArch64 code gives the same results for any 4-byte alignment; the
-  32-bit ARM NEON code can fault on a buffer that is not aligned to 16 bytes.
+* Buffers aligned to 16 bytes are recommended. The AArch64 code and the 32-bit ARM static NEON code give the same results
+  for any 4-byte alignment. The 32-bit ARM NEON code generated at run time (not on Android) can fault on a buffer that is
+  not aligned to 16 bytes.
 * In place, `ffts_execute(p, buf, buf)` gives the out-of-place result for complex 1-D, real 1-D (`buf` holds N + 2
   floats) and complex 2-D transforms, except complex 1-D of a power-of-two N ≥ 32, which gives wrong results. Other
   transforms are not tested in place.
@@ -130,20 +133,20 @@ Notes
 * On AArch64 the library runs under the caller's FPCR and never changes it. In the default IEEE mode subnormals are
   kept, whereas the 32-bit ARM NEON code always flushes them to zero. A program linked by GCC with `-ffast-math` or
   `-Ofast` starts with flush-to-zero on.
-* AArch64 builds with GCC or Clang use `-ffp-contract=off`, and CMake stops if the C flags contain `-ffast-math`,
-  `-Ofast`, `-fno-signed-zeros`, `-funsafe-math-optimizations` or `-ffp-contract=fast|on`: with them the results are
-  wrong or depend on the compiler. Flags from a parent project are not checked; keep them away from the library.
+* AArch64 and Android builds with GCC or Clang use `-ffp-contract=off`, and CMake stops if the C flags contain
+  `-ffast-math`, `-Ofast`, `-fno-signed-zeros`, `-funsafe-math-optimizations` or `-ffp-contract=fast|on`: with them the
+  results are wrong or depend on the compiler. Flags from a parent project are not checked; keep them away from the
+  library.
 
 Known bugs, inherited from FFTS:
 
-* Real 2-D transforms crash in 32-bit ARM NEON builds and in the default x86-64 build. Complex 2-D transforms crash in
-  x86-64 builds when both sizes are at least 8 and one of them is odd.
+* Real 2-D transforms crash in the default x86-64 build. Complex 2-D transforms crash in x86-64 builds when both sizes
+  are at least 8 and one of them is odd.
 * `sign` must be exactly `FFTS_FORWARD` or `FFTS_BACKWARD`; another value makes `ffts_execute` crash for complex 1-D
   N = 4 or 8.
 * On 64-bit targets, complex sizes that are not a power of two must not exceed 2^29.
 * Plan constructors do not check every allocation: when memory runs out they can crash instead of returning NULL.
-* 32-bit ARM builds without NEON (portable C or VFP) give wrong results, or crash, for power-of-two sizes of 32 or
-  more.
+* 32-bit ARM builds with VFP code generated at run time crash for power-of-two sizes of 32 or more.
 
 
 Testing

@@ -3,7 +3,8 @@
  * Copyright (c) 2025–2026 Wojciech Czaplejewicz
  */
 /* ab_loops.c -- the loop corpus of the gate's A/B identity stage (stage AB): the real 1-D pre- and post-processing
- * loops and the transposes of FFTS, each isolated through the library's internal header; AArch64 only.
+ * loops and the transposes of FFTS, each isolated through the library's internal header. Stages R and S7 run its part
+ * tr on ARM32 builds, where the FPSCR takes the place of the FPCR.
  *
  * The stage links this program statically against several libraries, runs each with the same arguments and compares two
  * outputs byte for byte: the real loops of the library under test with those of its C model (the generic C loops with
@@ -79,8 +80,8 @@
  * Exit status: 0 the corpus ran (whatever the flags), 2 usage or out of memory, 139 a fault. The last line is
  *     END ab_loops lines=<lines printed> flagged=<lines with a chk flag>
  */
-#if !defined(__aarch64__)
-#error "ab_loops.c sets the AArch64 FPCR: build it for AArch64"
+#if !defined(__aarch64__) && !(defined(__arm__) && !defined(__SOFTFP__))
+#error "ab_loops.c sets the FPCR of AArch64 or the FPSCR of ARM32: build it for one of them"
 #endif
 #include <ffts.h>
 #include "ffts_internal.h"
@@ -93,14 +94,25 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-/* ---------------- FPCR ---------------- */
+/* ---------------- FPCR, on ARM32 the control bits of FPSCR ---------------- */
 #define FPCR_RM (1ull << 23)                /* RMode = 0b10, round towards minus infinity */
 #define FPCR_FZ (1ull << 24)
 #define FPCR_DN (1ull << 25)
 static const char *const mode_names[3] = { "0", "fzdn", "rm" };
 static const uint64_t mode_bits[3] = { 0, FPCR_FZ | FPCR_DN, FPCR_RM };
+#if defined(__aarch64__)
 static uint64_t fpcr_get(void) { uint64_t v; __asm__ __volatile__("mrs %0, fpcr" : "=r"(v) : : "memory"); return v; }
 static void fpcr_put(uint64_t v) { __asm__ __volatile__("msr fpcr, %0" : : "r"(v) : "memory"); }
+#else
+/* FPSCR also holds the condition flags and the cumulative exception bits: they are cleared, and not compared */
+static uint64_t fpcr_get(void)
+{
+    uint32_t v;
+    __asm__ __volatile__("vmrs %0, fpscr" : "=r"(v) : : "memory");
+    return v & 0x07FFFF00u;
+}
+static void fpcr_put(uint64_t v) { __asm__ __volatile__("vmsr fpscr, %0" : : "r"((uint32_t) v) : "memory"); }
+#endif
 
 /* ---------------- inputs ---------------- */
 static uint64_t sm_state;

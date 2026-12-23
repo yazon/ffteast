@@ -105,12 +105,12 @@ check_expect() {
 }
 
 # allowed_diff <name-status file>: lines "<status><TAB><path>" of the source changes against the upstream base under
-# src/, include/ and tests/test.c. Allowed: modifying the eight files the port changes, adding its five new files,
+# src/, include/ and tests/test.c. Allowed: modifying the ten files the port changes, adding its six new files,
 # and the build-system deletions of the cleanup (src/Makefile.am, src/Makefile.in, src/arch/**/Makefile.am).
 # Everything else (in particular src/macros*.h, src/patterns.h, src/neon.s, src/neon_static.s, src/vfp.s,
 # src/codegen*, include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
 ALLOWED_MODIFY="src/ffts.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_nd.c src/ffts_real.c src/ffts_real_nd.c src/neon.h src/ffts_trig.c tests/test.c"
-ALLOWED_ADD="src/ffts_asm_offsets.h src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
+ALLOWED_ADD="src/ffts_asm_offsets.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
 allowed_diff() {
     awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" '
         BEGIN { n = split(mo, a, " "); for (i = 1; i <= n; i++) M[a[i]] = 1
@@ -186,7 +186,7 @@ fused_count() {
     awk -F'\t' -v re="$re" '/^[[:space:]]*[0-9a-f]+:\t/ && $2 ~ re { n++ } END { print n + 0 }' <<< "$out"
 }
 
-# The pinned compiler warning sets of the AArch64 builds ("<file>: <message> [<option>]", without line and column).
+# The pinned compiler warning sets of the AArch64 and Android builds, "<file>: <message> [<option>]", without positions.
 # GCC: the four unused double-precision constant tables of ffts_static.c and, in NEON builds (the default AArch64
 # configure), MULI_SIGN of ffts.c. Clang (NDK), generic C builds (-DENABLE_NEON=OFF): the four unused tables.
 WARN_GCC="src/ffts_static.c: 'ffts_constants_small_64f' defined but not used [-Wunused-const-variable=]
@@ -198,9 +198,9 @@ WARN_CLANG="src/ffts_static.c: unused variable 'ffts_constants_small_64f' [-Wunu
 src/ffts_static.c: unused variable 'ffts_constants_small_inv_64f' [-Wunused-const-variable]
 src/ffts_static.c: unused variable 'ffts_constants_64f' [-Wunused-const-variable]
 src/ffts_static.c: unused variable 'ffts_constants_inv_64f' [-Wunused-const-variable]"
-# Clang (NDK), NEON builds (the default AArch64 configure): the four unused tables, MULI_SIGN of ffts.c, and the generic
-# C passes of ffts_static.c that the NEON kernels replace (static functions, so clang reports them; GCC does not warn
-# about them)
+# Clang (NDK), NEON builds (the default configure, arm64-v8a and armeabi-v7a): the four unused tables, MULI_SIGN of
+# ffts.c, and the generic C passes of ffts_static.c that the NEON kernels replace (static functions, so clang reports
+# them; GCC does not warn about them)
 WARN_CLANG_NEON="$WARN_CLANG
 src/ffts.c: variable 'MULI_SIGN' set but not used [-Wunused-but-set-variable]
 src/ffts_static.c: unused function 'V4SF_X_4' [-Wunused-function]
@@ -277,19 +277,33 @@ text_diff() {
     echo "$n ${diffs:--}"
 }
 
-# emulator <q64|q32|qmax|native>: sets the array E to the emulator command of a harness process: q64 qemu-aarch64
-# -cpu cortex-a53 (the Armv8.0-A baseline), q32 qemu-arm, qmax qemu-aarch64 -cpu max (BTI enforced on programs marked
-# BTI; the BTI runs only), native none
+# pid32_prefix <bwrap> <pid_max>: the 32-bit C library of Android stops a program whose process id is above 65535
+# ("32-bit pthread_mutex_t only supports pids <= 65535"). Prints the command that gives such a program a small process
+# id: the given bwrap with a process id namespace, if it works; nothing, if the system's kernel.pid_max keeps every
+# process id in the range; returns 1 if neither holds
+pid32_prefix() {
+    local -a p=("$1" --dev-bind / / --unshare-pid --proc /proc --die-with-parent)
+    if [ "$("${p[@]}" echo works 2> /dev/null || true)" = works ]; then echo "${p[*]}"
+    elif [[ $2 =~ ^[0-9]+$ ]] && [ "$2" -le 65535 ]; then echo
+    else return 1; fi
+}
+
+# emulator <q64|q32|q32b|qmax|native>: sets the array E to the emulator command of a harness process: q64 qemu-aarch64
+# -cpu cortex-a53 (the Armv8.0-A baseline), q32 qemu-arm, q32b the same for a program linked with the 32-bit C library
+# of Android, behind $PID32 (pid32_prefix), qmax qemu-aarch64 -cpu max (BTI enforced on programs marked BTI; the BTI
+# runs only), native none
 emulator() {
     E=()
     case $1 in
         q64) E=(qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu) ;;
         q32) E=(qemu-arm -L /usr/arm-linux-gnueabihf) ;;
+        # shellcheck disable=SC2206
+        q32b) E=(${PID32:-} qemu-arm) ;;
         qmax) E=(qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu) ;;
     esac
 }
 
-# run_job "<name>|<q64|q32|qmax|native>|<binary>|<options>|<kind>": one harness process, from the work directory;
+# run_job "<name>|<q64|q32|q32b|qmax|native>|<binary>|<options>|<kind>": one harness process, from the work directory;
 # output in $WORK/res/<name>.<kind>.{txt,err,rc}. Exported for xargs.
 run_job() {
     local name emu bin opts kind st=0
@@ -303,7 +317,7 @@ run_job() {
     echo "$st" > "res/$name.$kind.rc"
 }
 
-# run_cmd "<name>|<q64|q32|qmax|native>|<binary>|<arguments>": one process of a helper program (the table dump, the
+# run_cmd "<name>|<q64|q32|q32b|qmax|native>|<binary>|<arguments>": one process of a helper program (the table dump, the
 # golden-vector generator, the BTI programs), from the work directory; output in $WORK/res/x/<name>.{txt,err,rc}.
 # Exported for xargs.
 run_cmd() {
@@ -620,18 +634,100 @@ gnu_stack() {
     echo "${f:-none}"
 }
 
-# The twiddle-table layout (R.layout, S8.layout): the 7 preprocessor configurations, one per line,
-# "<label>|<compiler and flags>|<SIMD define>|<layout of the work tree>|<layout of b22d839>"; each adds LAYOUT_DEFS.
-# Layouts: A for the NEON kernels, B for generic C and the SSE kernels, C for every other ARM32 build (as upstream).
-# The work tree differs from b22d839 on AArch64 with HAVE_NEON only.
-LAYOUT_CFG="ARM32 NEON|arm-linux-gnueabihf-gcc $FL32|-DHAVE_NEON|A|A
-ARM32 VFP|arm-linux-gnueabihf-gcc $FL32|-DHAVE_VFP|C|C
-ARM32 none|arm-linux-gnueabihf-gcc $FL32||C|C
-AArch64 NEON|aarch64-linux-gnu-gcc|-DHAVE_NEON|A|B
-AArch64 none|aarch64-linux-gnu-gcc||B|B
-x86-64 SSE|gcc|-DHAVE_SSE|B|B
-x86-64 none|gcc||B|B"
-LAYOUT_DEFS="-DDYNAMIC_DISABLED -DFFTS_BUILD -DHAVE_STDLIB_H -DHAVE_STDINT_H -DHAVE_POSIX_MEMALIGN -DHAVE_STRING_H -DHAVE_SYS_MMAN_H"
+# --- the ARM32 builds (R, S7, S8) --------------------------------------------------------------------------------
+
+# a32_kern_text <object...>: the instructions of the ten kernels and of neon_transpose8 in these ARM32 objects, one per
+# line, "<function>+<number>: <instruction>", without addresses (a branch target is "<<function>+<offset>>") and
+# without the nop padding between functions
+a32_kern_text() {
+    { arm-linux-gnueabihf-objdump -d --no-show-raw-insn "$@" 2> /dev/null || true; } | awk -F'\t' '
+        /^[0-9a-f]+ <[^>]+>:$/ { f = $0; sub(/^[0-9a-f]+ <_?/, "", f); sub(/>:$/, "", f)
+                                 k = (f ~ /^(neon_static_(e|o|x4|x8|x8_t)_[fi]|neon_transpose8)$/); n = 0; next }
+        k && /^[[:space:]]*[0-9a-f]+:\t/ { i = $2 " " $3; sub(/[[:space:]]*@.*/, "", i); sub(/ [0-9a-f]+ <_?/, " <", i)
+                                           if (i !~ /^nop/) print f "+" n ": " i; n++ }'
+}
+
+# a32_kern_cmp <object> <upstream object...>: these instructions of an object made from src/neon32_static.S against
+# those of upstream's: "<functions> <instructions> <upstream's alignment hints> <alignment hints of the object>
+# <instructions that differ apart from the hints, or that only one side has>"
+a32_kern_cmp() {
+    local new=$1
+    shift
+    awk 'NR == FNR { h += sub(/ :128\]/, "]"); old[$1] = $0; next }
+         { hn += sub(/ :[0-9]+\]/, "]"); f = $1; sub(/\+.*/, "", f); fn[f] = 1; n++
+           if (!($1 in old) || old[$1] != $0) d++; delete old[$1] }
+         END { for (k in old) d++; for (f in fn) nf++; print nf + 0, n + 0, h + 0, hn + 0, d + 0 }' \
+        <(a32_kern_text "$@") <(a32_kern_text "$new")
+}
+
+# a32_kern_syms <object>: "<n> <m>": the number of the eleven functions that its symbol table defines as hidden global
+# functions in ARM state (an even address), and the number of its other global symbols
+a32_kern_syms() {
+    readelf -s -W "$1" 2> /dev/null | awk '$5 == "GLOBAL" && $7 != "UND" {
+            if ($8 ~ /^(neon_static_(e|o|x4|x8|x8_t)_[fi]|neon_transpose8)$/ && $4 == "FUNC" && $6 == "HIDDEN" && $2 ~ /[02468ace]$/) n++
+            else m++ }
+        END { print n + 0, m + 0 }'
+}
+
+# a32_kern_ok <object> <upstream object...>: the object holds the eleven functions as a32_kern_syms wants them, with
+# upstream's instructions and none of their alignment hints (A32_KERN: functions, instructions, upstream's hints);
+# prints "<instructions> <what it found>" and returns 0 or 1
+A32_KERN="11 1736 402"
+a32_kern_ok() {
+    local s c
+    s=$(a32_kern_syms "$1"); c=$(a32_kern_cmp "$@")
+    # shellcheck disable=SC2086
+    set -- $c $s
+    echo "$2 $1 functions, $2 instructions, $5 of them not upstream's; alignment hints: upstream $3, here $4; $6 hidden ARM functions, $7 other global symbols"
+    [ "$c $s" = "$A32_KERN 0 0 11 0" ]
+}
+
+# a32_fused <objdump output>: the number of ARM32 fused multiply-adds in a disassembly
+a32_fused() { awk -F'\t' '/^[[:space:]]*[0-9a-f]+:\t/ && $2 ~ /^v(fn?m[as]|fmal|fmsl)([bt])?\./ { n++ } END { print n + 0 }' "$1"; }
+
+# a32_fpscr <objdump output>: the number of ARM32 instructions that write the FPSCR in a disassembly
+a32_fpscr() { awk -F'\t' '/^[[:space:]]*[0-9a-f]+:\t/ && $2 ~ /^vmsr/ && $3 ~ /^fpscr/ { n++ } END { print n + 0 }' "$1"; }
+
+# elf_textrel <ELF file>: the number of dynamic entries that announce text relocations (DT_TEXTREL, DF_TEXTREL)
+elf_textrel() { readelf -d -W "$1" 2> /dev/null | grep -c 'TEXTREL' || true; }
+
+# elf_mprotect <ELF file>: the number of its imports of mprotect, which only the run-time code generator needs
+elf_mprotect() { readelf --dyn-syms -W "$1" 2> /dev/null | grep -cE 'UND +mprotect(@|$)' || true; }
+
+# elf_ok <shared library or program>...: each file has a dynamic section, no text relocation and a non-executable stack;
+# prints the number of files that do and what is wrong with the others; returns 0 or 1
+elf_ok() {
+    local f t s n=0 d=""
+    for f in "$@"; do
+        t=$(elf_textrel "$f"); s=$(gnu_stack "$f")
+        if readelf -d -W "$f" 2> /dev/null | grep -q '(NEEDED)' && [ "$t" = 0 ] && [ "$s" = RW ]; then n=$((n + 1))
+        else d="$d; ${f#"$WORK"/}: $t text relocation entries, GNU_STACK $s"; fi
+    done
+    echo "$n$d"
+    [ "$n" = $# ]
+}
+
+# api_state <shared library>: the instruction set of ffts_execute, "Thumb" or "ARM" (bit 0 of its address), or "none"
+api_state() {
+    readelf --dyn-syms -W "$1" 2> /dev/null |
+        awk '$8 ~ /^ffts_execute(@|$)/ && $7 != "UND" { s = ($2 ~ /[13579bdf]$/) ? "Thumb" : "ARM" } END { print s == "" ? "none" : s }'
+}
+
+# The twiddle-table layout (R.layout, S8.layout): the 9 preprocessor configurations, one per line,
+# "<label>|<compiler and flags>|<defines>|<layout of the work tree>|<layout of b22d839>"; each adds LAYOUT_DEFS.
+# Layouts: A for the NEON kernels, static and generated at run time; C for the VFP code generated at run time; B for
+# generic C and the SSE kernels. b22d839 has C for every ARM32 build without NEON, which its generic C cannot read, and
+# B on AArch64 with HAVE_NEON.
+LAYOUT_CFG="ARM32 NEON|arm-linux-gnueabihf-gcc $FL32|-DHAVE_NEON -DDYNAMIC_DISABLED|A|A
+ARM32 NEON run-time|arm-linux-gnueabihf-gcc $FL32|-DHAVE_NEON|A|A
+ARM32 VFP|arm-linux-gnueabihf-gcc $FL32|-DHAVE_VFP -DDYNAMIC_DISABLED|B|C
+ARM32 VFP run-time|arm-linux-gnueabihf-gcc $FL32|-DHAVE_VFP|C|C
+ARM32 none|arm-linux-gnueabihf-gcc $FL32|-DDYNAMIC_DISABLED|B|C
+AArch64 NEON|aarch64-linux-gnu-gcc|-DHAVE_NEON -DDYNAMIC_DISABLED|A|B
+AArch64 none|aarch64-linux-gnu-gcc|-DDYNAMIC_DISABLED|B|B
+x86-64 SSE|gcc|-DHAVE_SSE -DDYNAMIC_DISABLED|B|B
+x86-64 none|gcc|-DDYNAMIC_DISABLED|B|B"
+LAYOUT_DEFS="-DFFTS_BUILD -DHAVE_STDLIB_H -DHAVE_STDINT_H -DHAVE_POSIX_MEMALIGN -DHAVE_STRING_H -DHAVE_SYS_MMAN_H"
 
 # layout_macro <tree> <compiler and flags...>: the letters of the FFTS_LUT_LAYOUT_* macros that
 # <tree>/src/ffts_internal.h defines (-E -dM), sorted and joined; "-" if it defines none, "E" if the preprocessor fails

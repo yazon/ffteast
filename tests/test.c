@@ -114,6 +114,10 @@ int test_transform(int n, int sign)
 #ifdef HAVE_SSE
     float FFTS_ALIGN(32) *input = _mm_malloc(2 * n * sizeof(float), 32);
     float FFTS_ALIGN(32) *output = _mm_malloc(2 * n * sizeof(float), 32);
+#elif defined(__ANDROID__)
+    /* the 32-bit C library has no valloc */
+    float FFTS_ALIGN(32) *input = memalign(32, 2 * n * sizeof(float));
+    float FFTS_ALIGN(32) *output = memalign(32, 2 * n * sizeof(float));
 #else
     float FFTS_ALIGN(32) *input = valloc(2 * n * sizeof(float));
     float FFTS_ALIGN(32) *output = valloc(2 * n * sizeof(float));
@@ -152,6 +156,9 @@ int main(int argc, char *argv[])
 #ifdef HAVE_SSE
         float FFTS_ALIGN(32) *input = _mm_malloc(2 * n * sizeof(float), 32);
         float FFTS_ALIGN(32) *output = _mm_malloc(2 * n * sizeof(float), 32);
+#elif defined(__ANDROID__)
+        float FFTS_ALIGN(32) *input = memalign(32, 2 * n * sizeof(float));
+        float FFTS_ALIGN(32) *output = memalign(32, 2 * n * sizeof(float));
 #else
         float FFTS_ALIGN(32) *input = valloc(2 * n * sizeof(float));
         float FFTS_ALIGN(32) *output = valloc(2 * n * sizeof(float));

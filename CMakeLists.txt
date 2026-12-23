@@ -34,9 +34,18 @@ check_c_source_compiles("
 #endif
 int main(void) { return 0; }" FFTS_TARGET_AARCH64)
 
-# NEON is on by default on AArch64 ELF targets, Linux and Android (the AArch64 kernels; -DENABLE_NEON=OFF selects the
-# portable C code). It is off elsewhere, Apple and Windows included: the kernel sources use ELF directives only.
+# 32-bit ARM Android (armeabi-v7a)? The NDK compiles it with NEON.
+check_c_source_compiles("
+#if !defined(__arm__) || !defined(__ANDROID__) || !defined(__ARM_NEON)
+#error not ARM32 Android with NEON
+#endif
+int main(void) { return 0; }" FFTS_TARGET_ANDROID_ARM32)
+
+# NEON is on by default on AArch64 ELF targets, Linux and Android, and on 32-bit ARM Android (-DENABLE_NEON=OFF selects
+# the portable C code). It is off elsewhere, Apple and Windows included: the kernel sources use ELF directives only.
 if(FFTS_TARGET_AARCH64 AND NOT APPLE AND NOT WIN32)
+  set(FFTS_ENABLE_NEON_DEFAULT ON)
+elseif(FFTS_TARGET_ANDROID_ARM32)
   set(FFTS_ENABLE_NEON_DEFAULT ON)
 else()
   set(FFTS_ENABLE_NEON_DEFAULT OFF)
@@ -44,7 +53,7 @@ endif(FFTS_TARGET_AARCH64 AND NOT APPLE AND NOT WIN32)
 
 # common options
 option(ENABLE_NEON
-  "Enables the use of NEON instructions (default ON on AArch64 Linux and Android, OFF elsewhere)."
+  "Enables the use of NEON instructions (default ON on AArch64 Linux and on Android, OFF elsewhere)."
   ${FFTS_ENABLE_NEON_DEFAULT}
 )
 
@@ -90,6 +99,10 @@ if(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
   message(WARNING "Dynamic code is not supported on AArch64, disabling dynamic code.")
   set(DISABLE_DYNAMIC_CODE ON)
 endif(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
+if(FFTS_TARGET_ANDROID_ARM32)
+  # the static kernels: no memory that is both writable and executable in an application
+  set(DISABLE_DYNAMIC_CODE ON)
+endif(FFTS_TARGET_ANDROID_ARM32)
 
 # check existence of various headers
 check_include_file(malloc.h    HAVE_MALLOC_H)
@@ -406,8 +419,8 @@ if(MSVC)
   set(CMAKE_DEBUG_POSTFIX "d")
 
   add_definitions(-D_USE_MATH_DEFINES)
-elseif(CMAKE_COMPILER_IS_GNUCC OR (FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
-  # GCC everywhere; Clang on AArch64 (Android NDK) too, so that it gets the warnings and hidden visibility
+elseif(CMAKE_COMPILER_IS_GNUCC OR ((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
+  # GCC everywhere; Clang on AArch64 and Android too, so that it gets the warnings and hidden visibility
   include(CheckCCompilerFlag)
   include(CheckLibraryExists)
 
@@ -437,19 +450,24 @@ elseif(CMAKE_COMPILER_IS_GNUCC OR (FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID M
   endif(HAVE_PMMINTRIN_H)
 endif(MSVC)
 
-# Floating-point policy, AArch64 only: the compiler contracts nothing, so results do not depend on
+# Floating-point policy, AArch64 and 32-bit ARM Android: the compiler contracts nothing, so results do not depend on
 # its default; the NEON build's fused multiply-adds are those that the assembly of the x kernels and
 # of ffts_real.c names. AArch64 GCC folds the -0.0f sign masks of ffts.c away under
 # -fno-signed-zeros (-ffast-math, -Ofast), which turns inverse transforms into forward ones.
-# x86 and ARM32 flags stay as upstream.
-if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+# The flags of the other targets stay as upstream.
+if((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   string(TOUPPER "${CMAKE_BUILD_TYPE}" FFTS_BUILD_TYPE_UC)
   set(FFTS_ALL_C_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FFTS_BUILD_TYPE_UC}}")
+  if(FFTS_TARGET_AARCH64)
+    set(FFTS_FP_TARGET "AArch64")
+  else()
+    set(FFTS_FP_TARGET "32-bit ARM Android")
+  endif()
   if(FFTS_ALL_C_FLAGS MATCHES "(-ffast-math|-Ofast|-fno-signed-zeros|-funsafe-math-optimizations|-ffp-contract=(fast|on))")
-    message(FATAL_ERROR "FFTS: '${CMAKE_MATCH_1}' is not supported on AArch64 (wrong or non-reproducible results)")
+    message(FATAL_ERROR "FFTS: '${CMAKE_MATCH_1}' is not supported on ${FFTS_FP_TARGET} (wrong or non-reproducible results)")
   endif()
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffp-contract=off")
-endif(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+endif((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 
 # Branch protection, AArch64 only: the kernel sources (.S) get their BTI landing pads and GNU property note from
 # -mbranch-protection, which reaches the C compiles only. Copy it to the ASM flags when they have none, so that a build
@@ -502,13 +520,13 @@ if(ENABLE_NEON)
       ${FFTS_A64_NEON_SOURCES}
     )
   else()
-    list(APPEND FFTS_SOURCES
-      src/neon.s
-    )
-
     if(DISABLE_DYNAMIC_CODE)
       list(APPEND FFTS_SOURCES
-        src/neon_static.s
+        src/neon32_static.S
+      )
+    else()
+      list(APPEND FFTS_SOURCES
+        src/neon.s
       )
     endif(DISABLE_DYNAMIC_CODE)
   endif(FFTS_TARGET_AARCH64)

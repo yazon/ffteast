@@ -19,7 +19,7 @@
  * the program reaches it, so the caller judges the flags.
  *
  * Options:
- *   -1   execute the 1-D plans only (32-bit ARM NEON and x86-64 builds, whose real 2-D transforms crash)
+ *   -1   execute the 1-D plans only (x86-64 builds, whose real 2-D transforms crash)
  *   -c   control for a library without the checks: no plan is executed or freed (ffts_free frees parts of some plans
  *        of rank 3 twice) and the odd sizes, whose construction writes outside its tables, are left out
  *   -p   control of the comparison: the first output word of every executed plan becomes a NaN
