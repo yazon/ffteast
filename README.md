@@ -14,6 +14,7 @@ Transform in the South, from commit `b22d839`, and ports its NEON code to AArch6
   two N2 ≥ 4.
 * SIMD code for x86 (SSE), 32-bit ARM (NEON, Linux and Android) and AArch64 (NEON, Armv8.0-A, Linux and Android);
   portable C code elsewhere. No build generates code at run time.
+* A Java class with its native library, for Android and for a Linux JVM.
 * The AArch64 kernels are generated from the 32-bit ARM assembly by `tools/neon64` and checked against it. Those of the
   passes after the first use fused multiply-add, so the results differ from those of the 32-bit ARM NEON build in the
   last bits.
