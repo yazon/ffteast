@@ -1141,7 +1141,7 @@ if on S8; then
     if [ "$FULL" = 1 ]; then
         cp -a "$WORK/src/b" "$WORK/src/nfp"
         PLANT_NFP=$(layout_mutate "$WORK/src/b/CMakeLists.txt" "$WORK/src/nfp/CMakeLists.txt" \
-            'if((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")' \
+            'if((FFTS_TARGET_AARCH64 OR ANDROID) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")' \
             'if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")')
     fi
     # x86t: the SSE transpose, which moves whole blocks of 8 x 8, for every shape

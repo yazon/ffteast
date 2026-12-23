@@ -419,7 +419,7 @@ if(MSVC)
   set(CMAKE_DEBUG_POSTFIX "d")
 
   add_definitions(-D_USE_MATH_DEFINES)
-elseif(CMAKE_COMPILER_IS_GNUCC OR ((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
+elseif(CMAKE_COMPILER_IS_GNUCC OR ((FFTS_TARGET_AARCH64 OR ANDROID) AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
   # GCC everywhere; Clang on AArch64 and Android too, so that it gets the warnings and hidden visibility
   include(CheckCCompilerFlag)
   include(CheckLibraryExists)
@@ -450,24 +450,26 @@ elseif(CMAKE_COMPILER_IS_GNUCC OR ((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_A
   endif(HAVE_PMMINTRIN_H)
 endif(MSVC)
 
-# Floating-point policy, AArch64 and 32-bit ARM Android: the compiler contracts nothing, so results do not depend on
+# Floating-point policy, AArch64 and Android: the compiler contracts nothing, so results do not depend on
 # its default; the NEON build's fused multiply-adds are those that the assembly of the x kernels and
 # of ffts_real.c names. AArch64 GCC folds the -0.0f sign masks of ffts.c away under
 # -fno-signed-zeros (-ffast-math, -Ofast), which turns inverse transforms into forward ones.
 # The flags of the other targets stay as upstream.
-if((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+if((FFTS_TARGET_AARCH64 OR ANDROID) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   string(TOUPPER "${CMAKE_BUILD_TYPE}" FFTS_BUILD_TYPE_UC)
   set(FFTS_ALL_C_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${FFTS_BUILD_TYPE_UC}}")
   if(FFTS_TARGET_AARCH64)
     set(FFTS_FP_TARGET "AArch64")
-  else()
+  elseif(FFTS_TARGET_ANDROID_ARM32)
     set(FFTS_FP_TARGET "32-bit ARM Android")
+  else()
+    set(FFTS_FP_TARGET "x86 Android")
   endif()
   if(FFTS_ALL_C_FLAGS MATCHES "(-ffast-math|-Ofast|-fno-signed-zeros|-funsafe-math-optimizations|-ffp-contract=(fast|on))")
     message(FATAL_ERROR "FFTS: '${CMAKE_MATCH_1}' is not supported on ${FFTS_FP_TARGET} (wrong or non-reproducible results)")
   endif()
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffp-contract=off")
-endif((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+endif((FFTS_TARGET_AARCH64 OR ANDROID) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 
 # Branch protection, AArch64 only: the kernel sources (.S) get their BTI landing pads and GNU property note from
 # -mbranch-protection, which reaches the C compiles only. Copy it to the ASM flags when they have none, so that a build
