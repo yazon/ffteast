@@ -46,6 +46,9 @@ import java.nio.FloatBuffer;
  * the complex side; {@link #inputLength()} and {@link #outputLength()} give the lengths of a plan in floats. No transform
  * is normalised: a forward and a backward one give the input times the product of the sizes.
  *
+ * <p>The largest complex size of one dimension is 2^28, and 2^27 if it is not a power of two; in a 32-bit process it is 2^26
+ * and 2^25. The last size of a real transform can be twice as large.
+ *
  * <p>A plan holds memory outside the Java heap until {@link #close()} or {@link #free()}; the garbage collector does not
  * release it.
  *
@@ -68,7 +71,7 @@ public final class FFTS implements AutoCloseable {
     }
 
     /**
-     * A complex transform of N points; any N of at least 2.
+     * A complex transform of N points; any N of at least 2, up to the largest size.
      *
      * @param sign {@link #FORWARD} or {@link #BACKWARD}
      * @param N the size
@@ -184,7 +187,8 @@ public final class FFTS implements AutoCloseable {
 
     /**
      * Transforms {@link #inputLength()} floats from the position of src on into {@link #outputLength()} floats from the
-     * position of dst on, without a copy when both start at an address that is a multiple of 16. The positions stay.
+     * position of dst on, without a copy when both start at an address that is a multiple of 16. The positions stay. The
+     * memory of the buffers must stay valid until the call returns.
      *
      * @throws NullPointerException if a buffer is null
      * @throws IllegalArgumentException if a buffer is not direct, not in native byte order or too short, dst is read-only, or
@@ -204,6 +208,9 @@ public final class FFTS implements AutoCloseable {
         }
         checkRange("input", src.limit(), src.position(), inputLength);
         checkRange("output", dst.limit(), dst.position(), outputLength);
+        // a buffer whose memory was released throws here; the native code could not tell
+        src.get(src.position());
+        dst.get(dst.position());
         execute(p, inputLength, src, src.position(), dst, dst.position());
     }
 

@@ -52,6 +52,10 @@
 
 #define MAX_RANK 32
 
+/* the largest size of one dimension that is a power of two (FFTS_MAX_N of src/ffts_internal.h). Another size needs a
+ * transform of up to four times its size, so that it can be half as large. */
+#define MAX_SIZE ((jlong) 1 << (sizeof(size_t) > 4 ? 28 : 26))
+
 struct plan {
     jlong handle;
     jlong in_floats, out_floats;
@@ -96,6 +100,12 @@ destroy(struct plan *p)
     free(p);
 }
 
+static int
+too_large(jlong n)
+{
+    return n > (n & (n - 1) ? MAX_SIZE / 2 : MAX_SIZE);
+}
+
 static float*
 aligned_floats(jlong n)
 {
@@ -130,6 +140,11 @@ create(JNIEnv *env, int real, int rank, const jint *n, jint sign)
     for (i = 0; i < rank; i++) {
         if (n[i] < 2) {
             ILLEGAL_ARGUMENT(env, "A size must be at least 2");
+            return 0;
+        }
+
+        if (too_large(real && i == rank - 1 ? n[i] / 2 : n[i])) {
+            ILLEGAL_ARGUMENT(env, "A size is larger than the library supports");
             return 0;
         }
 

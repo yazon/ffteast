@@ -636,8 +636,13 @@ if(ENABLE_JNI)
   target_link_libraries(ffts_jni PRIVATE ffts_static ${FFTS_EXTRA_LIBRARIES})
 
   if(NOT ANDROID)
-    # the NDK has jni.h, elsewhere it comes with a JDK (JAVA_HOME); only the two header directories are needed
-    find_package(JNI QUIET)
+    # the NDK has jni.h, elsewhere it comes with a JDK: JAVA_HOME, also in a cross build, or the one that CMake finds;
+    # only the two header directories are needed
+    find_path(JAVA_INCLUDE_PATH jni.h PATHS "$ENV{JAVA_HOME}/include" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    find_path(JAVA_INCLUDE_PATH2 jni_md.h PATHS "$ENV{JAVA_HOME}/include/linux" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT JAVA_INCLUDE_PATH OR NOT JAVA_INCLUDE_PATH2)
+      find_package(JNI QUIET)
+    endif()
     find_package(Threads REQUIRED)
     if(NOT JAVA_INCLUDE_PATH OR NOT JAVA_INCLUDE_PATH2)
       message(FATAL_ERROR "ENABLE_JNI needs the jni.h of a JDK: set JAVA_HOME")
@@ -649,7 +654,7 @@ if(ENABLE_JNI)
   # exports the native methods only, and leaves no symbol unresolved
   set(FFTS_JNI_MAP ${CMAKE_CURRENT_SOURCE_DIR}/java/jni/ffts_jni.map)
   set_target_properties(ffts_jni PROPERTIES
-    LINK_FLAGS "-Wl,--no-undefined -Wl,--version-script=${FFTS_JNI_MAP}"
+    LINK_FLAGS "-Wl,--no-undefined -Wl,--version-script=\"${FFTS_JNI_MAP}\""
     LINK_DEPENDS ${FFTS_JNI_MAP}
   )
 
