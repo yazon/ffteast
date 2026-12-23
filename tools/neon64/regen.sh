@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
 #
-# regen.sh - regenerate the AArch64 static NEON kernels from src/neon_static.s.
+# regen.sh - regenerate the AArch64 static NEON kernels from tools/upstream/neon_static.s.
 #
 #   bash tools/neon64/regen.sh <out-dir> [--plain] [--include-dir DIR] [--src FILE] [--cpp CMD]
 #
@@ -20,7 +20,7 @@
 #                      the A32 access order); the three files above do not change
 #   --include-dir DIR  directory of neon64_asm.h and ffts_asm_offsets.h (default: src/ of
 #                      this tree); the e/o generator checks its plan offsets against it
-#   --src FILE         the A32 source (default: src/neon_static.s of this tree)
+#   --src FILE         the A32 source (default: tools/upstream/neon_static.s of this tree)
 #   --cpp CMD          C preprocessor driver of the checkers (default: gcc)
 #
 # Output: one line per generator and per check. Exit 0 if every file was written and
@@ -40,7 +40,7 @@ usage() {
 OUT=
 PLAIN=0
 INC=$ROOT/src
-SRC=$ROOT/src/neon_static.s
+SRC=$ROOT/tools/upstream/neon_static.s
 CPP=gcc
 while [ $# -gt 0 ]; do
     case $1 in

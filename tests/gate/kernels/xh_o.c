@@ -7,7 +7,7 @@
  *
  * One source, two targets:
  *   ARM32   (qemu-arm, -marm), linked against the reference a32 (b22d839, NEON static assembly): runs the UNMODIFIED
- *           neon_static_o_{f,i} (src/neon_static.s) with in and out 64-byte aligned (its :128 loads fault otherwise)
+ *           neon_static_o_{f,i} (its src/neon_static.s) with in and out 64-byte aligned (its :128 loads fault otherwise)
  *           and writes, to the dump file, the plan data of every size and direction (offsets[], i0, i1, the real ee_ws
  *           and oe_ws) and every output word.
  *   AArch64 (qemu-aarch64 -cpu cortex-a53): reads the dump, runs the kernel under test neon_static_o_{f,i} twice per
@@ -30,7 +30,7 @@
  *             of out (grid_offsets), so every out word is still written exactly once; T0 are the real twiddles of the
  *             2^5 plan of the direction. Real plans have odd i0 and even i1, so the kernel paths of the other
  *             parities (an odd i1, the four-leaf kernels' two-leaf tails of OO and EE2) run only here.
- *             The kernel gets a COPY of the plan: every byte is 0xA5 (n_luts, i2 and every other unused field) except
+ *             The kernel gets a COPY of the plan: every byte is 0xA5 (n_luts and every other unused field) except
  *             N, offsets, ee_ws, oe_ws, i0, i1 and the pointers o must not read: ws, is, ws_is and lastlut point to a
  *             PROT_NONE page, and eo_ws to its own guarded twiddles whose contents differ from oe_ws (in a real plan
  *             both are one pointer), so that a kernel that loads eo_ws instead of oe_ws gives a different output.

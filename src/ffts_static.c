@@ -47,7 +47,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <assert.h>
 
-#if defined(HAVE_NEON) && defined(DYNAMIC_DISABLED)
+#if defined(HAVE_NEON)
 /* The static kernels read the plan through fixed offsets: check them against the struct. */
 #include "ffts_asm_offsets.h"
 _Static_assert(offsetof(ffts_plan_t, offsets) == FFTS_PLAN_OFFSETS, "plan offset: offsets");
@@ -986,7 +986,7 @@ ffts_static_rec_f_32f(const ffts_plan_t *p, float *data, size_t N)
 {
     const float *ws = (const float*) p->ws;
 
-#if defined(HAVE_NEON) && defined(DYNAMIC_DISABLED)
+#if defined(HAVE_NEON)
     if (N > 128) {
         const size_t N1 = N >> 1;
         const size_t N2 = N >> 2;
@@ -1062,7 +1062,7 @@ ffts_static_rec_i_32f(const ffts_plan_t *p, float *data, size_t N)
 {
     const float *ws = (const float*) p->ws;
 
-#if defined(HAVE_NEON) && defined(DYNAMIC_DISABLED)
+#if defined(HAVE_NEON)
     if (N > 128) {
         const size_t N1 = N >> 1;
         const size_t N2 = N >> 2;
@@ -1142,7 +1142,7 @@ ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out)
     const size_t N = p->N;
     const int N_log_2 = ffts_ctzl(N);
 
-#if defined(HAVE_NEON) && defined(DYNAMIC_DISABLED)
+#if defined(HAVE_NEON)
     const float *ws = (const float*) p->ws;
 
     if (N_log_2 & 1) {
@@ -1203,7 +1203,7 @@ ffts_static_transform_i_32f(ffts_plan_t *p, const void *in, void *out)
     const size_t N = p->N;
     const int N_log_2 = ffts_ctzl(N);
 
-#if defined(HAVE_NEON) && defined(DYNAMIC_DISABLED)
+#if defined(HAVE_NEON)
     const float *ws = (const float*) p->ws;
 
     if (N_log_2 & 1) {

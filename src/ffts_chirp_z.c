@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -112,8 +117,11 @@ ffts_chirp_z_init(size_t N, int sign)
         goto cleanup;
 
     p->buf = tmp = (float*) ffts_aligned_malloc(2 * 2 * M * sizeof(float));
+    if (!p->buf)
+        goto cleanup;
 
-    ffts_generate_chirp_32f((ffts_cpx_32f*) A, N);
+    if (ffts_generate_chirp_32f((ffts_cpx_32f*) A, N))
+        goto cleanup;
 
     /* scale with reciprocal of length */
     reciprocal_M = 1.0f / M;

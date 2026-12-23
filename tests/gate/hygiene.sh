@@ -49,12 +49,13 @@
 #          with the base (deleted files are ignored) lacks, within its first 50 lines, the
 #          SPDX-License-Identifier line or the project copyright line (SPDX_RE, NEWC_RE
 #          below; comment markers around them are allowed), and is not listed in
-#          spdx-exempt.txt. Files under src/arch/ keep their own licence and are not held
-#          to C1. In every mode the tips are compared with the base, not with the start of
-#          the range: --ci and --range use the positive revisions of the range, --pre-push
-#          the pushed commits. spdx-exempt.txt is read from each tip's tree.
-#   C2     a file under src/arch/ that is added or modified at a tip carries either line
-#          (SPDX_TXT, NEWC_TXT below, anywhere in the file); the base has neither there.
+#          spdx-exempt.txt. Files under tools/upstream/ are upstream's, with their notice,
+#          and are held to C2 instead. In every mode the tips are compared with the base,
+#          not with the start of the range: --ci and --range use the positive revisions of
+#          the range, --pre-push the pushed commits. spdx-exempt.txt is read from each tip's
+#          tree.
+#   C2     a file under tools/upstream/ at a tip is not, byte for byte, the file of the same
+#          name in src/ of the base.
 #   N1     an identifier of the private documentation (decision, hazard, pending-decision,
 #          probe, gap, step and question numbers and the like; N_RE below), matched
 #          case-sensitively as a whole word in commit and tag objects, pushed ref names, paths
@@ -109,13 +110,11 @@ SIG_RE=' (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----$'        
 P2_DIR='docs/arm64''-port/'
 P3_DIR='docs/i''sa/'
 EMAIL_RE='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
-SPDX_TXT='SPDX-License-''Identifier: BSD-3-Clause'                                # grep -F
-NEWC_TXT='Copyright (c) 2025–2026 Wojciech Czaple''jewicz'                       # grep -F
 SPDX_RE='^[[:space:]#*/;!<>%.-]*SPDX-License-''Identifier: BSD-3-Clause[[:space:]]*(\*/|-->)?[[:space:]]*$'
-NEWC_RE='^[[:space:]#*/;!<>%.-]*Copyright \(c\) 2025–2026 Wojciech Czaple''jewicz[[:space:]]*(\*/|-->)?[[:space:]]*$'
+NEWC_RE='^[[:space:]#*/;!<>%.-]*Copyright \(c\) 2025(–|-)2026 Wojciech Czaple''jewicz[[:space:]]*(\*/|-->)?[[:space:]]*$'
 SPDX_HEAD=50
 SPDX_EXEMPT='tests/gate/spdx-exempt.txt'
-ARCH_DIR='src/arch/'
+UPSTREAM_DIR='tools/upstream/'
 
 # --- helpers ------------------------------------------------------------------------------
 die() { echo "ERROR: $*" >&2; exit 2; }
@@ -380,7 +379,7 @@ has() {
 SPDX_TIPS=0
 SPDX_FILES=0
 SPDX_EXEMPTED=0
-SPDX_ARCH=0
+SPDX_UPSTREAM=0
 scan_spdx() {       # C1, C2 -> $1: the tree of every tip in $WORK/tips, compared with the base
     local tip meta path smode dmode ssha dsha status loc
     sort -u "$WORK/tips" > "$WORK/tips.u"
@@ -404,9 +403,9 @@ scan_spdx() {       # C1, C2 -> $1: the tree of every tip in $WORK/tips, compare
                 git cat-file blob "$dsha" > "$WORK/spdx.blob" 2>/dev/null || die "git cat-file failed"
             fi
             case $path in
-                "$ARCH_DIR"*)
-                    SPDX_ARCH=$((SPDX_ARCH + 1))
-                    if has -a -F -e "$SPDX_TXT" -e "$NEWC_TXT" "$WORK/spdx.blob"; then
+                "$UPSTREAM_DIR"*)
+                    SPDX_UPSTREAM=$((SPDX_UPSTREAM + 1))
+                    if [ "$(git rev-parse -q --verify "$BASE:src/${path#"$UPSTREAM_DIR"}" 2>/dev/null || true)" != "$dsha" ]; then
                         printf 'spdx\t%s\tC2\n' "$loc" >> "$1"
                     fi
                     continue ;;
@@ -546,8 +545,8 @@ run_ranges() {      # $1 = discover tags (1/0), $2 = pre-push (1/0)
     : > "$WORK/h9"
     scan_spdx "$WORK/h9"
     echo "INFO: H9 scope: $SPDX_TIPS tip(s), $SPDX_FILES added or modified file(s) against the base," \
-        "$SPDX_EXEMPTED exempt, $SPDX_ARCH under $ARCH_DIR"
-    criterion H9 "SPDX header [C1-C2]" "$WORK/h9"
+        "$SPDX_EXEMPTED exempt, $SPDX_UPSTREAM under $UPSTREAM_DIR"
+    criterion H9 "SPDX header, unchanged upstream files [C1-C2]" "$WORK/h9"
     ids_criterion
     summary
 }
@@ -1005,8 +1004,9 @@ mode_self_test() {
         expect_clean upstream-address-in-blob H --range "$BASE..c_up"
     fi
 
-    # 8a. SPDX header (H9): red without either line, beyond line 50, or with a line gained
-    #     under src/arch/; clean with both lines, when exempt, and for a deletion
+    # 8a. SPDX header (H9): red without either line, beyond line 50, and for a file under
+    #     tools/upstream/ that is not upstream's; clean with both lines, when exempt, for a
+    #     deletion, and for an upstream source moved to tools/upstream/
     printf '/*\n * %s\n */\nint selftest;\n' "$ST_NEWC" > "$ST/spdx.c"
     printf 'Self-test case C1-no-SPDX-line\n' > "$ST/msg"
     st_commit c_C1s "$ST/msg" "$BASE" add selftest/new.c "$ST/spdx.c"
@@ -1023,14 +1023,18 @@ mode_self_test() {
     printf 'Self-test case C1-header-after-line-50\n' > "$ST/msg"
     st_commit c_C1l "$ST/msg" "$BASE" add selftest/late.sh "$ST/spdx.sh"
     expect_red C1-header-after-line-50 C1 - plain H --range "$BASE..c_C1l"
-    { printf '%s\n\n' "$ST_NEWC"; git cat-file blob "$BASE:src/arch/README"; } > "$ST/spdx.txt"
-    printf 'Self-test case C2-copyright-line-under-src-arch\n' > "$ST/msg"
-    st_commit c_C2c "$ST/msg" "$BASE" add src/arch/README "$ST/spdx.txt"
-    expect_red C2-copyright-line-under-src-arch C2 - plain H --range "$BASE..c_C2c"
+    git cat-file blob "$BASE:src/neon_static.s" > "$ST/upstream.s"
+    printf 'Self-test case moved upstream source\n' > "$ST/msg"
+    st_commit c_C2m "$ST/msg" "$BASE" rm src/neon_static.s add tools/upstream/neon_static.s "$ST/upstream.s"
+    expect_clean moved-upstream-source H --range "$BASE..c_C2m"
+    { printf '@ %s\n' "$ST_NEWC"; cat "$ST/upstream.s"; } > "$ST/changed.s"
+    printf 'Self-test case C2-changed-upstream-source\n' > "$ST/msg"
+    st_commit c_C2c "$ST/msg" "$BASE" rm src/neon_static.s add tools/upstream/neon_static.s "$ST/changed.s"
+    expect_red C2-changed-upstream-source C2 - plain H --range "$BASE..c_C2c"
     { printf '/*\n'; st_hdr ' *'; printf ' */\n'; } > "$ST/spdx.h"
-    printf 'Self-test case C2-SPDX-line-in-a-new-file-under-src-arch\n' > "$ST/msg"
-    st_commit c_C2s "$ST/msg" "$BASE" add src/arch/arm64/new.h "$ST/spdx.h"
-    expect_red C2-new-file-under-src-arch C2 - plain H --range "$BASE..c_C2s"
+    printf 'Self-test case C2-new-file-under-tools-upstream\n' > "$ST/msg"
+    st_commit c_C2s "$ST/msg" "$BASE" add tools/upstream/new.h "$ST/spdx.h"
+    expect_red C2-new-file-under-tools-upstream C2 - plain H --range "$BASE..c_C2s"
     printf 'Self-test case C1 at the pushed tip\n' > "$ST/msg"
     st_commit c_C1p "$ST/msg" c_C1s add selftest/clean.txt "$ST/content"
     printf 'refs/heads/spdx %s refs/heads/spdx %s\n' "$(git rev-parse c_C1p)" "$(git rev-parse c_C1s)" > "$ST/refs.in"

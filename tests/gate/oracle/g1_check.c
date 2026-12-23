@@ -159,7 +159,7 @@ static void rplan_make(rplan *r, const g1_xform *x){
   r->ws = gcopy(x->ws, x->ws_len); r->ee = gcopy(x->ee_ws, 4); r->eo = gcopy(x->eo_ws, 4); r->oe = gcopy(x->oe_ws, 4);
   r->pl.N = x->N; r->pl.offsets = (ptrdiff_t *) r->offs.p; r->pl.ws = r->ws.p; r->pl.ws_is = r->ws_is;
   r->pl.ee_ws = r->ee.p; r->pl.eo_ws = r->eo.p; r->pl.oe_ws = r->oe.p;
-  r->pl.i0 = x->i0; r->pl.i1 = x->i1; r->pl.i2 = x->i1; r->pl.n_luts = x->n_luts; r->pl.lastlut = r->ws.p + x->ws_len;
+  r->pl.i0 = x->i0; r->pl.i1 = x->i1; r->pl.n_luts = x->n_luts; r->pl.lastlut = r->ws.p + x->ws_len;
   gprot(&r->offs, PROT_READ); gprot(&r->ws, PROT_READ); gprot(&r->ee, PROT_READ); gprot(&r->eo, PROT_READ); gprot(&r->oe, PROT_READ);
 }
 static int rplan_intact(const rplan *r){
@@ -185,7 +185,7 @@ static int iso_one(const g1_xform *x, uint32_t ci, const g1_call *c){
       pbuf oe = place(&AR[A_OE], x->oe_ws, 16, 0, where);
       ffts_plan_t pl; memset(&pl, 0, sizeof pl);
       pl.N = x->N; pl.offsets = (ptrdiff_t *) of.p; pl.ee_ws = ee.p; pl.eo_ws = eo.p; pl.oe_ws = oe.p;
-      pl.i0 = x->i0; pl.i1 = x->i1; pl.i2 = x->i1; pl.n_luts = x->n_luts;
+      pl.i0 = x->i0; pl.i1 = x->i1; pl.n_luts = x->n_luts;
       name_call("iso %s N=%u sign=%+d call=#%u place=%s", g1_kind_name[c->kind], x->N, x->sign, ci, place_name[where]);
       in_call = 1;
       if (c->kind == G1K_E) K[0]->e(&pl, (const float *) in.p, (float *) out.p, inv);

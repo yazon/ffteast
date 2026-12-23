@@ -72,7 +72,7 @@ int main(int argc, char **argv){
     ptrdiff_t *offs = xm(sizeof(ptrdiff_t)*(x.N/8)); for (uint32_t i = 0; i < x.N/8; i++) offs[i] = x.offsets[i];
     size_t *is = xm(sizeof(size_t)*x.n_luts); for (uint32_t i = 0; i < x.n_luts; i++) is[i] = x.ws_is[i];
     p.N = x.N; p.offsets = offs; p.ws = x.ws; p.ws_is = is; p.ee_ws = x.ee_ws; p.eo_ws = x.eo_ws; p.oe_ws = x.oe_ws;
-    p.i0 = x.i0; p.i1 = x.i1; p.i2 = x.i1; p.n_luts = x.n_luts; p.lastlut = x.ws + x.ws_len;
+    p.i0 = x.i0; p.i1 = x.i1; p.n_luts = x.n_luts; p.lastlut = x.ws + x.ws_len;
     X = &x; P = &p; NC = 0; OUT = xm(8*(size_t)x.N);
     memset(OUT, 0xEE, 8*(size_t)x.N);
     const uint32_t h[7] = { x.N, (uint32_t)x.sign, x.seed, x.i0, x.i1, x.n_luts, x.ws_len };

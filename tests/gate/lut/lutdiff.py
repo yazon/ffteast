@@ -9,13 +9,13 @@ import sys, struct
 def records(buf):
     off = 0
     while off < len(buf):
-        N, nl, nb, i0, i1, i2 = struct.unpack_from('<6Q', buf, off); off += 48
+        N, nl, nb, i0, i1 = struct.unpack_from('<5Q', buf, off); off += 40
         ws = struct.unpack_from('<%dI' % (nb // 4), buf, off); off += nb
         wsis = struct.unpack_from('<%dQ' % nl, buf, off); off += 8 * nl
         ofs = struct.unpack_from('<%dq' % (N // 8), buf, off); off += 8 * (N // 8)
         iss = struct.unpack_from('<%dq' % N, buf, off); off += 8 * N
         k = struct.unpack_from('<12I', buf, off); off += 48
-        yield dict(N=N, hdr=(nl, nb, i0, i1, i2), ws=ws, ws_is=wsis, offsets=ofs, is_=iss, ee=k[0:4], eo=k[4:8], oe=k[8:12])
+        yield dict(N=N, hdr=(nl, nb, i0, i1), ws=ws, ws_is=wsis, offsets=ofs, is_=iss, ee=k[0:4], eo=k[4:8], oe=k[8:12])
 def ordered(u):   # float bits -> monotonic int for ulp distance
     return (0x80000000 - (u & 0x7fffffff)) if (u & 0x80000000) else (0x80000000 + u)
 a = list(records(open(sys.argv[1], 'rb').read())); b = list(records(open(sys.argv[2], 'rb').read()))

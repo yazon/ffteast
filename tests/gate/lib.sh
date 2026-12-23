@@ -8,12 +8,15 @@
 # Callers set HERE (tests/gate), WORK (the work directory) and RECORD (the criteria record file) first.
 
 GATE_BASE=b22d839b61c5bd8a993e24ae3e01f39d9b5084fb
-# ARM32 config A: NEON static assembly; a32_args <ARM32 toolchain file> sets the array A32 to the CMake options of
-# the reference a32 (run_gate.sh) and of the golden vectors' generator (oracle/gen_golden.sh)
+# ARM32 config A: NEON static assembly; a32_args <ARM32 toolchain file> [<flags>] sets the array A32B to the CMake
+# options of its build of the work tree, and A32 to those of the reference a32 (run_gate.sh) and of the golden vectors'
+# generator (oracle/gen_golden.sh), which b22d839 needs to leave its run-time code generator out
 FL32="-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm"
 a32_args() {
-    A32=(-DCMAKE_TOOLCHAIN_FILE="$1" -DCMAKE_BUILD_TYPE=Release -DENABLE_NEON=ON -DDISABLE_DYNAMIC_CODE=ON
-         "-DCMAKE_C_FLAGS=$FL32" "-DCMAKE_ASM_FLAGS=$FL32" -DCMAKE_EXE_LINKER_FLAGS=-static)
+    local f=${2:-$FL32}
+    A32B=(-DCMAKE_TOOLCHAIN_FILE="$1" -DCMAKE_BUILD_TYPE=Release -DENABLE_NEON=ON
+          "-DCMAKE_C_FLAGS=$f" "-DCMAKE_ASM_FLAGS=$f" -DCMAKE_EXE_LINKER_FLAGS=-static)
+    A32=("${A32B[@]}" -DDISABLE_DYNAMIC_CODE=ON)
 }
 NPASS=0
 NFAIL=0
@@ -105,20 +108,23 @@ check_expect() {
 }
 
 # allowed_diff <name-status file>: lines "<status><TAB><path>" of the source changes against the upstream base under
-# src/, include/ and tests/test.c. Allowed: modifying the ten files the port changes, adding its six new files,
-# and the build-system deletions of the cleanup (src/Makefile.am, src/Makefile.in, src/arch/**/Makefile.am).
-# Everything else (in particular src/macros*.h, src/patterns.h, src/neon.s, src/neon_static.s, src/vfp.s,
-# src/codegen*, include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
-ALLOWED_MODIFY="src/ffts.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_nd.c src/ffts_real.c src/ffts_real_nd.c src/neon.h src/ffts_trig.c tests/test.c"
-ALLOWED_ADD="src/ffts_asm_offsets.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
+# src/, include/ and tests/test.c. Allowed: modifying the files the library changes, adding its new files, and deleting
+# what is gone: the build system (Makefile.am, Makefile.in), the run-time code generator with its src/arch/, the VFP and
+# the AltiVec code, the portable C macros under their old name (now macros-generic.h) and the two assembly sources that
+# moved to tools/upstream/. Everything else (in particular src/macros-sse.h, src/macros-neon.h, src/patterns.h,
+# include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
+ALLOWED_MODIFY="src/ffts.c src/ffts_chirp_z.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_nd.c src/ffts_real.c src/ffts_real_nd.c src/macros.h src/neon.h src/ffts_trig.c tests/test.c"
+ALLOWED_ADD="src/ffts_asm_offsets.h src/macros-generic.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
+ALLOWED_DELETE="src/Makefile.am src/Makefile.in src/codegen.c src/codegen.h src/codegen_arm.h src/codegen_sse.h src/sequitur.h src/vfp.h src/vfp.s src/macros-alpha.h src/macros-altivec.h src/neon.s src/neon_static.s"
 allowed_diff() {
-    awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" '
+    awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" -v de="$ALLOWED_DELETE" '
         BEGIN { n = split(mo, a, " "); for (i = 1; i <= n; i++) M[a[i]] = 1
-                n = split(ad, a, " "); for (i = 1; i <= n; i++) A[a[i]] = 1 }
+                n = split(ad, a, " "); for (i = 1; i <= n; i++) A[a[i]] = 1
+                n = split(de, a, " "); for (i = 1; i <= n; i++) D[a[i]] = 1 }
         NF >= 2 { s = substr($1, 1, 1); p = $2; ok = 0
                   if (s == "M" && (p in M)) ok = 1
                   else if (s == "A" && (p in A)) ok = 1
-                  else if (s == "D" && (p == "src/Makefile.am" || p == "src/Makefile.in" || p ~ /^src\/arch\/([^\/]+\/)*Makefile\.am$/)) ok = 1
+                  else if (s == "D" && ((p in D) || p ~ /^src\/arch\//)) ok = 1
                   if (!ok) { print "  outside the allowed-diff list: " s " " p; bad = 1 } }
         END { exit bad }' "$1"
 }
@@ -147,16 +153,66 @@ configure() {
     echo "$st" > "$WORK/log/$name.cfgrc"
 }
 
-# cmake_warnings <log>: "<other> <aarch64>" for a configure log: the number of "CMake Warning", "CMake Deprecation
-# Warning" and "CMake Error" messages other than the expected AArch64 one, and the number of that one (CMakeLists.txt
-# switches dynamic code off on AArch64 with the warning "Dynamic code is not supported on AArch64, disabling dynamic
-# code.")
+# cmake_warnings <log>: the number of "CMake Warning", "CMake Deprecation Warning" and "CMake Error" messages of a
+# configure log; "-" if there is no log. CMakeLists.txt has no warning of its own for a supported target, and an option
+# that it does not know (a removed one) gives one of CMake's
 cmake_warnings() {
-    awk 'function done() { if (inb) { if (known) a++; else o++ } inb = 0; known = 0 }
-         /^CMake (Warning|Deprecation Warning|Error)/ { done(); inb = 1; next }
-         inb && /^[^[:space:]]/ { done() }
-         inb && index($0, "Dynamic code is not supported on AArch64, disabling dynamic code.") { known = 1 }
-         END { done(); print o + 0, a + 0 }' "$1" 2>/dev/null || echo "1 0"
+    if [ -f "$1" ]; then grep -cE '^CMake (Warning|Deprecation Warning|Error)' "$1" || true; else echo -; fi
+}
+
+# The options of CMakeLists.txt, by name, and the names that went with the removed code: options, the macros they
+# defined, and calls that only a run-time code generator makes
+OPTIONS="ENABLE_JNI ENABLE_NEON ENABLE_SHARED ENABLE_STATIC GENERATE_POSITION_INDEPENDENT_CODE"
+REMOVED_RE='(ENABLE_VFP|HAVE_VFP|DISABLE_DYNAMIC_CODE|DYNAMIC_DISABLED|FFTS_LUT_LAYOUT_C|HAVE_SYS_MMAN_H|__ALTIVEC__|codegen|sequitur)'
+# options_ok <tree>: its CMakeLists.txt has exactly the options OPTIONS, its README.md describes exactly these, and
+# neither CMakeLists.txt nor a file under src/, include/ or java/ has a name of REMOVED_RE; prints "<options> <what it
+# found>"; returns 0 or 1
+options_ok() {
+    local c r x
+    c=$(sed -nE 's/^[[:space:]]*option\([[:space:]]*([A-Za-z0-9_]+).*/\1/p' "$1/CMakeLists.txt" | sort | tr '\n' ' ' | sed 's/ $//')
+    r=$(sed -nE 's/^    ([A-Z][A-Z_]+)  +[A-Z].*/\1/p' "$1/README.md" | sort | tr '\n' ' ' | sed 's/ $//')
+    x=$(cd "$1" && grep -rnoE "$REMOVED_RE" CMakeLists.txt src include java 2> /dev/null | sort -u | head -n 3 | tr '\n' ' ' | sed 's/ $//')
+    echo "$(wc -w <<< "$c") CMakeLists.txt: $c; README.md: $([ "$r" = "$c" ] && echo the same || echo "${r:-none}"); removed names: ${x:-none}"
+    [ "$c" = "$OPTIONS" ] && [ "$r" = "$OPTIONS" ] && [ -z "$x" ]
+}
+
+# src_used <tree> <build>:<compiler>...: the files under src/ of the tree that these builds use: the sources that each
+# compiled into its libffts.a and what they include (-M with the flags of the build), one path per line, sorted
+src_used() {
+    local t=$1 p b f o flags
+    shift
+    for p in "$@"; do
+        b=$WORK/b/${p%%:*}; flags=$(static_flags "$b")
+        while IFS= read -r o; do
+            f=$t/${o%.o}
+            # shellcheck disable=SC2086
+            "${p#*:}" $flags -M "$f" 2> /dev/null | tr -d '\\' | tr ' ' '\n' | sed '/^$/d' || true
+        done < <(cd "$b/CMakeFiles/ffts_static.dir" 2> /dev/null && find src -name '*.o' | sort) |
+            while IFS= read -r f; do if [ -f "$f" ]; then readlink -f "$f"; fi; done | sed -n "s|^$(readlink -f "$t")/\(src/.*\)|\1|p"
+    done | sort -u
+}
+# src_unused <file list> <list of src_used>: the entries of the first that the second does not have, space-separated
+src_unused() { comm -23 <(sort -u "$1") "$2" | tr '\n' ' ' | sed 's/ $//'; }
+
+# The functions that only a program with run-time code calls: memory made executable, mapped or flushed
+EXEC_RE='^_*(mprotect|mmap|mmap64|munmap|pkey_mprotect|memfd_create|cacheflush|clear_cache|sys_icache_invalidate)$'
+# exec_imports <archive, object or shared library>: the undefined symbols among EXEC_RE in its symbol tables,
+# space-separated; "no symbols" if it has none at all (a missing or stripped file)
+exec_imports() {
+    readelf -sW "$1" 2> /dev/null | awk -v re="$EXEC_RE" '$1 ~ /^[0-9]+:$/ { n++; s = $8; sub(/@.*/, "", s)
+            if ($7 == "UND" && s ~ re && !(s in x)) { x[s] = 1; o = o " " s } }
+        END { print n ? substr(o, 2) : "no symbols" }'
+}
+# imports_ok <file>...: none of them imports a function of EXEC_RE; prints "<files that do not> <the others with what
+# they import>"; returns 0 or 1
+imports_ok() {
+    local f r n=0 d=""
+    for f in "$@"; do
+        r=$(exec_imports "$f")
+        if [ -z "$r" ]; then n=$((n + 1)); else d="$d; ${f#"$WORK"/}: $r"; fi
+    done
+    echo "$n ${d:-none}"
+    [ "$n" = $# ] && [ $# -gt 0 ]
 }
 
 # ndk_linker_warnings <build log>: the number of linker warnings (lld) in a build log
@@ -392,19 +448,25 @@ plans_eval() {
     return $st
 }
 
-# c2d_eval <build...>: the runs c2d_<build> of e2e/c2d_dft.c; prints "<transforms equal to the DFT> <a summary per build>";
-# status 1 if a run is incomplete or a transform is flagged
-c2d_eval() {
-    local b f n=0 a st=0 d=""
+# lines_eval <name> <program> <build...>: the runs <name>_<build> of a helper program that flags what is wrong (chk=);
+# prints "<lines without a flag> <a summary per build>"; status 1 if a run is incomplete or a line is flagged
+lines_eval() {
+    local b f n=0 a x st=0 d="" name=$1 prog=$2
+    shift 2
     for b in "$@"; do
-        f=$WORK/res/x/c2d_$b.txt
+        f=$WORK/res/x/${name}_$b.txt
         a=$(grep -c ' chk=-$' "$f" 2> /dev/null || true); a=${a:-0}
-        ab_done "$f" c2d_dft > /dev/null && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f")" ] || st=1
-        n=$((n + a)); d="$d; $b: $(tail -n 1 "$f" 2> /dev/null || echo missing)"
+        ab_done "$f" "$prog" > /dev/null && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c ' chk=' "$f")" ] || st=1
+        x=$(grep -m 1 ' chk=[^-]' "$f" 2> /dev/null || true)
+        n=$((n + a)); d="$d; $b: $(tail -n 1 "$f" 2> /dev/null || echo missing)${x:+, first: $x}"
     done
     echo "$n ${d#; }"
     return $st
 }
+# c2d_eval <build...>: the complex 2-D transforms equal to the DFT, e2e/c2d_dft.c; alloc_eval <build...>: the constructor
+# calls of e2e/alloc_fail.c that stand every failed allocation
+c2d_eval() { lines_eval c2d c2d_dft "$@"; }
+alloc_eval() { lines_eval alloc alloc_fail "$@"; }
 
 # hash_file <name> <kind...>: concatenate the per-kind outputs of <name>, in the given order, to $WORK/res/<name>.txt
 hash_file() {
@@ -705,9 +767,6 @@ a32_fpscr() { awk -F'\t' '/^[[:space:]]*[0-9a-f]+:\t/ && $2 ~ /^vmsr/ && $3 ~ /^
 # elf_textrel <ELF file>: the number of dynamic entries that announce text relocations (DT_TEXTREL, DF_TEXTREL)
 elf_textrel() { readelf -d -W "$1" 2> /dev/null | grep -c 'TEXTREL' || true; }
 
-# elf_mprotect <ELF file>: the number of its imports of mprotect, which only the run-time code generator needs
-elf_mprotect() { readelf --dyn-syms -W "$1" 2> /dev/null | grep -cE 'UND +mprotect(@|$)' || true; }
-
 # elf_ok <shared library or program>...: each file has a dynamic section, no text relocation and a non-executable stack;
 # prints the number of files that do and what is wrong with the others; returns 0 or 1
 elf_ok() {
@@ -727,21 +786,19 @@ api_state() {
         awk '$8 ~ /^ffts_execute(@|$)/ && $7 != "UND" { s = ($2 ~ /[13579bdf]$/) ? "Thumb" : "ARM" } END { print s == "" ? "none" : s }'
 }
 
-# The twiddle-table layout (R.layout, S8.layout): the 9 preprocessor configurations, one per line,
-# "<label>|<compiler and flags>|<defines>|<layout of the work tree>|<layout of b22d839>"; each adds LAYOUT_DEFS.
-# Layouts: A for the NEON kernels, static and generated at run time; C for the VFP code generated at run time; B for
-# generic C and the SSE kernels. b22d839 has C for every ARM32 build without NEON, which its generic C cannot read, and
-# B on AArch64 with HAVE_NEON.
-LAYOUT_CFG="ARM32 NEON|arm-linux-gnueabihf-gcc $FL32|-DHAVE_NEON -DDYNAMIC_DISABLED|A|A
-ARM32 NEON run-time|arm-linux-gnueabihf-gcc $FL32|-DHAVE_NEON|A|A
-ARM32 VFP|arm-linux-gnueabihf-gcc $FL32|-DHAVE_VFP -DDYNAMIC_DISABLED|B|C
-ARM32 VFP run-time|arm-linux-gnueabihf-gcc $FL32|-DHAVE_VFP|C|C
-ARM32 none|arm-linux-gnueabihf-gcc $FL32|-DDYNAMIC_DISABLED|B|C
-AArch64 NEON|aarch64-linux-gnu-gcc|-DHAVE_NEON -DDYNAMIC_DISABLED|A|B
-AArch64 none|aarch64-linux-gnu-gcc|-DDYNAMIC_DISABLED|B|B
-x86-64 SSE|gcc|-DHAVE_SSE -DDYNAMIC_DISABLED|B|B
-x86-64 none|gcc|-DDYNAMIC_DISABLED|B|B"
-LAYOUT_DEFS="-DFFTS_BUILD -DHAVE_STDLIB_H -DHAVE_STDINT_H -DHAVE_POSIX_MEMALIGN -DHAVE_STRING_H -DHAVE_SYS_MMAN_H"
+# The twiddle-table layout (R.layout, S8.layout): the 6 preprocessor configurations, one per line,
+# "<label>|<compiler and flags>|<defines>|<layout of the work tree>|<layout of b22d839>"; each adds LAYOUT_DEFS, and
+# those of b22d839 also LAYOUT_DEFS_P. Layouts: A for the NEON kernels, B for portable C and the SSE kernels. b22d839 has
+# a third one, C, that of its VFP code: for every ARM32 build without NEON, which its generic C cannot read; and it has B
+# on AArch64 with HAVE_NEON.
+LAYOUT_CFG="ARM32 NEON|arm-linux-gnueabihf-gcc $FL32|-DHAVE_NEON|A|A
+ARM32 none|arm-linux-gnueabihf-gcc $FL32||B|C
+AArch64 NEON|aarch64-linux-gnu-gcc|-DHAVE_NEON|A|B
+AArch64 none|aarch64-linux-gnu-gcc||B|B
+x86-64 SSE|gcc|-DHAVE_SSE|B|B
+x86-64 none|gcc||B|B"
+LAYOUT_DEFS="-DFFTS_BUILD -DHAVE_STDLIB_H -DHAVE_STDINT_H -DHAVE_POSIX_MEMALIGN -DHAVE_STRING_H"
+LAYOUT_DEFS_P="-DDYNAMIC_DISABLED"
 
 # layout_macro <tree> <compiler and flags...>: the letters of the FFTS_LUT_LAYOUT_* macros that
 # <tree>/src/ffts_internal.h defines (-E -dM), sorted and joined; "-" if it defines none, "E" if the preprocessor fails
@@ -792,7 +849,7 @@ layout_table() {
         # shellcheck disable=SC2086
         read -r s l0 l1 l2 <<< "$(layout_sites "$t" $cc $d $LAYOUT_DEFS)"
         # shellcheck disable=SC2086
-        read -r bs _ <<< "$(layout_sites "$p" $cc $d $LAYOUT_DEFS)"
+        read -r bs _ <<< "$(layout_sites "$p" $cc $d $LAYOUT_DEFS $LAYOUT_DEFS_P)"
         if [ "$m" = "$w" ] && [ "$s" = "$w" ] && [ "$bs" = "$b" ]; then r=ok; else r=WRONG; bad=$((bad + 1)); fi
         echo "$lb (${d:-no SIMD define}): macro $m, ffts.c sites $s (lut_size $l0, level 0 $l1, levels 1+ $l2); b22d839 sites $bs; want $w, b22d839 $b: $r"
     done <<< "$LAYOUT_CFG"

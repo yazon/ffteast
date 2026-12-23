@@ -70,19 +70,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <stdio.h>
 
-/* FFTS has no AArch64 code generator: codegen.c would emit x86 code there. */
-#if defined(__aarch64__) && !defined(DYNAMIC_DISABLED)
-#error "FFTS: no dynamic code generator for AArch64; define DYNAMIC_DISABLED (CMake: DISABLE_DYNAMIC_CODE=ON)"
-#endif
-
 /* Layout of the twiddle table p->ws:
- *   A: NEON kernels: ARM32 neon_static.s and NEON JIT, AArch64 static kernels (keyed on its consumers)
- *   C: the ARM32 VFP JIT
- *   B: generic C (V4SF macros), on ARM32 too, and SSE kernels */
+ *   A: the NEON kernels, 32-bit ARM and AArch64
+ *   B: portable C (V4SF macros) and SSE */
 #if defined(HAVE_NEON) && (defined(__arm__) || defined(__aarch64__))
 #define FFTS_LUT_LAYOUT_A 1
-#elif defined(__arm__) && defined(HAVE_VFP) && !defined(DYNAMIC_DISABLED)
-#define FFTS_LUT_LAYOUT_C 1
 #else
 #define FFTS_LUT_LAYOUT_B 1
 #endif
@@ -137,7 +129,7 @@ struct _ffts_plan_t {
      *
      */
     ptrdiff_t *offsets;
-#ifdef DYNAMIC_DISABLED
+
     /**
      * Twiddle factors
      */
@@ -149,10 +141,6 @@ struct _ffts_plan_t {
      * oe -
      */
     void  *oe_ws, *eo_ws, *ee_ws;
-#else
-    void FFTS_ALIGN(32) *ws;
-    void FFTS_ALIGN(32) *oe_ws, *eo_ws, *ee_ws;
-#endif
 
     /**
      * Pointer into an array of precomputed indexes for the input data array
@@ -175,31 +163,10 @@ struct _ffts_plan_t {
     size_t N;
     void *lastlut;
 
-#ifdef __arm__
-    size_t *temporary_fix_as_dynamic_code_assumes_fixed_offset;
-#endif
-
     /**
-     * Pointer to the dynamically generated function
-     * that will execute the FFT
+     * Pointer to the function that will execute the FFT
      */
     transform_func_t transform;
-
-    /**
-     * Pointer to the base memory address of
-     * of the transform function
-     */
-    void *transform_base;
-
-    /**
-     * Size of the memory block contain the
-     * generated code
-     */
-    size_t transform_size;
-
-    /* pointer to the constant variable used by SSE for sign change */
-    /* TODO: #ifdef HAVE_SSE */
-    const void *constants;
 
     // multi-dimensional stuff:
     struct _ffts_plan_t **plans;
@@ -220,8 +187,6 @@ struct _ffts_plan_t {
      * Coefficiants for the real valued transforms
      */
     float *A, *B;
-
-    size_t i2;
 };
 
 static FFTS_INLINE void*
@@ -241,8 +206,6 @@ ffts_aligned_malloc(size_t size)
         p = NULL;
 #elif defined(HAVE_MEMALIGN)
     p = memalign(32, size);
-#elif defined(__ALTIVEC__)
-    p = vec_malloc(size);
 #elif defined(_MSC_VER) || defined(WIN32)
     p = _aligned_malloc(size, 32);
 #elif defined(HAVE_VALLOC)
@@ -264,8 +227,6 @@ void ffts_aligned_free(void *p)
     _mm_free(p);
 #elif defined(HAVE_POSIX_MEMALIGN) || defined(HAVE_MEMALIGN)
     free(p);
-#elif defined(__ALTIVEC__)
-    vec_free(p);
 #elif defined(_MSC_VER) || defined(WIN32)
     _aligned_free(p);
 #else
@@ -274,13 +235,21 @@ void ffts_aligned_free(void *p)
 #endif
 }
 
+/* The largest size of one dimension that is a power of two. The tables take 24 bytes per point: within this size no
+ * computation of an amount of memory wraps around. */
+#define FFTS_MAX_N ((size_t) 1 << (sizeof(size_t) > 4 ? 28 : 26))
+
+/* the largest product of the sizes of a multi-dimensional transform, for the same reason: its buffers take 20 bytes per
+ * point at most */
+#define FFTS_MAX_VOLUME ((size_t) -1 / 32)
+
 #if GCC_VERSION_AT_LEAST(3,3)
 #define ffts_ctzl __builtin_ctzl
 
 static FFTS_INLINE size_t
 ffts_next_power_of_2(size_t N)
 {
-    return 1 << (32 - __builtin_clzl(N));
+    return (size_t) 1 << (8 * sizeof(long) - __builtin_clzl(N));
 }
 #elif defined(_MSC_VER)
 #include <intrin.h>

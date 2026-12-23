@@ -31,7 +31,7 @@
  *              of out (grid_offsets), so every out word is still written exactly once; T0 are the real twiddles of the
  *              2^6 plan of the direction. Real plans have odd i0 and i1, so the kernel paths of the other parities
  *              (an even loop count, the four-leaf kernels' no-tail exits) run only here.
- *              The kernel gets a COPY of the plan: every byte is 0xA5 (n_luts, i2 and every other unused field) except
+ *              The kernel gets a COPY of the plan: every byte is 0xA5 (n_luts and every other unused field) except
  *              N, offsets, ee_ws, eo_ws, i0, i1 and the pointers e must not read: ws, is, ws_is and lastlut point to a
  *              PROT_NONE page, and oe_ws to its own guarded twiddles whose contents differ from eo_ws (in a real plan
  *              both are one pointer), so that a kernel that loads oe_ws instead of eo_ws gives a different output.

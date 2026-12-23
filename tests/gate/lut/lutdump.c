@@ -5,7 +5,7 @@
 /* lutdump.c -- the gate's dump of every plan table that ffts_init_1d produces (stage S6), for N = 2^5 ... 2^LGMAX,
  * both signs. Everything that is an integer is widened to int64/uint64, so that ARM32 (ILP32) and AArch64 (LP64)
  * dumps compare byte for byte. Per plan record:
- *   u64 N, n_luts, nbytes(ws..lastlut), i0, i1, i2
+ *   u64 N, n_luts, nbytes(ws..lastlut), i0, i1
  *   ws bytes [ws, lastlut)
  *   u64 ws_is[n_luts]
  *   i64 offsets[N/8]
@@ -30,8 +30,8 @@ int main(int argc, char **argv){
     ffts_plan_t *p = ffts_init_1d(N, sg);
     if (!p) { fprintf(stderr, "init failed N=%zu\n", N); return 2; }
     uint64_t nb = (uint64_t)((char*)p->lastlut - (char*)p->ws);
-    uint64_t hdr[6] = { N, p->n_luts, nb, p->i0, p->i1, p->i2 };
-    fwrite(hdr, 8, 6, f);
+    uint64_t hdr[5] = { N, p->n_luts, nb, p->i0, p->i1 };
+    fwrite(hdr, 8, 5, f);
     fwrite(p->ws, 1, (size_t)nb, f);
     for (size_t k = 0; k < p->n_luts; k++) { uint64_t v = p->ws_is[k]; fwrite(&v, 8, 1, f); }
     for (size_t k = 0; k < N/8; k++) { int64_t v = p->offsets[k]; fwrite(&v, 8, 1, f); }

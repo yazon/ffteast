@@ -5,7 +5,7 @@
 
 Independence: this file has its OWN A32 front end (macro expansion, parsing, instruction semantics written from the
 ISA pseudocode) and its OWN A64 front end; it imports nothing from gen_x48.py (a checker that shares the generator's
-A32 lowering is common-mode with it). It reads only src/neon_static.s and the .S text under test.
+A32 lowering is common-mode with it). It reads only tools/upstream/neon_static.s and the .S text under test.
 
 Model (both sides):
   * vector lanes hold hash-consed symbolic expressions: ('fadd'|'fsub'|'fmul', a, b) with the operand order of the
@@ -76,12 +76,13 @@ product rounded, fmla for fmls, a reader that did not change, and a fused operat
 output word depends on. Everything else (memory, preconditions, ABI state, the other rules of the front end) is as in
 the plain form.
 
-usage: check_x48.py --src src/neon_static.s --asm FILE.S [--mode trace|final-state] [--form plain|fused]
+usage: check_x48.py --src tools/upstream/neon_static.s --asm FILE.S [--mode trace|final-state] [--form plain|fused]
                     [--kernels x4,x8,x8_t] [--prefix P] [--image dp5|identity] [--include-dir DIR] [--cpp CMD]
-                    (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default the dir of --src; --image: trace mode)
+                    (--include-dir: neon64_asm.h and ffts_asm_offsets.h, default src/ of this tree; --image: trace mode)
 """
 import argparse, os, re, shlex, subprocess, sys
 
+TREE_SRC = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src'))
 KERN = {'x4': (817, 890), 'x8': (892, 1057), 'x8_t': (1059, 1224)}
 
 # ------------------------------------------------------------------ hash-consed expressions
@@ -552,7 +553,7 @@ def check(src_path, asm_path, prefix='neon_static', image='dp5', kernels=('x4', 
     gprs = {'r%d' % i: 'x%d' % i for i in range(13)}
     findings = form_findings(asm_path, ['%s_%s_%s' % (prefix, k, d) for k in kernels for d in 'fi'])
     try:
-        head, text = preprocess(asm_path, include_dir or os.path.dirname(os.path.abspath(src_path)), cpp)
+        head, text = preprocess(asm_path, include_dir or TREE_SRC, cpp)
     except ValueError as ex:
         return findings + [str(ex)]
     findings += text_findings(head, text)
@@ -1109,7 +1110,7 @@ def check_final(src_path, asm_path, prefix='neon_static', kernels=('x4', 'x8', '
     src = open(src_path).read().split('\n')
     findings, details = form_findings(asm_path, ['%s_%s_%s' % (prefix, k, d) for k in kernels for d in 'fi']), []
     try:
-        head, text = preprocess(asm_path, include_dir or os.path.dirname(os.path.abspath(src_path)), cpp)
+        head, text = preprocess(asm_path, include_dir or TREE_SRC, cpp)
     except ValueError as ex:
         return findings + [str(ex)], details
     findings += text_findings(head, text)
@@ -1178,7 +1179,7 @@ def main():
     ap.add_argument('--asm', required=True)
     ap.add_argument('--prefix', default='neon_static')
     ap.add_argument('--image', default='dp5', choices=('dp5', 'identity'))
-    ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: that of --src)')
+    ap.add_argument('--include-dir', help='directory of neon64_asm.h and ffts_asm_offsets.h (default: src/ of this tree)')
     ap.add_argument('--cpp', default='gcc', help='C preprocessor driver (default gcc)')
     ap.add_argument('--mode', default='trace', choices=('trace', 'final-state'),
                     help='trace (default): the same word events in the same order; final-state: the same final content '
