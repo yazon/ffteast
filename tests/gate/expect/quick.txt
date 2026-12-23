@@ -163,7 +163,7 @@ S7.x64.run      812   complex runs of the x86_64 Android build equal to a32
 S7.x64.plans    882   constructor calls of e2e/plan_args.c with the right answer, x86_64 Android build
 S7.x64.c2d      1058  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT, x86_64 Android build
 S7.alloc        236   the same with the C library of Android, on armeabi-v7a and x86_64 at API 21 (118 each)
-R.allowed       28    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.allowed       29    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        9     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.a32n          252   real 1-D runs of ARM32 config A of the work tree with the C real loops equal to a32n

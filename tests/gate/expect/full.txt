@@ -272,7 +272,7 @@ AB.cplant_block4 112  loop harness lines that differ for exactly N = 4 with a de
 AB.cplant_tr_null 6460 loop harness lines of the transposes on the library under test with ffts_transpose.c.o compiled again from an unchanged copy (the same .text): equal to base, every definition check passed
 AB.cplant_tr_col 2820 loop harness lines of the transposes that differ from base (and fail the definition check) with the last h mod 8 rows without the last column of an odd w
 AB.cplant_tr_zip 5196 loop harness lines of the transposes that differ from base (and fail the definition check) with one stp of the 8 x 2 block storing a zip2 result for a zip1 result
-R.allowed       28    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
+R.allowed       29    source changes under src/, include/ and tests/test.c against b22d839, all within the allowed-diff list
 R.layout        9     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
 R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.a32n          252   real 1-D runs of ARM32 config A of the work tree with the C real loops equal to a32n
