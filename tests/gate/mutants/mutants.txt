@@ -11,7 +11,7 @@
 #   edit:   <name> | <function> | <A32 line> | <instruction> | <replacement>
 # An edit replaces the one instruction line of <function> (between its ffts_a64_func and ffts_a64_endfunc lines) whose
 # code is exactly <instruction> (blanks normalised) and whose comment starts with "// <A32 line>:", the line of
-# src/neon_static.s the generator mapped it from. The replacement keeps the comment; ';' separates the instructions
+# tools/upstream/neon_static.s the generator mapped it from. The replacement keeps the comment; ';' separates the instructions
 # of a replacement that is longer than one line. Every anchor must match exactly one line of the unmutated source,
 # and no two edits of a mutant may share a line; otherwise the mutant is refused (a fatal error, never a pass).
 # Kinds: mutant (a defect: some stage must see it), equivalent (an equivalent rewrite: every semantic check must

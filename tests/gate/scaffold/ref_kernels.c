@@ -5,8 +5,8 @@
 /* ref_kernels.c -- test scaffolding of the gate; never part of the library.
  *
  * C stand-ins for the ten AArch64 static kernels: each function has the C signature of src/neon.h and forwards to the
- * C model of the kernels, oracle/ref.c, which the kernel oracle (stage S3) checks bit for bit against
- * src/neon_static.s. The gate links this file and oracle/ref.c into an AArch64 build of the library in place of the
+ * C model of the kernels, oracle/ref.c, which the kernel oracle (stage S3) checks bit for bit against upstream's ARM32
+ * kernels. The gate links this file and oracle/ref.c into an AArch64 build of the library in place of the
  * assembly kernels, through the CMake cache variable FFTS_A64_NEON_SOURCES (with -DENABLE_NEON=ON), so that
  * everything around the kernels is tested end to end on its own: the source wiring, the driver schedule of
  * src/ffts_static.c, the plan, the twiddle-table layout A and the allocator. CMake compiles it with the library's

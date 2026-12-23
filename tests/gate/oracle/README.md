@@ -17,8 +17,8 @@ real `src/neon_static.s`. Stage S3 of the gate runs it (`tests/gate/run_gate.sh`
 | `g1_gen.c` | The ARM32 generator. Linked against the reference library with `ld --wrap` on the ten `neon_static_*` symbols, so every kernel call that `src/ffts_static.c` makes is recorded: the call's arguments, its region before and after, and a check that nothing outside the region changed. |
 | `gen_golden.sh` | Builds the reference and runs the generator; see below. |
 | `SHA256SUMS` | The pinned sha256 of the four golden files. No comments, so that `sha256sum --check --strict` reads it. |
-| `g1_model.h`, `g1_model.c` | The composed per-pass model: the NEON schedule of `src/ffts_static.c` (`HAVE_NEON` and `DYNAMIC_DISABLED`), driving a table of kernels. Derived from `src/ffts_static.c`, so it carries that file's notice. |
-| `ref.c`, `ref.h` | The bit-exact C model of `src/neon_static.s` (provider `ref`). Derived from `src/neon_static.s`, so it carries that file's notice; stage S0 pins its sha256. With `-DREF_FUSED` its x4, x8 and x8_t are the model of the fused form of the x kernels (below). |
+| `g1_model.h`, `g1_model.c` | The composed per-pass model: the NEON schedule of `src/ffts_static.c` (`HAVE_NEON`), driving a table of kernels. Derived from `src/ffts_static.c`, so it carries that file's notice. |
+| `ref.c`, `ref.h` | The bit-exact C model of upstream's `neon_static.s` (provider `ref`). Derived from that file, now `tools/upstream/neon_static.s`, so it carries its notice; stage S0 pins its sha256. With `-DREF_FUSED` its x4, x8 and x8_t are the model of the fused form of the x kernels (below). |
 | `g1_rerec.c` | Records the golden files again with provider `ref`: the references of the fused form (below). |
 | `g1_check.c` | The checker (below). |
 | `kut_ref.c` | Provider `ref`: `ref.c`. |
@@ -115,8 +115,8 @@ from the sources that `tools/neon64/regen.sh` writes):
 
     O=tests/gate/oracle
     aarch64-linux-gnu-gcc -c $O/canary64.S -o canary64.o
-    aarch64-linux-gnu-gcc -O2 -ffp-contract=off -DDYNAMIC_DISABLED -DHAVE_STDINT_H -DHAVE_STDLIB_H -DHAVE_MALLOC_H \
-        -DHAVE_POSIX_MEMALIGN -DHAVE_SYS_MMAN_H -DHAVE_UNISTD_H -DHAVE_STRING_H -DFFTS_BUILD -include math.h \
+    aarch64-linux-gnu-gcc -O2 -ffp-contract=off -DHAVE_STDINT_H -DHAVE_STDLIB_H -DHAVE_MALLOC_H \
+        -DHAVE_POSIX_MEMALIGN -DHAVE_STRING_H -DFFTS_BUILD -include math.h \
         -I$O -Iinclude -Isrc -DKUT_PORT $O/g1_check.c $O/g1v.c $O/g1_model.c $O/kut_ref.c $O/kut_port.c $O/ref.c \
         canary64.o neon64_static_e.o neon64_static_o.o neon64_static_x.o -static -o g1_check
     qemu-aarch64 -cpu cortex-a53 ./g1_check -k e=port,o=port,x4=port,x8=port,x8t=port <out-dir>/golden_big.g1v
