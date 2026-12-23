@@ -10,7 +10,8 @@ usage:
       A run is (kind, shape, sign, pattern); its hash, -0 and NaN counts and chk flags must be equal in A and B.
       Prints "<identical>/<total> identical (<runs with -0 words> with -0, <NaN runs> with NaN); differing: <keys>"
       and exits 0 only if every run of the kinds exists in both files, every run is equal, every chk flag is "-",
-      and B has exactly the same set of runs as A. --min-n restricts to transforms with at least N points.
+      and B has exactly the same set of runs as A. --min-n restricts to transforms with at least N points. A line
+      "LIMIT ffts_hash <points>" (option -m of the harness) in one of the files leaves larger transforms out of both.
   cmp_hash.py --runs FILE KIND [KIND ...]
       Count the runs of the kinds and their chk flags: "<n> runs, <m> with chk flags (<flag letters>)";
       exit 0 only if n > 0 and m = 0.
@@ -40,7 +41,14 @@ def points(shape):
 DUPS = []
 
 
-def runs_of(path, kinds, min_n=0):
+def limit_of(path):
+    """the smallest number after "LIMIT ffts_hash" in the file, or None"""
+    with open(path) as fh:
+        n = [int(line.split()[2]) for line in fh if line.startswith('LIMIT ffts_hash ')]
+    return min(n) if n else None
+
+
+def runs_of(path, kinds, min_n=0, max_n=None):
     """{kind: {(shape, sign, pattern): (fields, rest)}} for the lines of the given kinds; a repeated run is noted"""
     out = {k: {} for k in kinds}
     with open(path) as fh:
@@ -48,7 +56,7 @@ def runs_of(path, kinds, min_n=0):
             f = line.split()
             if len(f) < 8 or f[0] not in out:
                 continue
-            if points(f[1]) < min_n:
+            if points(f[1]) < min_n or max_n is not None and points(f[1]) > max_n:
                 continue
             key = (f[1], f[2], f[3])
             if key in out[f[0]]:
@@ -67,8 +75,10 @@ def compare(args):
         usage()
     a, b, specs = args[0], args[1], args[2:]
     pairs = [tuple(s.split('=', 1)) if '=' in s else (s, s) for s in specs]
-    ra = runs_of(a, {p[0] for p in pairs}, min_n)
-    rb = runs_of(b, {p[1] for p in pairs}, min_n)
+    limits = [n for n in (limit_of(a), limit_of(b)) if n is not None]
+    max_n = min(limits) if limits else None
+    ra = runs_of(a, {p[0] for p in pairs}, min_n, max_n)
+    rb = runs_of(b, {p[1] for p in pairs}, min_n, max_n)
     same, bad, flags_bad, nz, nn, total = [], [], 0, 0, 0, 0
     for ka, kb in pairs:
         keys = sorted(set(ra[ka]) | set(rb[kb]), key=lambda k: (points(k[0]), k[0], k[1], k[2]))
