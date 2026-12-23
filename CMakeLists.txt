@@ -410,8 +410,8 @@ if(MSVC)
   set(CMAKE_DEBUG_POSTFIX "d")
 
   add_definitions(-D_USE_MATH_DEFINES)
-elseif(CMAKE_COMPILER_IS_GNUCC OR ((FFTS_TARGET_AARCH64 OR ANDROID) AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
-  # GCC everywhere; Clang on AArch64 and Android too, so that it gets the warnings and hidden visibility
+elseif(CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID MATCHES "Clang")
+  # warnings, hidden visibility, the mathematical library and the flags for the SSE code
   include(CheckCCompilerFlag)
   include(CheckLibraryExists)
 
