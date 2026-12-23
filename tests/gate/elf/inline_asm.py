@@ -17,7 +17,9 @@ form or a register name that it does not know is a finding, never skipped. Findi
   - an operand %[name] that is not declared, or that the template writes and whose constraint is not "+r";
   - a register named in the template that is read before the statement has written it (between two statements the
     compiler may use every clobbered register, so nothing passes from one to the next);
-  - a clobber list without "memory".
+  - a clobber list without "memory";
+  - a label or a branch, but for one loop: one label 1 and one "cbnz ..., 1b" after it, the last instruction. The
+    registers are followed in the order of the template, which is the order of the first pass through such a loop.
 
 Prints "inline_asm: <n> statements, <m> instructions, <f> fmla/fmls; written <registers and operands>; clobbered and not
 written <registers>; <k> finding(s)", then one line per finding, "  statement <i> (line <l>): <finding>".
@@ -36,10 +38,13 @@ R = r'(%\[\w+\]|x\d+|sp)'               # an operand or a general register by na
 IMM = r'#-?\d+'
 # <pattern> -> what each group is: r read, w written, m read and written, b base register: written with a post-index
 VOCABULARY = [(re.compile(p), g) for p, g in (
-    (r'(?:fmul|zip1|zip2|trn1|trn2) %s, %s, %s' % (V, V, V), 'wrr'),
+    (r'(?:fadd|fsub|fmul|zip1|zip2|trn1|trn2) %s, %s, %s' % (V, V, V), 'wrr'),
     (r'(?:fmla|fmls) %s, %s, %s' % (V, V, V), 'mrr'),
     (r'ext %s, %s, %s, %s' % (V, V, V, IMM), 'wrr'),
     (r'(?:rev64|mov) %s, %s' % (V, V), 'wr'),
+    (r'fmov %s, #\d+\.\d+' % V, 'w'),
+    (r'ldp q(\d+), q(\d+), \[%s(?:, %s)?\]' % (R, IMM), 'wwr'),
+    (r'ldp q(\d+), q(\d+), \[%s\](, %s)' % (R, IMM), 'wwb'),
     (r'ld2 \{%s, %s\}, \[%s\](, %s)?' % (V, V, R, IMM), 'wwb'),
     (r'st2 \{%s, %s\}, \[%s\](, %s)?' % (V, V, R, IMM), 'rrb'),
     (r'ldr q(\d+), \[%s(?:, %s)?\]' % (R, IMM), 'wr'),
@@ -47,7 +52,10 @@ VOCABULARY = [(re.compile(p), g) for p, g in (
     (r'stp q(\d+), q(\d+), \[%s(?:, %s)?\]' % (R, IMM), 'rrr'),
     (r'(?:add|sub) %s, %s, %s' % (R, R, IMM), 'wr'),
     (r'(?:add|sub) %s, %s, %s' % (R, R, R), 'wrr'),
+    (r'cbnz %s, 1b' % R, 'r'),
 )]
+LABEL = '1:'
+ALIGN = re.compile(r'\.p2align \d')
 
 
 class Bad(Exception):
@@ -158,9 +166,14 @@ def check(line, parts):
         elif r not in clobbers:
             found.append('%s is written and not in the clobber list' % r)
 
-    for ins in string(parts[0], line).split('\n'):
-        ins = ' '.join(ins.split())
-        if not ins:
+    code = [' '.join(ins.split()) for ins in string(parts[0], line).split('\n')]
+    code = [ins for ins in code if ins and not ALIGN.fullmatch(ins)]
+    labels = [i for i, ins in enumerate(code) if ins == LABEL]
+    branches = [i for i, ins in enumerate(code) if ins.startswith('cbnz ')]
+    if (labels or branches) and not (len(labels) == 1 and branches == [len(code) - 1] and labels < branches):
+        found.append('not one loop: label 1 in %d place(s), cbnz in %d, which must be the end' % (len(labels), len(branches)))
+    for ins in code:
+        if ins == LABEL:
             continue
         n += 1
         for pat, uses in VOCABULARY:

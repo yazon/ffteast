@@ -1,25 +1,33 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2025–2026 Wojciech Czaplejewicz
 #
-# Test-only patch for the model library of the gate (applied after plain.patch, patch -p1 --fuzz=0): the generic C real
-# loops of src/ffts_real.c with fused multiply-adds in the places where the NEON build has them. It is written from the
-# rule in its first comment, not from the assembly of src/ffts_real.c. With oracle/ref.c built with -DREF_FUSED as the
-# kernels, the library is the C model that the library under test must equal bit for bit. Compiled with -DMODEL_UNFUSED
-# the same loops must equal the generic C ones (AB.model_unfused), which ties their products, signs and order to those.
+# Test-only patch for the model library of the gate (applied after plain.patch, patch -p1 --fuzz=0): the real transforms
+# of the NEON build in plain C, one pair of outputs at a time, with fmaf in the places where the NEON build fuses. It is
+# written from the formulas in its first comment, not from the assembly of src/ffts_real.c, and takes its table from the
+# two tables of the generic C loops. With oracle/ref.c built with -DREF_FUSED as the kernels, the library is the C model
+# that the library under test must equal bit for bit. On data without a rounding error its loops must equal the generic
+# C ones (AB.model_exact), which ties their products, signs and indices to those.
 --- a/src/ffts_real.c
 +++ b/src/ffts_real.c
-@@ -184,6 +184,61 @@
+@@ -310,6 +310,133 @@
  }
  #endif
-
+ 
 +#include <math.h>
 +
-+/* The rule of the NEON build's real loops in C. An output word is a sum of four products, taken in the order of the
-+ * generic C expression: the first product is rounded, each of the other three is fused to the sum so far.
++/* The rule of the NEON build's real transforms in C. x[0 ... N/2] are complex values, x[k] = b, x[N/2 - k] = c, and for
++ * k = 0 ... N/4 - 1, with t[k] = -(i/2) * w^k (forward) or i * conj(w^k) (inverse), w = exp(-2*pi*i/N):
++ *   d = b - conj(c), s = b + conj(c)
++ *   forward: y[k] = s/2 + t[k]*d    y[N/2 - k] = conj(s/2 - t[k]*d)    y[N/4] = conj(x[N/4])
++ *   inverse: y[k] = s + t[k]*d      y[N/2 - k] = conj(s - t[k]*d)      y[N/4] = 2*conj(x[N/4])
++ * Rounding: s and d are rounded sums. In each part of t*d the product with the real part of t is rounded and the other
++ * one fused to it. s/2 is a rounded product in the real part and a fused one in the imaginary part. Every other
++ * operation is a rounded sum. N = 4 has no fused operation.
 + *
 + * C leaves open which NaN an operation on NaNs returns, the instructions do not (FPCR.DN = 0): the first signalling NaN
-+ * in the order sum, value of x, value of the table, if there is none the first quiet one, made quiet; but the default
-+ * NaN for a quiet NaN plus Inf * 0. A product that is subtracted has the value of x negated, that of a NaN too. */
++ * in the order of the operands, for a fused operation sum, value of x, value of the table, if there is none the first
++ * quiet one, made quiet; but the default NaN for a quiet NaN plus Inf * 0. A fused product that is subtracted has the
++ * value of x negated, that of a NaN too. model_nan gives the operation on s, x and t the result r or that NaN. */
 +static float
 +model_nan(float r, float s, float x, float t)
 +{
@@ -50,73 +58,139 @@
 +}
 +
 +static float
-+model_first(float x, float t)
++model_add(float a, float b)
++{
++    return model_nan(a + b, a, b, 1.0f);
++}
++
++static float
++model_sub(float a, float b)
++{
++    return model_nan(a - b, a, b, 1.0f);
++}
++
++static float
++model_mul(float x, float t)
 +{
 +    return model_nan(x * t, 0.0f, x, t);
 +}
 +
-+/* With MODEL_UNFUSED, a check of these loops and not the model, every product is rounded before it is added. Then the
-+ * loops are the generic C expression, and must give its results. */
-+static float
-+model_next(float s, float x, float t)
++/* s + x*t: with one rounding, or for N = 4 with two. Not inlined, so the library has one fused instruction. */
++static __attribute__((noinline)) float
++model_fma(float s, float x, float t, int N)
 +{
-+#ifdef MODEL_UNFUSED
-+    return model_nan(s + x * t, s, x, t);
-+#else
-+    return model_nan(fmaf(x, t, s), s, x, t);
-+#endif
++    return N == 4 ? model_add(s, model_mul(x, t)) : model_nan(fmaf(x, t, s), s, x, t);
++}
++
++/* t*d of a pair: p + i*q */
++static void
++model_td(float *p, float *q, const float *b, const float *c, const float *t, int N)
++{
++    const float dr = model_sub(b[0], c[0]);
++    const float di = model_add(b[1], c[1]);
++
++    *p = model_fma(model_mul(dr, t[0]), -di, t[1], N);
++    *q = model_fma(model_mul(di, t[0]), dr, t[1], N);
++}
++
++static void
++model_forward(float *yk, float *ym, const float *b, const float *c, const float *t, int N)
++{
++    const float sr = model_add(b[0], c[0]);
++    const float si = model_sub(b[1], c[1]);
++    float p, q;
++
++    model_td(&p, &q, b, c, t, N);
++    yk[0] = model_add(model_mul(sr, 0.5f), p);
++    yk[1] = model_fma(q, si, 0.5f, N);
++    ym[0] = model_sub(model_mul(sr, 0.5f), p);
++    ym[1] = model_fma(q, -si, 0.5f, N);
++}
++
++static void
++model_inverse(float *yk, float *ym, const float *b, const float *c, const float *t, int N)
++{
++    const float sr = model_add(b[0], c[0]);
++    const float si = model_sub(b[1], c[1]);
++    float p, q;
++
++    model_td(&p, &q, b, c, t, N);
++    yk[0] = model_add(sr, p);
++    yk[1] = model_add(q, si);
++    ym[0] = model_sub(sr, p);
++    ym[1] = model_sub(q, si);
++}
++
++/* The table: t[k] = (-sin(a), -cos(a))/2 (forward) or (-sin(a), cos(a)) (inverse), a = 2*pi*k/N, from the tables of the
++ * generic C loops, where A[k] has the imaginary part -cos(a)/2 or -cos(a). sin(a) is the cosine of element N/4 - k. The
++ * table takes the place of A, B goes. */
++static void
++model_table(ffts_plan_t *p, int sign)
++{
++    float *A = (float*) p->A, *t = (float*) p->buf;
++    const size_t N = p->N;
++    size_t k;
++
++    for (k = 0; k < N/4; k++) {
++        t[2*k + 0] = k ? A[2*(N/4 - k) + 1] : -0.0f;
++        t[2*k + 1] = sign < 0 ? A[2*k + 1] : -A[2*k + 1];
++    }
++    memcpy(A, t, N/2 * sizeof(float));
++    ffts_aligned_free(p->B);
++    p->B = NULL;
 +}
 +
  static void
  ffts_free_1d_real(ffts_plan_t *p)
  {
-@@ -459,12 +514,18 @@
+@@ -631,17 +758,14 @@
+         }
      }
  #else
-     for (i = 0; i < N/2; i++) {
+-    for (i = 0; i < N/2; i++) {
 -        out[2*i + 0] =
 -            buf[    2*i + 0] * A[2*i + 0] - buf[    2*i + 1] * A[2*i + 1] +
 -            buf[N - 2*i + 0] * B[2*i + 0] + buf[N - 2*i + 1] * B[2*i + 1];
 -        out[2*i + 1] =
 -            buf[    2*i + 1] * A[2*i + 0] + buf[    2*i + 0] * A[2*i + 1] +
 -            buf[N - 2*i + 0] * B[2*i + 1] - buf[N - 2*i + 1] * B[2*i + 0];
-+        float re, im;
-+
-+        re = model_first(buf[2*i + 0], A[2*i + 0]);
-+        re = model_next(re, -buf[2*i + 1], A[2*i + 1]);
-+        re = model_next(re, buf[N - 2*i + 0], B[2*i + 0]);
-+        re = model_next(re, buf[N - 2*i + 1], B[2*i + 1]);
-+        im = model_first(buf[2*i + 1], A[2*i + 0]);
-+        im = model_next(im, buf[2*i + 0], A[2*i + 1]);
-+        im = model_next(im, buf[N - 2*i + 0], B[2*i + 1]);
-+        im = model_next(im, -buf[N - 2*i + 1], B[2*i + 0]);
-+        out[2*i + 0] = re;
-+        out[2*i + 1] = im;
++    (void) B;
++    for (i = 0; i < N/4; i++) {
++        model_forward(out + 2*i, out + N - 2*i, buf + 2*i, buf + N - 2*i, A + 2*i, N);
      }
++    out[N/2 + 0] =  buf[N/2 + 0];
++    out[N/2 + 1] = -buf[N/2 + 1];
  #endif
-
-@@ -720,12 +781,18 @@
+ 
+-    out[N + 0] = buf[0] - buf[1];
+     out[N + 1] = 0.0f;
+ }
+ 
+@@ -889,14 +1013,12 @@
+         }
      }
  #else
-     for (i = 0; i < N/2; i++) {
+-    for (i = 0; i < N/2; i++) {
 -        buf[2*i + 0] =
 -            in[    2*i + 0] * A[2*i + 0] + in[    2*i + 1] * A[2*i + 1] +
 -            in[N - 2*i + 0] * B[2*i + 0] - in[N - 2*i + 1] * B[2*i + 1];
 -        buf[2*i + 1] =
 -            in[    2*i + 1] * A[2*i + 0] - in[    2*i + 0] * A[2*i + 1] -
 -            in[N - 2*i + 0] * B[2*i + 1] - in[N - 2*i + 1] * B[2*i + 0];
-+        float re, im;
-+
-+        re = model_first(in[2*i + 0], A[2*i + 0]);
-+        re = model_next(re, in[2*i + 1], A[2*i + 1]);
-+        re = model_next(re, in[N - 2*i + 0], B[2*i + 0]);
-+        re = model_next(re, -in[N - 2*i + 1], B[2*i + 1]);
-+        im = model_first(in[2*i + 1], A[2*i + 0]);
-+        im = model_next(im, -in[2*i + 0], A[2*i + 1]);
-+        im = model_next(im, -in[N - 2*i + 0], B[2*i + 1]);
-+        im = model_next(im, -in[N - 2*i + 1], B[2*i + 0]);
-+        buf[2*i + 0] = re;
-+        buf[2*i + 1] = im;
++    (void) B;
++    for (i = 0; i < N/4; i++) {
++        model_inverse(buf + 2*i, buf + N - 2*i, in + 2*i, in + N - 2*i, A + 2*i, N);
      }
++    buf[N/2 + 0] = model_mul( 2.0f, in[N/2 + 0]);
++    buf[N/2 + 1] = model_mul(-2.0f, in[N/2 + 1]);
  #endif
-
+ 
+     p->plans[0]->transform(p->plans[0], buf, output);
+@@ -962,6 +1084,7 @@
+ #else
+     ffts_generate_table_1d_real_32f(p, sign, 0);
+ #endif
++    model_table(p, sign);
+ #endif
+ 
+     return p;
