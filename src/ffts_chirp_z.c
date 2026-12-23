@@ -112,8 +112,11 @@ ffts_chirp_z_init(size_t N, int sign)
         goto cleanup;
 
     p->buf = tmp = (float*) ffts_aligned_malloc(2 * 2 * M * sizeof(float));
+    if (!p->buf)
+        goto cleanup;
 
-    ffts_generate_chirp_32f((ffts_cpx_32f*) A, N);
+    if (ffts_generate_chirp_32f((ffts_cpx_32f*) A, N))
+        goto cleanup;
 
     /* scale with reciprocal of length */
     reciprocal_M = 1.0f / M;

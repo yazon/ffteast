@@ -228,7 +228,7 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
     V4SF MULI_SIGN;
     size_t n_luts;
     ffts_cpx_32f *w;
-    ffts_cpx_32f *tmp;
+    ffts_cpx_32f *tmp = NULL;
     size_t i, j, m, n;
     int stride;
 
@@ -274,8 +274,9 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
     /* calculate factors */
     m = leaf_N << (n_luts - 2);
     tmp = ffts_aligned_malloc(m * sizeof(ffts_cpx_32f));
-
-    ffts_generate_cosine_sine_pow2_32f(tmp, m);
+    if (!tmp || ffts_generate_cosine_sine_pow2_32f(tmp, m)) {
+        goto cleanup;
+    }
 
     /* generate lookup tables */
     stride = 1 << (n_luts - 1);
@@ -286,6 +287,10 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
             ffts_cpx_32f *w0 = ffts_aligned_malloc(n/4 * sizeof(ffts_cpx_32f));
             float *fw0 = (float*) w0;
             float *fw = (float*) w;
+
+            if (!w0) {
+                goto cleanup;
+            }
 
             for (j = 0; j < n/4; j++) {
                 w0[j][0] = tmp[j * stride][0];
@@ -331,6 +336,13 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
             float *fw2 = (float*) w2;
 
             float *fw = (float *)w;
+
+            if (!w0 || !w1 || !w2) {
+                ffts_aligned_free(w2);
+                ffts_aligned_free(w1);
+                ffts_aligned_free(w0);
+                goto cleanup;
+            }
 
             for (j = 0; j < n/8; j++) {
                 w0[j][0] = tmp[2 * j * stride][0];
@@ -428,6 +440,8 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
     return 0;
 
 cleanup:
+    /* ffts_free_1d frees the tables of the plan */
+    ffts_aligned_free(tmp);
     return -1;
 }
 
