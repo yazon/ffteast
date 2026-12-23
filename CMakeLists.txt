@@ -591,6 +591,7 @@ if(ENABLE_SHARED)
     OUTPUT_NAME ffts
     VERSION ${FFTS_MAJOR}.${FFTS_MINOR}.${FFTS_MICRO}
   )
+  target_include_directories(ffts_shared INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 
   install( TARGETS ffts_shared DESTINATION ${LIB_INSTALL_DIR} )
 endif(ENABLE_SHARED)
@@ -606,26 +607,31 @@ if(ENABLE_STATIC)
     set_target_properties(ffts_static PROPERTIES OUTPUT_NAME ffts)
   endif(UNIX)
 
+  # what a target of a parent project needs that links with ffts_static
+  target_include_directories(ffts_static INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+  target_link_libraries(ffts_static ${FFTS_EXTRA_LIBRARIES})
+
   install( TARGETS ffts_static DESTINATION ${LIB_INSTALL_DIR} )
 endif(ENABLE_STATIC)
 
-if(ENABLE_STATIC OR ENABLE_SHARED)
+# link with static library by default
+if(ENABLE_STATIC)
+  add_library(ffts ALIAS ffts_static)
+elseif(ENABLE_SHARED)
+  add_library(ffts ALIAS ffts_shared)
+endif(ENABLE_STATIC)
+
+# the test program, not in a parent project that uses add_subdirectory
+if((ENABLE_STATIC OR ENABLE_SHARED) AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_executable(ffts_test
     tests/test.c
   )
-
-  # link with static library by default
-  if(ENABLE_STATIC)
-    add_library(ffts ALIAS ffts_static)
-  else()
-    add_library(ffts ALIAS ffts_shared)
-  endif(ENABLE_STATIC)
 
   target_link_libraries(ffts_test
     ffts
     ${FFTS_EXTRA_LIBRARIES}
   )
-endif(ENABLE_STATIC OR ENABLE_SHARED)
+endif((ENABLE_STATIC OR ENABLE_SHARED) AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 
 if(ENABLE_JNI)
   if(NOT ENABLE_STATIC OR NOT UNIX OR APPLE)

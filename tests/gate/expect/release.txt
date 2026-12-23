@@ -291,6 +291,7 @@ J.javac         1     class file of the Java class, compiled for Java 8 without 
 J.contract      1628  checks of java/test/FFTSTest.java on the JVM with -Xcheck:jni
 J.faults        1741  the same with every allocation of the library and of the JNI layer failing in turn
 J.android       3     Android ABIs whose libffts_jni.so exports the same methods and needs the C and math libraries only
+J.subproject    4     builds (this host and the three Android ABIs) of a project that takes the library with add_subdirectory
 J.control       3     planted defects of the JNI layer, each refused by the test
 
 S8.refdrift     1     reference hash file with one changed byte: exit 3

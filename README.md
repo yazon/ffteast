@@ -58,7 +58,13 @@ Android, with NDK r30 in `$ANDROID_NDK_ROOT`, API level 21 or later:
         -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21
     cmake --build build
 
-For 32-bit ARM devices use `-DANDROID_ABI=armeabi-v7a`.
+The other ABIs are `armeabi-v7a`, for 32-bit ARM devices, and `x86_64`, for emulators.
+
+In the CMake project of a program or of an Android application (AGP `externalNativeBuild`), for every ABI:
+
+    set(ENABLE_JNI ON)                                 # only for the Java class
+    add_subdirectory(ffteast)
+    target_link_libraries(program PRIVATE ffts_static) # only for C code that calls the library
 
 BTI and PAC branch protection on AArch64: add `-DCMAKE_C_FLAGS=-mbranch-protection=standard` to the configure. CMake
 copies the option to the assembler flags. The kernels then start with BTI landing pads, and every object of the
@@ -85,7 +91,9 @@ Java
 
 The class `nz.ac.waikato.ffts.FFTS` in `java/src` calls the library through JNI, on Android and on a Linux JVM (Java 8 or
 later). Configure with `-DENABLE_JNI=ON`, which builds `libffts_jni.so` with the library inside, and add `java/src` to the
-Java sources of the program.
+Java sources of the program. In an Android application the class needs a keep rule if the code is shrunk with R8:
+
+    -keep class nz.ac.waikato.ffts.FFTS { native <methods>; }
 
     try (FFTS plan = FFTS.complex(FFTS.FORWARD, N)) {
         plan.execute(in, out);                         // two float arrays of 2 * N elements

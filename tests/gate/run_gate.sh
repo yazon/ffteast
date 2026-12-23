@@ -235,7 +235,7 @@
 #       double-precision DFT, every documented exception, offsets, direct buffers, threads and closed plans; the same
 #       with every allocation of the library and of the JNI layer failing in turn (java/test/alloc_hooks.c). The
 #       libraries of the three Android ABIs export the same methods, need only the C and math libraries, and have
-#       segments aligned to 16 KiB on the 64-bit ABIs. Controls: three planted defects, each refused by the test
+#       segments aligned to 16 KiB on the 64-bit ABIs. A project with add_subdirectory builds them too. Controls: three planted defects, each refused by the test
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
 #       numeric error, three defects of the plan code (MEM_PLANTS, for the sanitizer build of S6), changes outside the
@@ -3535,6 +3535,15 @@ overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|    
     done <<< "$J_PLANTS"
     jni_build() { JAVA_HOME=$JDK build "$1" "$2" -DENABLE_JNI=ON -DENABLE_SHARED=OFF "${@:3}"; }
     J_ABIS="arm64-v8a armeabi-v7a x86_64"
+    # a project that takes the library with add_subdirectory, as an application does: a shared library that calls it
+    mkdir -p "$J/parent"
+    printf '%s\n' 'cmake_minimum_required(VERSION 3.22)' 'project(parent C)' 'set(ENABLE_JNI ON)' "add_subdirectory(\"$WORK/src/b\" ffteast)" \
+        'add_library(parent SHARED parent.c)' 'target_link_libraries(parent PRIVATE ffts_static)' > "$J/parent/CMakeLists.txt"
+    printf '%s\n' '#include <ffts.h>' 'int parent(void) { ffts_plan_t *p = ffts_init_1d(1024, FFTS_FORWARD); ffts_free(p); return p != 0; }' > "$J/parent/parent.c"
+    JAVA_HOME=$JDK build sub_host "$J/parent" &
+    for a in $J_ABIS; do
+        build "sub_$a" "$J/parent" -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$a" -DANDROID_PLATFORM=android-21 &
+    done
     jni_build jni "$WORK/src/b" &
     for a in $J_ABIS; do
         jni_build "jni_$a" "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$a" -DANDROID_PLATFORM=android-21 &
@@ -3589,6 +3598,16 @@ overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|    
         d="$d; $a: $(wc -l < "$J/dyn.$a.txt") methods, needs $need, segments aligned to $al"
     done
     verdict J.android "$n" "$st" "libffts_jni.so of the Android ABIs at API 21: the same methods and nothing else, no text relocation, no run-time code, no warning in java/jni${d}"
+    st=0; n=0; d=""
+    for a in host $J_ABIS; do
+        ok=1; built "sub_$a" || ok=0
+        dynsym_funcs "$WORK/b/sub_$a/ffteast/libffts_jni.so" | cmp -s "$J/methods.txt" - || ok=0
+        dynsym_funcs "$WORK/b/sub_$a/libparent.so" | grep -qx parent || ok=0
+        [ ! -e "$WORK/b/sub_$a/ffteast/ffts_test" ] || ok=0
+        if [ $ok = 1 ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $a: exit $(cat "$WORK/log/sub_$a.rc" 2> /dev/null)"
+    done
+    verdict J.subproject "$n" "$st" "a project with add_subdirectory and no other setting than ENABLE_JNI builds libffts_jni.so and a library that links with ffts_static, and not the test program${d}"
     st=0; n=0; d=""
     [ "$PLANT_J" = 111 ] || { st=1; d="; replaced lines $PLANT_J, not 111"; }
     for r in "offset:offsets: element" "overlap:overlap: null, not IllegalArgumentException" "lost:a block left"; do

@@ -585,7 +585,8 @@ the host with `-Xcheck:jni`: complex and real transforms of one and more dimensi
 exception that the class documents, offsets, direct buffers, threads that share a plan, and a plan closed while it runs
 (`J.contract`). It runs again with `java/test/alloc_hooks.c` in the library, which lets every allocation of the library
 and of the JNI layer fail in turn: each must give an `OutOfMemoryError` and leave no block (`J.faults`). The libraries of
-the three Android ABIs are built and inspected, not run (`J.android`). `J.control` plants three defects.
+the three Android ABIs are built and inspected, not run (`J.android`). A small project takes the library with
+`add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants three defects.
 
 The x86_64 Android build is for emulators. Its static programs run on the gate's host (`S7.x64.*`): complex results equal
 the ARM32 references, the others are compared with a DFT. `R.x86s` compares x86-64 with static code with `b22d839`, which
