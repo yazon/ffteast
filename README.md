@@ -140,8 +140,6 @@ Notes
 
 Known bugs, inherited from FFTS:
 
-* Real 2-D transforms crash in the default x86-64 build. Complex 2-D transforms crash in x86-64 builds when both sizes
-  are at least 8 and one of them is odd.
 * `sign` must be exactly `FFTS_FORWARD` or `FFTS_BACKWARD`; another value makes `ffts_execute` crash for complex 1-D
   N = 4 or 8.
 * On 64-bit targets, complex sizes that are not a power of two must not exceed 2^29.
