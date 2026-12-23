@@ -109,7 +109,7 @@ check_expect() {
 # and the build-system deletions of the cleanup (src/Makefile.am, src/Makefile.in, src/arch/**/Makefile.am).
 # Everything else (in particular src/macros*.h, src/patterns.h, src/neon.s, src/neon_static.s, src/vfp.s,
 # src/codegen*, include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
-ALLOWED_MODIFY="src/ffts.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_real.c src/ffts_real_nd.c src/neon.h src/ffts_trig.c tests/test.c"
+ALLOWED_MODIFY="src/ffts.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_nd.c src/ffts_real.c src/ffts_real_nd.c src/neon.h src/ffts_trig.c tests/test.c"
 ALLOWED_ADD="src/ffts_asm_offsets.h src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
 allowed_diff() {
     awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" '
