@@ -19,7 +19,6 @@
  * the program reaches it, so the caller judges the flags.
  *
  * Options:
- *   -1   execute the 1-D plans only (x86-64 builds, whose real 2-D transforms crash)
  *   -c   control for a library without the checks: no plan is executed or freed (ffts_free frees parts of some plans
  *        of rank 3 twice) and the odd sizes, whose construction writes outside its tables, are left out
  *   -p   control of the comparison: the first output word of every executed plan becomes a NaN
@@ -34,7 +33,7 @@
 #define MAXROW 1024
 #define MAXROWS 64
 
-static int only_1d, control, plant;
+static int control, plant;
 static long lines, flagged;
 
 static int pow2(size_t n) { return n >= 4 && !(n & (n - 1)); }
@@ -124,7 +123,7 @@ static void one(const char *ctor, int rank, size_t *Ns, int sign)
                                                            : ffts_init_2d_real(Ns[0], Ns[1], sign);
     if (!!p != want) strcat(flags, "X");
     if (p && want && !control) {
-        if (n2 <= MAXROW && n1 <= MAXROWS && !(only_1d && rank == 2)) {
+        if (n2 <= MAXROW && n1 <= MAXROWS) {
             res = right(p, n1, n2, sign) ? "ok" : "bad";
             if (res[0] == 'b') strcat(flags, "D");
         }
@@ -146,10 +145,9 @@ int main(int argc, char **argv)
     int a, s, r;
 
     for (a = 1; a < argc; a++) {
-        if (!strcmp(argv[a], "-1")) only_1d = 1;
-        else if (!strcmp(argv[a], "-c")) control = 1;
+        if (!strcmp(argv[a], "-c")) control = 1;
         else if (!strcmp(argv[a], "-p")) plant = 1;
-        else { fprintf(stderr, "usage: plan_args [-1] [-c] [-p]\n"); return 2; }
+        else { fprintf(stderr, "usage: plan_args [-c] [-p]\n"); return 2; }
     }
     for (s = -1; s <= 1; s += 2) {
         for (i = 0; i <= 70; i++) { Ns[0] = i; one("1d_real", 1, Ns, s); }

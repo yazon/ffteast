@@ -122,19 +122,11 @@ ffts_transpose_a64(const uint64_t *in, uint64_t *out, int w, int h)
 }
 #endif
 
-void
-ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
+#if !defined(HAVE_NEON) && defined(HAVE_SSE2)
+/* moves blocks of 8 x 8 only: w and h must be multiples of 8. The buffers need no alignment. */
+static void
+ffts_transpose_sse2(uint64_t *in, uint64_t *out, int w, int h)
 {
-#if defined(HAVE_NEON) && defined(__arm__)
-    /* neon_transpose8 moves blocks of 8 x 8 only; the code at the end takes the other shapes */
-    if (!(w % 8) && !(h % 8)) {
-        neon_transpose8(in, out, w, h);
-        return;
-    }
-#endif
-#if defined(HAVE_NEON) && defined(__aarch64__)
-    ffts_transpose_a64(in, out, w, h);
-#elif HAVE_SSE2
     uint64_t FFTS_ALIGN(64) tmp[TSIZE*TSIZE];
     int tx, ty;
     /* int x; */
@@ -152,14 +144,14 @@ ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
                 /* for (x=0;x<TSIZE;x+=2) {
                    op[x*TSIZE] = ip[x];
                 */
-                __m128d q0 = _mm_load_pd((double*)(ip0 + 0*w));
-                __m128d q1 = _mm_load_pd((double*)(ip0 + 1*w));
-                __m128d q2 = _mm_load_pd((double*)(ip0 + 2*w));
-                __m128d q3 = _mm_load_pd((double*)(ip0 + 3*w));
-                __m128d q4 = _mm_load_pd((double*)(ip0 + 4*w));
-                __m128d q5 = _mm_load_pd((double*)(ip0 + 5*w));
-                __m128d q6 = _mm_load_pd((double*)(ip0 + 6*w));
-                __m128d q7 = _mm_load_pd((double*)(ip0 + 7*w));
+                __m128d q0 = _mm_loadu_pd((double*)(ip0 + 0*w));
+                __m128d q1 = _mm_loadu_pd((double*)(ip0 + 1*w));
+                __m128d q2 = _mm_loadu_pd((double*)(ip0 + 2*w));
+                __m128d q3 = _mm_loadu_pd((double*)(ip0 + 3*w));
+                __m128d q4 = _mm_loadu_pd((double*)(ip0 + 4*w));
+                __m128d q5 = _mm_loadu_pd((double*)(ip0 + 5*w));
+                __m128d q6 = _mm_loadu_pd((double*)(ip0 + 6*w));
+                __m128d q7 = _mm_loadu_pd((double*)(ip0 + 7*w));
 
                 __m128d t0 = _mm_shuffle_pd(q0, q1, _MM_SHUFFLE2(0, 0));
                 __m128d t1 = _mm_shuffle_pd(q0, q1, _MM_SHUFFLE2(1, 1));
@@ -198,30 +190,36 @@ ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
                 __m128d q2 = _mm_load_pd((double*)(ip0 + 4));
                 __m128d q3 = _mm_load_pd((double*)(ip0 + 6));
 
-                _mm_store_pd((double*)(op0 + 0), q0);
-                _mm_store_pd((double*)(op0 + 2), q1);
-                _mm_store_pd((double*)(op0 + 4), q2);
-                _mm_store_pd((double*)(op0 + 6), q3);
+                _mm_storeu_pd((double*)(op0 + 0), q0);
+                _mm_storeu_pd((double*)(op0 + 2), q1);
+                _mm_storeu_pd((double*)(op0 + 4), q2);
+                _mm_storeu_pd((double*)(op0 + 6), q3);
 
                 op0 += h;
                 ip0 += TSIZE;
             }
         }
     }
-    /*
-    size_t i,j;
-    for(i=0;i<w;i+=2) {
-    for(j=0;j<h;j+=2) {
-    //		out[i*h + j] = in[j*w + i];
-    __m128d q0 = _mm_load_pd((double *)(in + j*w + i));
-    __m128d q1 = _mm_load_pd((double *)(in + j*w + i + w));
-    __m128d t0 = _mm_shuffle_pd(q0, q1, _MM_SHUFFLE2(0, 0));
-    __m128d t1 = _mm_shuffle_pd(q0, q1, _MM_SHUFFLE2(1, 1));
-    _mm_store_pd((double *)(out + i*h + j), t0);
-    _mm_store_pd((double *)(out + i*h + j + h), t1);
+}
+#endif
+
+void
+ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
+{
+#if defined(HAVE_NEON) && defined(__arm__)
+    /* the SIMD code moves blocks of 8 x 8 only; the code at the end takes the other shapes */
+    if (!(w % 8) && !(h % 8)) {
+        neon_transpose8(in, out, w, h);
+        return;
     }
+#elif !defined(HAVE_NEON) && defined(HAVE_SSE2)
+    if (!(w % TSIZE) && !(h % TSIZE)) {
+        ffts_transpose_sse2(in, out, w, h);
+        return;
     }
-    */
+#endif
+#if defined(HAVE_NEON) && defined(__aarch64__)
+    ffts_transpose_a64(in, out, w, h);
 #else
     const int bw = 1;
     const int bh = 8;

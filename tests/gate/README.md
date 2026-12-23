@@ -559,20 +559,29 @@ from base and fail the definition check. The shipped sources have no plant switc
 and rank in both directions. A plan must exist exactly for a 1-D power of two N ≥ 4 and for rank 2 with N1 ≥ 2 of any
 size and a power of two N2 ≥ 4; every other call must return NULL. Each plan of up to 64 × 1024 points runs once and is
 compared with a double-precision DFT. It runs on the library under test and the generic C build (`S6.plans`), on the
-NDK build at API 37 (`S7.plans`), on the ARM32 builds (`R.plans`, `S7.v7a.plans`) and on the x86-64 build (`R.plans`),
-whose real 2-D plans are made but not executed, because upstream's SSE code crashes there. The control `S8.plans` runs
-the calls with even sizes on `b22d839`, which has no checks, and executes nothing: it must see each plan that `b22d839`
-makes for a size or rank it computes wrongly. The control `S8.plans_nan` puts a NaN into the output of every executed
-plan: each must fail the comparison.
+NDK build at API 37 (`S7.plans`), on the ARM32 builds (`R.plans`, `S7.v7a.plans`) and on the x86-64 builds (`R.plans`,
+`S7.x64.plans`). The control `S8.plans` runs the calls with even sizes on `b22d839`, which has no checks, and executes
+nothing: it must see each plan that `b22d839` makes for a size or rank it computes wrongly. The control `S8.plans_nan`
+puts a NaN into the output of every executed plan: each must fail the comparison.
+
+`e2e/c2d_dft.c` compares complex 2-D transforms of every shape from 2 × 2 to 24 × 24 with a double-precision DFT. The
+SIMD transposes of ARM32 and x86-64 move whole blocks of 8 × 8, and the shapes of the end-to-end harness are multiples of
+8, so it alone sees a shape for which the portable transpose was not taken. It runs on the library under test and the
+generic C build (`S6.c2d`), on ARM32 and x86-64 (`R.c2d`) and on the x86_64 Android build (`S7.x64.c2d`). The control
+`S8.x86_transpose` removes the condition on x86-64: exactly the shapes with a size that is not a multiple of 8 fail.
+
+The x86_64 Android build is for emulators. Its static programs run on the gate's host (`S7.x64.*`): complex results equal
+the ARM32 references, the others are compared with a DFT. `R.x86s` compares x86-64 with static code with `b22d839`, which
+generates its code at run time.
 
 `e2e/plan_mem.c` makes, runs and frees plans of every kind and of many sizes (`S6.mem`). It is linked against an x86-64
 build of the work tree with the address and leak sanitizers, so an access outside an object, a constant table included,
-and a block that `ffts_free` leaves are both reported. `e2e/portable.h` turns the SSE code of that build off, because
-its aligned loads stop on some buffers of the 2-D transforms; what remains is the C code that every target shares. The
-kernels and the AdvSIMD loops are not in this build: S3 and S4 run them between inaccessible pages, and AB the loops.
-The program also checks that a complex size of 1 has no plan. S7 runs it without sanitizers on the 32-bit ARM Android
-builds. The control `S8.mem` plants three defects, one each in `ffts_real_nd.c`, `ffts_trig.c` and `ffts_nd.c`: a lost
-plan, a read past the end of a table, and a plan with a missing part.
+and a block that `ffts_free` leaves are both reported. `e2e/portable.h` turns the SSE code of that build off; what
+remains is the C code that every target shares. `S6.mem_sse` is the same with the SSE code. The ARM kernels and the
+AdvSIMD loops are not in this build: S3 and S4 run them between inaccessible pages, and AB the loops. The program also
+checks that a complex size of 1 has no plan. S7 runs it without sanitizers on the 32-bit ARM Android builds. The control
+`S8.mem` plants three defects, one each in `ffts_real_nd.c`, `ffts_trig.c` and `ffts_nd.c`: a lost plan, a read past the
+end of a table, and a plan with a missing part.
 
 ## Stage H and the deny-list
 

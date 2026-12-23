@@ -20,7 +20,7 @@
  *     c1d        complex 1-D, N = 2^5 ... 2^20           c1d_small  complex 1-D, N = 2, 4, 8, 16
  *     bluestein  complex 1-D, 20 sizes 3 ... 10007        c2d        complex 2-D, 14 shapes
  *     c3d        complex 3-D, 4 shapes                    r1d        real 1-D, N = 2^3 ... 2^20
- *     r2d        real 2-D, 6 shapes (faults on x86, and on ARM32 in b22d839: not run there)
+ *     r2d        real 2-D, 6 shapes (faults in b22d839 on x86 and on ARM32: not run there)
  *     c1d_ip     complex 1-D in place, N = 2^5 ... 2^12, patterns 0-2 only (unsupported upstream: wrong results)
  *     c1d_small_ip, bluestein_ip, r1d_ip, c2d_ip
  *                in place (ffts_execute(p, buf, buf)) with the shapes, patterns and inputs of c1d_small, bluestein,

@@ -119,8 +119,8 @@ Notes
 -----
 
 * Buffers aligned to 16 bytes are recommended. The AArch64 code and the 32-bit ARM static NEON code give the same results
-  for any 4-byte alignment. The 32-bit ARM NEON code generated at run time (not on Android) can fault on a buffer that is
-  not aligned to 16 bytes.
+  for any 4-byte alignment. The x86 SSE code and the 32-bit ARM NEON code generated at run time (not on Android) can fault
+  on a buffer that is not aligned to 16 bytes.
 * In place, `ffts_execute(p, buf, buf)` gives the out-of-place result for complex 1-D, real 1-D (`buf` holds N + 2
   floats) and complex 2-D transforms, except complex 1-D of a power-of-two N ≥ 32, which gives wrong results. Other
   transforms are not tested in place.
@@ -140,8 +140,6 @@ Notes
 
 Known bugs, inherited from FFTS:
 
-* Real 2-D transforms crash in the default x86-64 build. Complex 2-D transforms crash in x86-64 builds when both sizes
-  are at least 8 and one of them is odd.
 * `sign` must be exactly `FFTS_FORWARD` or `FFTS_BACKWARD`; another value makes `ffts_execute` crash for complex 1-D
   N = 4 or 8.
 * On 64-bit targets, complex sizes that are not a power of two must not exceed 2^29.

@@ -146,7 +146,9 @@
 #       library under test and the generic C build. e2e/symmetry.c: seven exact identities of the transform hold in
 #       plain, and the six that the fused form keeps in the library under test. e2e/plan_mem.c on an x86-64 build of the
 #       portable C with the address and leak sanitizers (e2e/portable.h): plans of every kind are made, run and freed
-#       without an access outside an object and without a lost block, and a complex size of 1 is refused
+#       without an access outside an object and without a lost block, and a complex size of 1 is refused; the same on
+#       the static SSE code. e2e/c2d_dft.c: complex 2-D transforms of every shape up to 24 x 24 equal a DFT, in the library
+#       under test and the generic C build
 #   S7 Android: the work tree configured with the NDK r30 toolchain file and the shared library on (arm64-v8a; API 37,
 #       full tier also API 21), with -DENABLE_NEON=OFF (generic C) and with default options (NEON, the S1 kernels):
 #       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning. Full
@@ -215,8 +217,9 @@
 #       real 2-D equals e3 (and real 1-D a32n) in a config A build whose real loops are the C ones; config A gives the
 #       same output with the buffers 4 and 8 bytes after a 64-byte boundary (quick tier: the short kinds); generic C
 #       (the toolchain file and no run-time code) equals a32, a32n and e3 in every kind; every transpose of
-#       ab/ab_loops.c equals its definition in both, and e2e/plan_args.c finds every plan right in both (on x86-64 its
-#       1-D plans). The twiddle-table layout of 9 preprocessor configurations (ARM32 with NEON or VFP, static and
+#       ab/ab_loops.c equals its definition in both, and e2e/plan_args.c finds every plan right in both. x86-64 with static code
+#       equals b22d839's run-time code; e2e/plan_args.c, real 2-D included, and e2e/c2d_dft.c hold on x86-64 with run-time
+#       and with static code, and the latter on both ARM32 builds. The twiddle-table layout of 9 preprocessor configurations (ARM32 with NEON or VFP, static and
 #       run-time code, or neither, AArch64 with NEON or not, x86-64 with SSE or not): the FFTS_LUT_LAYOUT_* macro of
 #       src/ffts_internal.h (-E -dM) and the layout the three layout sites of src/ffts.c select (-fdirectives-only)
 #       equal their pins, and the sites of b22d839 select the pinned upstream layout (unchanged except AArch64 with
@@ -470,7 +473,8 @@ fi
 export PID32
 
 KIND8="c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip"
-KIND7="c1d c1d_small bluestein c2d c3d r1d c1d_ip"         # r2d faults on x86-64, and on ARM32 in b22d839
+KIND7="c1d c1d_small bluestein c2d c3d r1d c1d_ip"         # r2d faults in b22d839 on x86-64 and on ARM32
+KIND_OOPC="c1d c1d_small bluestein c2d c3d"                # the complex kinds out of place
 KIND_OOP="c1d c1d_small bluestein c2d c3d r1d r2d"          # the out-of-place kinds
 IPKIND="c1d_small_ip bluestein_ip r1d_ip c2d_ip"
 IPPAIR="c1d_small=c1d_small_ip bluestein=bluestein_ip r1d=r1d_ip c2d=c2d_ip"
@@ -503,6 +507,7 @@ height|    if (!(h % 8)) {'
 # changes; overread: the real table generator reads past the end of its table; nullplan: the complex constructor returns
 # a plan although the plan of one dimension is missing
 MEM_FLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer -include $HERE/e2e/portable.h"
+MEM_FLAGS_SSE=${MEM_FLAGS%% -include*}
 MEM_PLANTS='leak|ffts_real_nd.c|                if (p->plans[i] == p->plans[j]) {|                if (p->Ns[i] == p->Ns[j]) {
 overread|ffts_trig.c|    for (i = 0; i < log_2 - 1; i++) {|    for (i = 0; i <= log_2; i++) {
 nullplan|ffts_nd.c|            if (!p->plans[i]) {|            if (!p->plans) {'
@@ -1132,13 +1137,17 @@ if on S8; then
     # full tier, its floating-point policy for AArch64 only
     cp -a "$WORK/src/b" "$WORK/src/ndyn"
     PLANT_NDYN=$(layout_mutate "$WORK/src/b/CMakeLists.txt" "$WORK/src/ndyn/CMakeLists.txt" \
-        'if(FFTS_TARGET_ANDROID_ARM32)' 'if(FALSE AND FFTS_TARGET_ANDROID_ARM32)')
+        'if(ANDROID)' 'if(FALSE AND ANDROID)')
     if [ "$FULL" = 1 ]; then
         cp -a "$WORK/src/b" "$WORK/src/nfp"
         PLANT_NFP=$(layout_mutate "$WORK/src/b/CMakeLists.txt" "$WORK/src/nfp/CMakeLists.txt" \
-            'if((FFTS_TARGET_AARCH64 OR FFTS_TARGET_ANDROID_ARM32) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")' \
+            'if((FFTS_TARGET_AARCH64 OR ANDROID) AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")' \
             'if(FFTS_TARGET_AARCH64 AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")')
     fi
+    # x86t: the SSE transpose, which moves whole blocks of 8 x 8, for every shape
+    cp -a "$WORK/src/b" "$WORK/src/x86t"
+    PLANT_X86T=$(LC_ALL=C layout_mutate "$WORK/src/b/src/ffts_transpose.c" "$WORK/src/x86t/src/ffts_transpose.c" \
+        '    if (!(w % TSIZE) && !(h % TSIZE)) {' '    if (w > 0 && h > 0) {')
     # the copies of the work tree for the controls of the sanitizer build
     PLANT_MEM=""
     while IFS='|' read -r p s f1 t1; do
@@ -1192,6 +1201,7 @@ LUT=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON "-DCMAKE_INSTALL_PREFIX=$
 GEN=(-DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON -DENABLE_NEON=OFF)
 CONTRACT=(-DCMAKE_TOOLCHAIN_FILE="$TC64")
 NDKA=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a)   # + -DANDROID_PLATFORM
+NDKX=(-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-21)
 NDKCC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
 NDK_APIS=37; [ "$FULL" = 0 ] || NDK_APIS="21 37"
 NDK32=("${NDKA[0]}" -DANDROID_ABI=armeabi-v7a)   # + -DANDROID_PLATFORM: 32-bit ARM Android
@@ -1255,10 +1265,14 @@ if on R || on S7; then build ra32 "$WORK/src/b" "${A32[@]}" & BUILDS+=(ra32); fi
 # R: also, for the default of ENABLE_NEON, the ARM32 default configure of the work tree (the toolchain file alone) and
 # its AArch64 configures as an Apple and as a Windows target
 if on R; then build ra32n "$WORK/src/a32r" "${A32[@]}" & build x86p "$WORK/src/p" & build x86b "$WORK/src/b" &
+              build x86s "$WORK/src/b" -DDISABLE_DYNAMIC_CODE=ON &
               build ra32g "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC32" -DDISABLE_DYNAMIC_CODE=ON &
               configure ra32d "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC32" &
               for s in mac win; do configure "ra64$s" "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$WORK/log/tc64_$s.cmake" & done
-              BUILDS+=(ra32n ra32g x86p x86b ra32d ra64mac ra64win); fi
+              BUILDS+=(ra32n ra32g x86p x86b x86s ra32d ra64mac ra64win); fi
+# x86-64 Android, for the emulator: the default configure at API 21
+if on S7; then build x64a "$WORK/src/b" "${NDKX[@]}" -DENABLE_SHARED=ON & BUILDS+=(x64a); fi
+if on S8; then build x86t "$WORK/src/x86t" -DDISABLE_DYNAMIC_CODE=ON & BUILDS+=(x86t); fi
 if on R && [ "$FULL" = 1 ]; then
     build ra32v4 "$WORK/src/b" "${A32V4[@]}" & build a32v4p "$WORK/src/p" "${A32V4[@]}" &
     build x86hb "$WORK/src/b" -DCMAKE_C_FLAGS=-march=haswell & build x86hp "$WORK/src/p" -DCMAKE_C_FLAGS=-march=haswell &
@@ -1312,7 +1326,8 @@ if on S6; then
     build nplain "$WORK/src/plain" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON "-DFFTS_A64_NEON_SOURCES=$NV_PLAIN" &
     build nmodel "$WORK/src/model" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON -DCMAKE_C_FLAGS=-DREF_FUSED "-DFFTS_A64_NEON_SOURCES=$NV_SCAF" &
     build mem_b "$WORK/src/b" -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=$MEM_FLAGS" &
-    BUILDS+=(nplain nmodel mem_b)
+    build mem_sse "$WORK/src/b" -DDISABLE_DYNAMIC_CODE=ON "-DCMAKE_C_FLAGS=$MEM_FLAGS_SSE" &
+    BUILDS+=(nplain nmodel mem_b mem_sse)
 fi
 if on S5; then build e3z "$WORK/src/e3z" "${E3[@]}" & BUILDS+=(e3z); fi
 if on S8; then
@@ -1604,10 +1619,27 @@ if on R; then
     for b in ra32 ra32g; do
         if built $b; then hl plans_$b "${CC32[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/$b/libffts.a" -lm -static || true; fi
     done
-    if built x86b; then hl plans_x86b "${CCX[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/x86b/libffts.a" -lm || true; fi
+    for b in x86b x86s; do
+        if built $b; then hl plans_$b "${CCX[@]}" -I"$WORK/src/b/include" "$PLANS" "$WORK/b/$b/libffts.a" -lm || true; fi
+    done
+fi
+# complex 2-D transforms of every small shape against a DFT (e2e/c2d_dft.c)
+C2D=$HERE/e2e/c2d_dft.c
+if on S6; then for b in lut gen; do if built $b; then hl c2d_$b "${CC64[@]}" -I"$WORK/src/b/include" "$C2D" "$WORK/b/$b/libffts.a" -lm -static || true; fi; done; fi
+if on R; then
+    for b in ra32 ra32g; do if built $b; then hl c2d_$b "${CC32[@]}" -I"$WORK/src/b/include" "$C2D" "$WORK/b/$b/libffts.a" -lm -static || true; fi; done
+    for b in x86b x86s; do if built $b; then hl c2d_$b "${CCX[@]}" -I"$WORK/src/b/include" "$C2D" "$WORK/b/$b/libffts.a" -lm || true; fi; done
+fi
+if on S8 && built x86t; then hl c2d_x86t "${CCX[@]}" -I"$WORK/src/b/include" "$C2D" "$WORK/b/x86t/libffts.a" -lm || true; fi
+# x86-64 Android: static programs of the NDK's clang, which run on this host
+if on S7 && built x64a; then
+    X64CC=("$NDKCC" --target=x86_64-linux-android21 -O2 -ffp-contract=off -static -I"$WORK/src/b/include")
+    hl x64a "${X64CC[@]}" "$HASH" "$WORK/b/x64a/libffts.a" -lm || true
+    hl plans_x64a "${X64CC[@]}" "$PLANS" "$WORK/b/x64a/libffts.a" -lm || true
+    hl c2d_x64a "${X64CC[@]}" "$C2D" "$WORK/b/x64a/libffts.a" -lm || true
 fi
 # the memory check of the plans (e2e/plan_mem.c) on the sanitizer builds: the work tree (S6) and the controls (S8)
-for p in b $(cut -d'|' -f1 <<< "$MEM_PLANTS"); do
+for p in b sse $(cut -d'|' -f1 <<< "$MEM_PLANTS"); do
     if built "mem_$p"; then hl "mem_$p" "${CCX[@]}" -g -fsanitize=address -I"$WORK/src/b/include" "$HERE/e2e/plan_mem.c" "$WORK/b/mem_$p/libffts.a" -lm || true; fi
 done
 if on S8; then hl plans_e3 "${CC64[@]}" -I"$WORK/src/p/include" "$PLANS" "$WORK/b/e3/libffts.a" -lm -static || true; fi
@@ -1710,7 +1742,7 @@ if on S8; then
 fi
 if on R; then
     if built x86p; then hl x86p "${CCX[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/x86p/libffts.a" -lm || die "cannot link the pristine x86-64 harness"; fi
-    if built x86b; then hl x86b "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/x86b/libffts.a" -lm || true; fi
+    for b in x86b x86s; do if built $b; then hl $b "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/$b/libffts.a" -lm || true; fi; done
 fi
 if on R && [ "$FULL" = 1 ]; then
     hl a32v4p "${CC32[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/a32v4p/libffts.a" -lm -static || die "cannot link the pristine ARM32 neon-vfpv4 harness"
@@ -1915,7 +1947,8 @@ fi
     if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; fi
     if on R; then
         for b in ra32 ra32g; do echo "X|plans_$b|q32|h/plans_$b|"; echo "X|tr_$b|q32|h/tr_$b|-f 0 tr"; done
-        echo "X|plans_x86b|native|h/plans_x86b|-1"
+        for b in x86b x86s; do echo "X|plans_$b|native|h/plans_$b|"; echo "X|c2d_$b|native|h/c2d_$b|"; done
+        for b in ra32 ra32g; do echo "X|c2d_$b|q32|h/c2d_$b|"; done
     fi
     if on S7; then
         for b in $V7B; do
@@ -1926,7 +1959,10 @@ fi
     if on S8; then while IFS='|' read -r p _; do echo "X|tr_a32_$p|q32|h/tr_a32_$p|-f 0 tr"; done <<< "$A32_TRANS"; fi
     if on S8; then echo "X|plans_e3|q64|h/plans_e3|-c"; echo "X|plans_nan|q64|h/plans_lut|-p"; fi
     # the memory check of the plans
-    if on S6; then echo "X|mem_b|native|h/mem_b|"; fi
+    if on S6; then echo "X|mem_b|native|h/mem_b|"; echo "X|mem_sse|native|h/mem_sse|"; echo "X|c2d_lut|q64|h/c2d_lut|"; echo "X|c2d_gen|q64|h/c2d_gen|"; fi
+    if on S7; then echo "X|plans_x64a|native|h/plans_x64a|"; echo "X|c2d_x64a|native|h/c2d_x64a|"; fi
+    if on S7; then for k in $KIND_OOPC; do echo "x64a|native|h/x64a||$k"; done; fi
+    if on S8; then echo "X|c2d_x86t|native|h/c2d_x86t|"; fi
     if on S8; then while IFS='|' read -r p _; do echo "X|mem_$p|native|h/mem_$p|"; done <<< "$MEM_PLANTS"; fi
     if on S7 && [ "$FULL" = 1 ]; then
         # the BTI programs: bti_ind under BTI enforcement and on the Armv8.0-A baseline, the negative control
@@ -2030,6 +2066,7 @@ fi
             case $k in r1d | r2d) echo "ra32n|q32|h/ra32n||$k" ;; esac
             case " $KIND_OOP c1d_small_ip bluestein_ip c2d_ip " in *" $k "*) echo "ra32g|q32|h/ra32g||$k" ;; esac
             case " $KIND7 " in *" $k "*) echo "x86p|native|h/x86p||$k"; echo "x86b|native|h/x86b||$k" ;; esac
+            case " $KIND7 r2d " in *" $k "*) echo "x86s|native|h/x86s||$k" ;; esac
         fi
         if on R && [ "$FULL" = 1 ]; then
             case " $KIND7 " in *" $k "*)
@@ -2844,6 +2881,13 @@ if on S6; then
     n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
     { [ "${n:-0}" -gt 0 ] && [ "$n" = "$(grep -c ' chk=' "$f.txt")" ] && [ ! -s "$f.err" ]; } || st=1
     verdict S6.mem "${n:--}" "$st" "e2e/plan_mem.c on the portable C of the work tree built for x86-64 with the address and leak sanitizers: calls with the right answer, their plans run and freed; $(grep -c ' got=null ' "$f.txt" 2> /dev/null || true) complex sizes of 1 refused; sanitizer: $(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed "s|$WORK|<work>|g" || echo 'nothing to report')"
+    f=$WORK/res/x/mem_sse
+    st=0; ab_done "$f.txt" plan_mem || st=1
+    n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
+    { [ "${n:-0}" -gt 0 ] && [ "$n" = "$(grep -c ' chk=' "$f.txt")" ] && [ ! -s "$f.err" ]; } || st=1
+    verdict S6.mem_sse "${n:--}" "$st" "the same with the static SSE code of x86-64; sanitizer: $(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed "s|$WORK|<work>|g" || echo 'nothing to report')"
+    st=0; r=$(c2d_eval lut gen) || st=1
+    verdict S6.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on the library under test (lut) and the generic C build (gen): complex 2-D transforms of the shapes 2...24 x 2...24 equal to a DFT: ${r#* }"
     info "S6 evaluation: $(since "$t")"
 fi
 
@@ -3101,6 +3145,25 @@ if on S7; then
         n=$((n + a)); d="$d; $b: $(tail -n 1 "$f.txt" 2> /dev/null)"
     done
     verdict S7.v7a.mem "$n" "$st" "e2e/plan_mem.c on the armeabi-v7a builds, odd 2-D sizes included: every plan runs and is freed${d}"
+    # x86-64 Android
+    st=0; built x64a || st=1
+    dynsym_funcs "$WORK/b/x64a/libffts.so" > "$WORK/s7/dyn.x64a.txt"
+    n=$(wc -l < "$WORK/s7/dyn.x64a.txt")
+    { [ "$na" = 8 ] && cmp -s "$WORK/s7/api.txt" "$WORK/s7/dyn.x64a.txt"; } || st=1
+    r=$(readelf --dyn-syms -W "$WORK/b/x64a/libffts.so" 2> /dev/null | grep -cE ' UND (mprotect|mmap)(@|$)' || true)
+    [ "$r" = 0 ] || st=1
+    verdict S7.x64.build "$n" "$st" "x86_64 Android, API 21, the default configure: libffts.so exports exactly the $na API functions of include/ffts.h ($n functions), and has no run-time code ($r import(s) of mprotect and mmap)"
+    # shellcheck disable=SC2086
+    hash_file x64a $KIND_OOPC; st=0
+    # shellcheck disable=SC2086
+    probs=$(runs_done x64a $KIND_OOPC) || { st=1; printf '%s\n' "$probs"; }
+    # shellcheck disable=SC2086
+    r=$(cmph "$WORK/ref/a32.txt" "$WORK/res/x64a.txt" $KIND_OOPC 2>&1) || st=1
+    verdict S7.x64.run "$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r")" "$st" "the harness against it, run on this host == a32, the complex kinds: $r"
+    st=0; r=$(plans_eval x64a) || st=1
+    verdict S7.x64.plans "${r%% *}" "$st" "e2e/plan_args.c on it, real 2-D transforms included: calls with the right answer: ${r#* }"
+    st=0; r=$(c2d_eval x64a) || st=1
+    verdict S7.x64.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on it: complex 2-D transforms equal to a DFT: ${r#* }"
     info "S7 evaluation: $(since "$t")"
 fi
 
@@ -3307,8 +3370,8 @@ if on R; then
     n=$(grep -c . <<< "$r" || true)
     lsq() { sed -nE "s/$1/\\1/p" <<< "$r" | tr '\n' ' ' | sed 's/ $//'; }
     verdict R.layout "$n" "$st" "twiddle-table layout of the $n preprocessor configurations (ARM32 NEON static and run-time code, VFP static and run-time code, none; AArch64 NEON, none; x86-64 SSE, none): macro $(lsq '.*: macro ([^,]*),.*'), ffts.c sites $(lsq '.*, ffts\.c sites ([^ ]*) .*'); b22d839 sites $(lsq '.*; b22d839 sites ([^;]*);.*'); $st configuration(s) off their pins"
-    hash_file ra32 $KIND7; hash_file x86p $KIND7; hash_file x86b $KIND7
-    st=0; probs=$( { runs_done ra32 $KIND7; runs_done x86p $KIND7; runs_done x86b $KIND7; } ) || st=1
+    hash_file ra32 $KIND7; hash_file x86p $KIND7; hash_file x86b $KIND7; hash_file x86s $KIND7
+    st=0; probs=$( { runs_done ra32 $KIND7; runs_done x86p $KIND7; runs_done x86b $KIND7; runs_done x86s $KIND7 r2d; } ) || st=1
     [ -z "$probs" ] || printf '%s\n' "$probs"
     gate_cmp R.a32 "ARM32 config A of the work tree == a32 (b22d839), every kind but real 2-D" "$WORK/ref/a32.txt" "$WORK/res/ra32.txt" $KIND7
     # a32_run <id> <description> <reference file> <test> <kind or ref=test...>: gate_cmp of the runs res/<test>.<kind>
@@ -3339,8 +3402,11 @@ if on R; then
     st=0; r=$(tr_ok ra32 ra32g) || st=1
     verdict R.a32_transpose "${r%% *}" "$st" "ab/ab_loops.c tr on ARM32 config A and generic C of the work tree: transposes w, h = 1...40 and 15 larger shapes, buffers next to a PROT_NONE page, 0, 4, 8 and 12 bytes after it or flush before it, equal to their definition: ${r#* }"
     gate_cmp R.x86 "x86-64 default configure of the work tree == b22d839 (+ the double_t fix), every kind but real 2-D" "$WORK/res/x86p.txt" "$WORK/res/x86b.txt" $KIND7
-    st=0; r=$(plans_eval ra32 ra32g x86b) || st=1
-    verdict R.plans "${r%% *}" "$st" "e2e/plan_args.c on the ARM32 config A, ARM32 generic C and x86-64 default builds of the work tree (x86-64: -1, only the 1-D plans run): calls with the right answer: ${r#* }"
+    gate_cmp R.x86s "x86-64 with static code of the work tree == b22d839 with run-time code, every kind but real 2-D and the unsupported c1d_ip" "$WORK/res/x86p.txt" "$WORK/res/x86s.txt" $KIND_OOPC r1d
+    st=0; r=$(c2d_eval ra32 ra32g x86b x86s) || st=1
+    verdict R.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on ARM32 config A, ARM32 generic C and x86-64 with run-time (x86b) and with static code (x86s): complex 2-D transforms of the shapes 2...24 x 2...24 equal to a DFT: ${r#* }"
+    st=0; r=$(plans_eval ra32 ra32g x86b x86s) || st=1
+    verdict R.plans "${r%% *}" "$st" "e2e/plan_args.c on the ARM32 config A, ARM32 generic C, x86-64 default and x86-64 static builds of the work tree: calls with the right answer: ${r#* }"
     # the default of ENABLE_NEON outside AArch64 Linux and Android stays OFF, as in b22d839: the ARM32 default configure
     # of the work tree (the toolchain file alone), its x86-64 default build, and its AArch64 configures as an Apple and
     # as a Windows target, where the AArch64 probe is true and only the exclusions keep the default OFF
@@ -3454,6 +3520,12 @@ if on S8; then
         d="$d; $p: exit $e, ${r:-nothing}"
     done <<< "$MEM_PLANTS"
     verdict S8.mem "$n" "$st" "e2e/plan_mem.c on three copies of the work tree with one defect of the plan code each (MEM_PLANTS), built as in S6.mem: each reported as what it is${d}"
+    # the SSE transpose for every shape: it leaves out the rows and columns behind the last whole block
+    f=$WORK/res/x/c2d_x86t.txt
+    st=0; ab_done "$f" c2d_dft || st=1
+    n=$(grep -c ' chk=[CD]$' "$f" 2> /dev/null || true)
+    { [ "$PLANT_X86T" = 1 ] && [ "${n:-0}" -gt 0 ] && [ "$(grep -cE '^2d (8|16|24)x(8|16|24) .* chk=-$' "$f")" = 18 ] && [ "$(grep -c ' chk=-$' "$f")" = 18 ]; } || st=1
+    verdict S8.x86_transpose "${n:--}" "$st" "x86-64 with the SSE transpose for every shape (the condition of ffts_transpose removed): e2e/c2d_dft.c flags $n transforms, every one with a size that is not a multiple of 8, and no other"
     # a planted numeric error (every output word x (1 + 2^-19) in the error check): every checked run over the bound
     hash_file plant_err c1d_small bluestein
     s1=0; r1=$(cmph --bound "$WORK/res/plant_err.txt" c1d_small bluestein 2>&1) || s1=$?
