@@ -77,6 +77,10 @@ option(ENABLE_STATIC
   "Enable building a static library." ON
 )
 
+option(ENABLE_JNI
+  "Enable building libffts_jni.so, the native side of the Java class in java/src (needs ENABLE_STATIC)." OFF
+)
+
 # AArch64 static NEON kernel sources (used with ENABLE_NEON on AArch64). Override only for test scaffolding.
 set(FFTS_A64_NEON_SOURCES
   src/neon64_static_e.S
@@ -570,9 +574,10 @@ else()
   )
 endif(DISABLE_DYNAMIC_CODE)
 
-if(GENERATE_POSITION_INDEPENDENT_CODE)
+# libffts_jni.so contains the static library
+if(GENERATE_POSITION_INDEPENDENT_CODE OR ENABLE_JNI)
   set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-endif(GENERATE_POSITION_INDEPENDENT_CODE)
+endif(GENERATE_POSITION_INDEPENDENT_CODE OR ENABLE_JNI)
 
 if(ENABLE_SHARED)
   add_library(ffts_shared SHARED
@@ -621,6 +626,35 @@ if(ENABLE_STATIC OR ENABLE_SHARED)
     ${FFTS_EXTRA_LIBRARIES}
   )
 endif(ENABLE_STATIC OR ENABLE_SHARED)
+
+if(ENABLE_JNI)
+  if(NOT ENABLE_STATIC OR NOT UNIX OR APPLE)
+    message(FATAL_ERROR "ENABLE_JNI needs ENABLE_STATIC and an ELF target (Linux, Android)")
+  endif()
+
+  add_library(ffts_jni SHARED java/jni/ffts_jni.c)
+  target_link_libraries(ffts_jni PRIVATE ffts_static ${FFTS_EXTRA_LIBRARIES})
+
+  if(NOT ANDROID)
+    # the NDK has jni.h, elsewhere it comes with a JDK (JAVA_HOME); only the two header directories are needed
+    find_package(JNI QUIET)
+    find_package(Threads REQUIRED)
+    if(NOT JAVA_INCLUDE_PATH OR NOT JAVA_INCLUDE_PATH2)
+      message(FATAL_ERROR "ENABLE_JNI needs the jni.h of a JDK: set JAVA_HOME")
+    endif()
+    target_include_directories(ffts_jni PRIVATE ${JAVA_INCLUDE_PATH} ${JAVA_INCLUDE_PATH2})
+    target_link_libraries(ffts_jni PRIVATE Threads::Threads)
+  endif(NOT ANDROID)
+
+  # exports the native methods only, and leaves no symbol unresolved
+  set(FFTS_JNI_MAP ${CMAKE_CURRENT_SOURCE_DIR}/java/jni/ffts_jni.map)
+  set_target_properties(ffts_jni PROPERTIES
+    LINK_FLAGS "-Wl,--no-undefined -Wl,--version-script=${FFTS_JNI_MAP}"
+    LINK_DEPENDS ${FFTS_JNI_MAP}
+  )
+
+  install( TARGETS ffts_jni DESTINATION ${LIB_INSTALL_DIR} )
+endif(ENABLE_JNI)
 
 # generate packageconfig file
 if(UNIX)
