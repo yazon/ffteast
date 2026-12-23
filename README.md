@@ -37,7 +37,7 @@ The install prefix is fixed at configure time; `cmake --install --prefix` does n
 
 Options, `-D<option>=ON` or `OFF`:
 
-    ENABLE_NEON                         NEON code. Default ON on AArch64 Linux and on Android, OFF elsewhere.
+    ENABLE_NEON                         NEON code. Default ON on AArch64 Linux and on ARM Android, OFF elsewhere.
     ENABLE_STATIC                       Build libffts.a. Default ON.
     ENABLE_SHARED                       Build libffts.so. Default OFF.
     GENERATE_POSITION_INDEPENDENT_CODE  Position-independent code. Default OFF.
