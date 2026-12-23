@@ -170,6 +170,11 @@ ffts_init_nd_real(int rank, size_t *Ns, int sign)
         return NULL;
     }
 
+    if (Ns[0] > FFTS_MAX_VOLUME / Ns[1]) {
+        LOG("FFT size is too large");
+        return NULL;
+    }
+
     p = (ffts_plan_t*) calloc(1, sizeof(*p));
     if (!p) {
         return NULL;

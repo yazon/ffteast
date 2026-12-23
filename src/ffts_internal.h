@@ -274,13 +274,21 @@ void ffts_aligned_free(void *p)
 #endif
 }
 
+/* The largest size of one dimension that is a power of two. The tables take 24 bytes per point: within this size no
+ * computation of an amount of memory wraps around. */
+#define FFTS_MAX_N ((size_t) 1 << (sizeof(size_t) > 4 ? 28 : 26))
+
+/* the largest product of the sizes of a multi-dimensional transform, for the same reason: its buffers take 20 bytes per
+ * point at most */
+#define FFTS_MAX_VOLUME ((size_t) -1 / 32)
+
 #if GCC_VERSION_AT_LEAST(3,3)
 #define ffts_ctzl __builtin_ctzl
 
 static FFTS_INLINE size_t
 ffts_next_power_of_2(size_t N)
 {
-    return 1 << (32 - __builtin_clzl(N));
+    return (size_t) 1 << (8 * sizeof(long) - __builtin_clzl(N));
 }
 #elif defined(_MSC_VER)
 #include <intrin.h>

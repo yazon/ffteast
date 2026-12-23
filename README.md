@@ -137,12 +137,11 @@ Notes
   `-ffast-math`, `-Ofast`, `-fno-signed-zeros`, `-funsafe-math-optimizations` or `-ffp-contract=fast|on`: with them the
   results are wrong or depend on the compiler. Flags from a parent project are not checked; keep them away from the
   library.
+* The largest size of one complex dimension is 2^28, and 2^27 if it is not a power of two; on 32-bit targets it is 2^26 and
+  2^25. A real dimension can be twice as large. The constructors return NULL for larger sizes.
 
 Known bugs, inherited from FFTS:
 
-* `sign` must be exactly `FFTS_FORWARD` or `FFTS_BACKWARD`; another value makes `ffts_execute` crash for complex 1-D
-  N = 4 or 8.
-* On 64-bit targets, complex sizes that are not a power of two must not exceed 2^29.
 * 32-bit ARM builds with VFP code generated at run time crash for power-of-two sizes of 32 or more.
 
 

@@ -122,11 +122,13 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
         return NULL;
     }
 
-    /* a size of 0 would divide by zero; ffts_init_1d refuses a size of 1 */
+    /* a size of 0 would divide by zero, and the product must not wrap around; ffts_init_1d refuses a size of 1 */
     for (i = 0; i < rank; i++) {
-        if (!Ns[i]) {
+        if (!Ns[i] || vol > FFTS_MAX_VOLUME / Ns[i]) {
             return NULL;
         }
+
+        vol *= Ns[i];
     }
 
     if (rank < 1) {
@@ -158,9 +160,7 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
 
     /* reverse the order */
     for (i = 0; i < rank; i++) {
-        size_t N = Ns[rank - i - 1];
-        p->Ns[i] = N;
-        vol *= N;
+        p->Ns[i] = Ns[rank - i - 1];
     }
 
     p->buf = ffts_aligned_malloc(2 * vol * sizeof(float));

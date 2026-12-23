@@ -144,7 +144,8 @@ static FFTS_INLINE void*
 ffts_vmem_alloc(size_t length)
 {
 #if __APPLE__
-    return mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    void *p = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
 #elif _WIN32
     return VirtualAlloc(NULL, length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 #else
@@ -152,7 +153,8 @@ ffts_vmem_alloc(size_t length)
 #define MAP_ANONYMOUS 0x20
 #endif
 
-    return mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
+    void *p = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
 #endif
 }
 
@@ -456,6 +458,12 @@ ffts_init_1d(size_t N, int sign)
         return NULL;
     }
 
+    /* a size that is not a power of two needs a transform of up to four times its size, which this limits too */
+    if (N > FFTS_MAX_N) {
+        LOG("FFT size is too large");
+        return NULL;
+    }
+
     /* check if size is not a power of two */
     if (N & (N - 1)) {
         return ffts_chirp_z_init(N, sign);
@@ -546,22 +554,22 @@ ffts_init_1d(size_t N, int sign)
             p->transform = &ffts_small_2_32f;
             break;
         case 4:
-            if (sign == -1) {
+            if (sign < 0) {
                 p->transform = &ffts_small_forward4_32f;
-            } else if (sign == 1) {
+            } else {
                 p->transform = &ffts_small_backward4_32f;
             }
             break;
         case 8:
-            if (sign == -1) {
+            if (sign < 0) {
                 p->transform = &ffts_small_forward8_32f;
-            } else if (sign == 1) {
+            } else {
                 p->transform = &ffts_small_backward8_32f;
             }
             break;
         case 16:
         default:
-            if (sign == -1) {
+            if (sign < 0) {
                 p->transform = &ffts_small_forward16_32f;
             } else {
                 p->transform = &ffts_small_backward16_32f;
