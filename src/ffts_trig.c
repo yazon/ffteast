@@ -1067,11 +1067,15 @@ ffts_generate_table_1d_real_32f(struct _ffts_plan_t *const p,
         FFTS_ASSUME_ALIGNED_32(&cos_sin_pi_table[4 * offset]);
     hs = FFTS_ASSUME_ALIGNED_16(&half_secant[2 * offset]);
 
-    /* initialize from lookup table */
-    for (i = 0; i <= log_2; i++) {
+    /* initialize from lookup table, up to its last entry: the angle pi */
+    for (i = 0; i < log_2 - 1; i++) {
         w[i][0] = ct[2*i][0];
         w[i][1] = ct[2*i][1];
     }
+
+    /* the next angle, 2*pi: the loops below read it once, for a value that no table entry uses */
+    w[i][0] = 1.0;
+    w[i][1] = 0.0;
 
     if (sign < 0) {
         for (i = 1; i < N/4; i++) {
