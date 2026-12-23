@@ -1,0 +1,130 @@
+/*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+/* alloc_fail.c -- lets every memory allocation of every plan constructor fail, one after the other.
+ *
+ * Linked with ld --wrap on malloc, calloc, aligned_alloc, memalign, posix_memalign and free. For each constructor call
+ * allocation number k fails, for k = 0, 1, ... until the call succeeds: "once" lets the later ones succeed, "on" lets
+ * them all fail. A call with a failed allocation returns NULL and leaves no block, or a plan that is as good as any: the
+ * qsort of the C library, for one, does without its buffer. Every plan is run and compared bit for bit with a plan that
+ * was made without a failure, and must leave no block when it is freed.
+ *
+ * One line per constructor, sizes, sign and mode: <constructor> <sizes> <sign> <once|on> failures=<k> chk=<flags>
+ * chk: P a plan with other results, or none without a failure, L a block left, N no allocation was seen, "-" none. The last line is
+ * "END alloc_fail lines=<n> flagged=<n>"; the exit status is 0 whenever the program reaches it.
+ */
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ffts.h"
+
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t n, size_t m);
+void *__real_aligned_alloc(size_t a, size_t n);
+void *__real_memalign(size_t a, size_t n);
+int __real_posix_memalign(void **p, size_t a, size_t n);
+void __real_free(void *p);
+
+static int counting, persistent;
+static long left, failed, live;
+
+static int refuse(void)
+{
+    if (!counting || left < 0) return 0;
+    if (left > 0) { left--; return 0; }
+    if (failed && !persistent) return 0;
+    failed++;
+    return 1;
+}
+
+static void *keep(void *p) { if (counting && p) live++; return p; }
+void *__wrap_malloc(size_t n) { return refuse() ? NULL : keep(__real_malloc(n)); }
+void *__wrap_calloc(size_t n, size_t m) { return refuse() ? NULL : keep(__real_calloc(n, m)); }
+void *__wrap_aligned_alloc(size_t a, size_t n) { return refuse() ? NULL : keep(__real_aligned_alloc(a, n)); }
+void *__wrap_memalign(size_t a, size_t n) { return refuse() ? NULL : keep(__real_memalign(a, n)); }
+int __wrap_posix_memalign(void **p, size_t a, size_t n)
+{
+    int st;
+    if (refuse()) return ENOMEM;
+    st = __real_posix_memalign(p, a, n);
+    if (!st) keep(*p);
+    return st;
+}
+void __wrap_free(void *p) { if (counting && p) live--; __real_free(p); }
+
+enum { C1, C2, C3, R1, R2, KINDS };
+static const char *const name[KINDS] = { "1d", "2d", "3d", "1d_real", "2d_real" };
+static const size_t size[][4] = {
+    { C1, 2 }, { C1, 16 }, { C1, 32 }, { C1, 64 }, { C1, 1024 }, { C1, 32768 }, { C1, 3 }, { C1, 100 }, { C1, 1000 },
+    { C2, 8, 8 }, { C2, 32, 64 }, { C2, 64, 32 }, { C2, 9, 15 }, { C2, 5, 32 }, { C3, 4, 8, 32 }, { C3, 8, 8, 8 },
+    { R1, 4 }, { R1, 64 }, { R1, 1024 }, { R1, 32768 }, { R2, 8, 8 }, { R2, 5, 16 }, { R2, 33, 64 }, { R2, 64, 64 }
+};
+
+static ffts_plan_t *make(const size_t *s, int sign)
+{
+    size_t n[3] = { s[1], s[2], s[3] };
+    switch (s[0]) {
+    case C1: return ffts_init_1d(n[0], sign);
+    case C2: return ffts_init_2d(n[0], n[1], sign);
+    case C3: return ffts_init_nd(3, n, sign);
+    case R1: return ffts_init_1d_real(n[0], sign);
+    default: return ffts_init_2d_real(n[0], n[1], sign);
+    }
+}
+
+#define ROOM (2 * 32768 + 64)
+static float in[ROOM] __attribute__((aligned(64))), out[ROOM] __attribute__((aligned(64))), ref[ROOM];
+
+/* runs and frees the plan; 0 if its output is ref */
+static int bad_plan(ffts_plan_t *p)
+{
+    memset(out, 0, sizeof out);
+    ffts_execute(p, in, out);
+    ffts_free(p);
+    return memcmp(out, ref, sizeof out) != 0;
+}
+
+int main(void)
+{
+    long lines = 0, flagged = 0, k;
+    size_t c, i;
+    int sign;
+
+    for (i = 0; i < ROOM; i++) in[i] = (float) (i % 13) - 6.0f;
+    for (c = 0; c < sizeof size / sizeof *size; c++) {
+        for (sign = -1; sign <= 1; sign += 2) {
+            ffts_plan_t *p = make(size[c], sign);
+            if (!p) {
+                printf("alloc_fail: no plan for %s %zu\n", name[size[c][0]], size[c][1]);
+                return 2;
+            }
+            memset(ref, 0, sizeof ref);
+            ffts_execute(p, in, ref);
+            ffts_free(p);
+            for (persistent = 0; persistent < 2; persistent++) {
+                int plan = 0, leak = 0, done = 0;
+                for (k = 0; !done; k++) {
+                    left = k;
+                    failed = live = 0;
+                    counting = 1;
+                    p = make(size[c], sign);
+                    done = !failed;
+                    left = -1;          /* no failure while the plan runs and is freed */
+                    if (p) plan |= bad_plan(p); else plan |= done;
+                    counting = 0;
+                    leak |= live != 0;
+                }
+                k--;
+                lines++;
+                flagged += plan || leak || !k;
+                printf("%s %zux%zux%zu %d %s failures=%ld chk=%s%s%s%s\n", name[size[c][0]], size[c][1], size[c][2], size[c][3],
+                       sign, persistent ? "on" : "once", k, plan ? "P" : "", leak ? "L" : "", k ? "" : "N", plan || leak || !k ? "" : "-");
+                fflush(stdout);
+            }
+        }
+    }
+    printf("END alloc_fail lines=%ld flagged=%ld\n", lines, flagged);
+    return 0;
+}
