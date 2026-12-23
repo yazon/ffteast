@@ -143,7 +143,6 @@ Known bugs, inherited from FFTS:
 * `sign` must be exactly `FFTS_FORWARD` or `FFTS_BACKWARD`; another value makes `ffts_execute` crash for complex 1-D
   N = 4 or 8.
 * On 64-bit targets, complex sizes that are not a power of two must not exceed 2^29.
-* Plan constructors do not check every allocation: when memory runs out they can crash instead of returning NULL.
 * 32-bit ARM builds with VFP code generated at run time crash for power-of-two sizes of 32 or more.
 
 
