@@ -42,21 +42,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ffts.h"
 
 #if defined(__arm__)
-/* A32 only: JIT templates (src/neon.s) and transposes */
-void neon_x4(float *, size_t, float *);
-void neon_x8(float *, size_t, float *);
-void neon_x8_t(float *, size_t, float *);
-void neon_ee();
-void neon_oo();
-void neon_eo();
-void neon_oe();
-void neon_end();
-
-void neon_transpose4(uint64_t *in, uint64_t *out, int w, int h); 
-void neon_transpose8(uint64_t *in, uint64_t *out, int w, int h); 
+/* 32-bit ARM only: the transpose of src/neon32_static.S */
+void neon_transpose8(uint64_t *in, uint64_t *out, int w, int h);
 #endif
 
-/* Static kernels: src/neon_static.s (ARM32) or the AArch64 kernels, same C signatures */
+/* Kernels: src/neon32_static.S (32-bit ARM) or src/neon64_static_{e,o,x}.S (AArch64), same C signatures */
 void neon_static_e_f(ffts_plan_t*, const void*, void*);
 void neon_static_o_f(ffts_plan_t*, const void*, void*);
 void neon_static_x4_f(float*, const float*);

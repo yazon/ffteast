@@ -45,26 +45,10 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "macros.h"
 #include "patterns.h"
 
-#ifndef DYNAMIC_DISABLED
-#include "codegen.h"
-#endif
-
 /* AArch64 GCC with -fno-signed-zeros (-ffast-math, -Ofast) folds the -0.0f sign masks below away:
  * every inverse plan silently computes a forward transform. */
 #if defined(__aarch64__) && (defined(__FAST_MATH__) || defined(__NO_SIGNED_ZEROS__))
 #error "FFTS: do not build ffts.c with -ffast-math, -Ofast or -fno-signed-zeros on AArch64"
-#endif
-
-#if _WIN32
-#include <windows.h>
-#else
-#if __APPLE__
-#include <libkern/OSCacheControl.h>
-#endif
-
-#if HAVE_SYS_MMAN_H
-#include <sys/mman.h>
-#endif
 #endif
 
 #if defined(HAVE_NEON)
@@ -87,88 +71,6 @@ static const FFTS_ALIGN(64) float w_data[16] = {
      0.70710678118654746171500846685376f
 };
 #endif
-
-#ifndef DYNAMIC_DISABLED
-static FFTS_INLINE int
-ffts_allow_execute(void *start, size_t len)
-{
-    int result;
-
-#ifdef _WIN32
-    DWORD old_protect;
-    result = !VirtualProtect(start, len, PAGE_EXECUTE_READ, &old_protect);
-#else
-    result = mprotect(start, len, PROT_READ | PROT_EXEC);
-#endif
-
-    return result;
-}
-
-static FFTS_INLINE int
-ffts_deny_execute(void *start, size_t len)
-{
-    int result;
-
-#ifdef _WIN32
-    DWORD old_protect;
-    result = (int) VirtualProtect(start, len, PAGE_READWRITE, &old_protect);
-#else
-    result = mprotect(start, len, PROT_READ | PROT_WRITE);
-#endif
-
-    return result;
-}
-
-static FFTS_INLINE int
-ffts_flush_instruction_cache(void *start, size_t length)
-{
-#ifdef _WIN32
-    return !FlushInstructionCache(GetCurrentProcess(), start, length);
-#else
-#ifdef __APPLE__
-    sys_icache_invalidate(start, length);
-#elif __ANDROID__
-    cacheflush((long) start, (long) start + length, 0);
-#elif __linux__
-#if GCC_VERSION_AT_LEAST(4,3)
-    __builtin___clear_cache(start, (char*) start + length);
-#elif __GNUC__
-    __clear_cache((long) start, (long) start + length);
-#endif
-#endif
-    return 0;
-#endif
-}
-
-static FFTS_INLINE void*
-ffts_vmem_alloc(size_t length)
-{
-#if __APPLE__
-    void *p = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-#elif _WIN32
-    return VirtualAlloc(NULL, length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-#else
-#ifndef MAP_ANONYMOUS
-#define MAP_ANONYMOUS 0x20
-#endif
-
-    void *p = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-#endif
-}
-
-static FFTS_INLINE void
-ffts_vmem_free(void *addr, size_t length)
-{
-#ifdef _WIN32
-    (void) length;
-    VirtualFree(addr, 0, MEM_RELEASE);
-#else
-    munmap(addr, length);
-#endif
-}
-#endif /* !DYNAMIC_DISABLED */
 
 FFTS_API void
 ffts_execute(ffts_plan_t *p, const void *in, void *out)
@@ -198,13 +100,6 @@ ffts_free(ffts_plan_t *p)
 static void
 ffts_free_1d(ffts_plan_t *p)
 {
-#if !defined(DYNAMIC_DISABLED)
-    if (p->transform_base) {
-        ffts_deny_execute(p->transform_base, p->transform_size);
-        ffts_vmem_free(p->transform_base, p->transform_size);
-    }
-#endif
-
     if (p->ws_is) {
         free(p->ws_is);
     }
@@ -249,11 +144,7 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
     if (n_luts) {
         size_t lut_size;
 
-#if defined(FFTS_LUT_LAYOUT_C)
-        lut_size = leaf_N * (((1 << n_luts) - 2) * 3 + 1) * sizeof(ffts_cpx_32f) / 2;
-#else
         lut_size = leaf_N * (((1 << n_luts) - 2) * 3 + 1) * sizeof(ffts_cpx_32f);
-#endif
 
         p->ws = ffts_aligned_malloc(lut_size);
         if (!p->ws) {
@@ -299,19 +190,13 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
                 w0[j][1] = tmp[j * stride][1];
             }
 
-#if defined(FFTS_LUT_LAYOUT_A) || defined(FFTS_LUT_LAYOUT_C)
 #ifdef FFTS_LUT_LAYOUT_A
             for (j = 0; j < n/4; j += 4) {
                 V4SF2 temp0 = V4SF2_LD(fw0 + j*2);
                 temp0.val[1] = V4SF_XOR(temp0.val[1], neg);
                 V4SF2_STORE_SPR(fw + j*2, temp0);
             }
-#else
-            for (j = 0; j < n/4; j++) {
-                fw[j*2+0] = fw0[j*2+0];
-                fw[j*2+1] = (sign < 0) ? fw0[j*2+1] : -fw0[j*2+1];
-            }
-#endif
+
             w += n/4;
 #else
             for (j = 0; j < n/4; j += 2) {
@@ -357,7 +242,6 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
                 w2[j][1] = tmp[(j + (n/8)) * stride][1];
             }
 
-#if defined(FFTS_LUT_LAYOUT_A) || defined(FFTS_LUT_LAYOUT_C)
 #ifdef FFTS_LUT_LAYOUT_A
             for (j = 0; j < n/8; j += 4) {
                 V4SF2 temp0, temp1, temp2;
@@ -374,16 +258,7 @@ ffts_generate_luts(ffts_plan_t *p, size_t N, size_t leaf_N, int sign)
                 temp2.val[1] = V4SF_XOR(temp2.val[1], neg);
                 V4SF2_STORE_SPR(fw + j*2*3 + 16, temp2);
             }
-#else
-            for (j = 0; j < n/8; j++) {
-                fw[j*6+0] = fw0[j*2+0];
-                fw[j*6+1] = (sign < 0) ? fw0[j*2+1] : -fw0[j*2+1];
-                fw[j*6+2] = fw1[j*2+0];
-                fw[j*6+3] = (sign < 0) ? fw1[j*2+1] : -fw1[j*2+1];
-                fw[j*6+4] = fw2[j*2+0];
-                fw[j*6+5] = (sign < 0) ? fw2[j*2+1] : -fw2[j*2+1];
-            }
-#endif
+
             w += n/8 * 3;
 #else
             for (j = 0; j < n/8; j += 2) {
@@ -494,60 +369,19 @@ ffts_init_1d(size_t N, int sign)
         }
 
         p->i0 = N/leaf_N/3 + 1;
-        p->i1 = p->i2 = N/leaf_N/3;
+        p->i1 = N/leaf_N/3;
         if ((N/leaf_N) % 3 > 1) {
             p->i1++;
         }
 
-#if !defined(HAVE_VFP) || defined(DYNAMIC_DISABLED)
         p->i0 /= 2;
         p->i1 /= 2;
-#endif
 
-#ifdef DYNAMIC_DISABLED
         if (sign < 0) {
             p->transform = ffts_static_transform_f_32f;
         } else {
             p->transform = ffts_static_transform_i_32f;
         }
-#else
-        /* determinate transform size */
-#if defined(__arm__)
-        if (N < 8192) {
-            p->transform_size = 8192;
-        } else {
-            p->transform_size = N;
-        }
-#else
-        if (N < 2048) {
-            p->transform_size = 16384;
-        } else {
-            p->transform_size = 16384 + 2*N/8 * ffts_ctzl(N);
-        }
-#endif
-
-        /* allocate code/function buffer */
-        p->transform_base = ffts_vmem_alloc(p->transform_size);
-        if (!p->transform_base) {
-            goto cleanup;
-        }
-
-        /* generate code */
-        p->transform = ffts_generate_func_code(p, N, leaf_N, sign);
-        if (!p->transform) {
-            goto cleanup;
-        }
-
-        /* enable execution with read access for the block */
-        if (ffts_allow_execute(p->transform_base, p->transform_size)) {
-            goto cleanup;
-        }
-
-        /* flush from the instruction cache */
-        if (ffts_flush_instruction_cache(p->transform_base, p->transform_size)) {
-            goto cleanup;
-        }
-#endif
     } else {
         switch (N) {
         case 2:

@@ -57,14 +57,6 @@ option(ENABLE_NEON
   ${FFTS_ENABLE_NEON_DEFAULT}
 )
 
-option(ENABLE_VFP
-  "Enables the use of VFP instructions." OFF
-)
-
-option(DISABLE_DYNAMIC_CODE
-  "Disables the use of dynamic machine code generation." OFF
-)
-
 option(GENERATE_POSITION_INDEPENDENT_CODE
   "Generate position independent code" OFF
 )
@@ -98,24 +90,12 @@ include(CheckSymbolExists)
 # another project). Used to export functions from Windows DLL.
 add_definitions(-DFFTS_BUILD)
 
-if(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
-  # codegen.c has no AArch64 emitter; it would generate x86 code
-  message(WARNING "Dynamic code is not supported on AArch64, disabling dynamic code.")
-  set(DISABLE_DYNAMIC_CODE ON)
-endif(FFTS_TARGET_AARCH64 AND NOT DISABLE_DYNAMIC_CODE)
-if(ANDROID)
-  # static code on every ABI: no memory that is both writable and executable in an application
-  set(DISABLE_DYNAMIC_CODE ON)
-endif(ANDROID)
-
 # check existence of various headers
 check_include_file(malloc.h    HAVE_MALLOC_H)
 check_include_file(mm_malloc.h HAVE_MM_MALLOC_H)
 check_include_file(stdint.h    HAVE_STDINT_H)
 check_include_file(stdlib.h    HAVE_STDLIB_H)
 check_include_file(string.h    HAVE_STRING_H)
-check_include_file(sys/mman.h  HAVE_SYS_MMAN_H)
-check_include_file(unistd.h    HAVE_UNISTD_H)
 
 if(HAVE_MALLOC_H)
   add_definitions(-DHAVE_MALLOC_H)
@@ -136,14 +116,6 @@ endif(HAVE_STDLIB_H)
 if(HAVE_STRING_H)
   add_definitions(-DHAVE_STRING_H)
 endif(HAVE_STRING_H)
-
-if(HAVE_SYS_MMAN_H)
-  add_definitions(-DHAVE_SYS_MMAN_H)
-endif(HAVE_SYS_MMAN_H)
-
-if(HAVE_UNISTD_H)
-  add_definitions(-DHAVE_UNISTD_H)
-endif(HAVE_UNISTD_H)
 
 # check existence of various declarations
 check_symbol_exists(aligned_alloc  stdlib.h HAVE_DECL_ALIGNED_ALLOC)
@@ -287,7 +259,7 @@ if(NOT CMAKE_CROSSCOMPILING)
       set(ENABLE_NEON ON)
     endif(NOT NEON_HARDFP_SUPPORTED)
 
-    # Fallback using VFP if NEON is not supported
+    # The floating-point flags of the portable C code if NEON is not supported
     if(NOT NEON_HARDFP_SUPPORTED AND NOT NEON_SOFTFP_SUPPORTED)
       # Test for ARM VFP support
       set(TEST_SOURCE_CODE "
@@ -310,17 +282,12 @@ if(NOT CMAKE_CROSSCOMPILING)
 
       if(NOT VFP_SUPPORTED)
         # Fallback using emulation if VFP is not supported
-        if(ENABLE_VFP)
-          message(FATAL_ERROR "FFTS cannot enable VFP on this platform")
-        endif(ENABLE_VFP)
-
         message(WARNING "FFTS is using 'soft' FPU")
       else()
         message("FFTS is using 'vfp' FPU")
         set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -mfpu=vfp")
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mfpu=vfp")
         set(CMAKE_REQUIRED_FLAGS_SAVE ${CMAKE_REQUIRED_FLAGS})
-        set(ENABLE_VFP ON)
       endif(NOT VFP_SUPPORTED)
 
       # Test running with -mfloat-abi=hard
@@ -526,53 +493,19 @@ if(ENABLE_NEON)
       ${FFTS_A64_NEON_SOURCES}
     )
   else()
-    if(DISABLE_DYNAMIC_CODE)
-      list(APPEND FFTS_SOURCES
-        src/neon32_static.S
-      )
-    else()
-      list(APPEND FFTS_SOURCES
-        src/neon.s
-      )
-    endif(DISABLE_DYNAMIC_CODE)
+    list(APPEND FFTS_SOURCES
+      src/neon32_static.S
+    )
   endif(FFTS_TARGET_AARCH64)
 
   add_definitions(-DHAVE_NEON)
-elseif(ENABLE_VFP)
-  if(NOT DISABLE_DYNAMIC_CODE)
-    list(APPEND FFTS_SOURCES
-      src/vfp.s
-    )
-  endif(NOT DISABLE_DYNAMIC_CODE)
-
-  add_definitions(-DHAVE_VFP)
 elseif(HAVE_XMMINTRIN_H)
   add_definitions(-DHAVE_SSE)
 
   list(APPEND FFTS_SOURCES
     src/macros-sse.h
   )
-
-  if(NOT DISABLE_DYNAMIC_CODE)
-    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-      list(APPEND FFTS_SOURCES
-        src/codegen_sse.h
-      )
-    else()
-      message(WARNING "Dynamic code is only supported with x64, disabling dynamic code.")
-      set(DISABLE_DYNAMIC_CODE ON)
-    endif(CMAKE_SIZEOF_VOID_P EQUAL 8)
-  endif(NOT DISABLE_DYNAMIC_CODE)
 endif(ENABLE_NEON)
-
-if(DISABLE_DYNAMIC_CODE)
-  add_definitions(-DDYNAMIC_DISABLED)
-else()
-  list(APPEND FFTS_SOURCES
-    src/codegen.c
-    src/codegen.h
-  )
-endif(DISABLE_DYNAMIC_CODE)
 
 # libffts_jni.so contains the static library
 if(GENERATE_POSITION_INDEPENDENT_CODE OR ENABLE_JNI)
