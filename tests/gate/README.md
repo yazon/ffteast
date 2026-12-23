@@ -594,9 +594,8 @@ and of the JNI layer fail in turn: each must give an `OutOfMemoryError` and leav
 the three Android ABIs are built and inspected, not run (`J.android`). A small project takes the library with
 `add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants three defects.
 
-The x86_64 Android build is for emulators. It is generic C: a cross build finds no SSE. Its static programs run on the
-gate's host (`S7.x64.*`), and its results equal a32 in the complex kinds, a32n in real 1-D and e3 in real 2-D. `R.x86`
-compares the SSE code of the x86-64 build with `b22d839`, which generates its code at run time.
+The x86_64 Android build is for emulators. It has the SSE code of the x86-64 build. Its static programs run on the gate's
+host (`S7.x64.*`), and its results equal a32 in the complex kinds and the x86-64 build in the real ones. `R.x86` compares the SSE code of the x86-64 build with `b22d839`, which generates its code at run time.
 
 `e2e/plan_mem.c` makes, runs and frees plans of every kind and of many sizes (`S6.mem`). It is linked against an x86-64
 build of the work tree with the address and leak sanitizers, so an access outside an object, a constant table included,

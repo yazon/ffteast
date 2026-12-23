@@ -1305,12 +1305,13 @@ if on R || on S7; then build ra32 "$WORK/src/b" "${A32B[@]}" & BUILDS+=(ra32); f
 # work tree: the SSE code; for the default of ENABLE_NEON, the AArch64 configures of the work tree as an Apple and as a
 # Windows target; R64, the default AArch64 build of the work tree: lut of S6, or one of its own if S6 does not run
 R64=lut
-if on R; then build ra32n "$WORK/src/a32r" "${A32B[@]}" & build x86p "$WORK/src/p" & build x86b "$WORK/src/b" &
+if on R; then build ra32n "$WORK/src/a32r" "${A32B[@]}" & build x86p "$WORK/src/p" &
               build ra32g "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC32" &
               for s in mac win; do configure "ra64$s" "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$WORK/log/tc64_$s.cmake" & done
-              BUILDS+=(ra32n ra32g x86p x86b ra64mac ra64win)
+              BUILDS+=(ra32n ra32g x86p ra64mac ra64win)
               if ! on S6; then R64=ra64; build ra64 "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC64" & BUILDS+=(ra64); fi; fi
-# x86-64 Android, for the emulator: the default configure at API 21
+if on R || on S7; then build x86b "$WORK/src/b" & BUILDS+=(x86b); fi
+# x86-64 Android, for the emulator: the default configure at API 21. S7 compares its real transforms with x86b
 if on S7; then build x64a "$WORK/src/b" "${NDKX[@]}" -DENABLE_SHARED=ON & BUILDS+=(x64a); fi
 if on S8; then build x86t "$WORK/src/x86t" & BUILDS+=(x86t); fi
 # with -march=haswell the compiler fuses multiply-adds in the static code of both trees; the code that b22d839 generates
@@ -2119,6 +2120,7 @@ fi
             # c1d_ip is not supported, and its wrong results are not those of the run-time code of b22d839
             case " $KIND_OOPC r1d r2d " in *" $k "*) echo "x86b|native|h/x86b||$k"; [ "$k" = r2d ] || echo "x86p|native|h/x86p||$k" ;; esac
         fi
+        if ! on R && on S7; then case $k in r1d | r2d) echo "x86b|native|h/x86b||$k" ;; esac; fi
         if on R && [ "$FULL" = 1 ]; then
             case " $KIND7 " in *" $k "*)
                 echo "a32v4p|q32|h/a32v4p||$k"; echo "ra32v4|q32|h/ra32v4||$k"
@@ -3202,8 +3204,9 @@ if on S7; then
     dynsym_funcs "$WORK/b/x64a/libffts.so" > "$WORK/s7/dyn.x64a.txt"
     n=$(wc -l < "$WORK/s7/dyn.x64a.txt")
     { [ "$na" = 8 ] && cmp -s "$WORK/s7/api.txt" "$WORK/s7/dyn.x64a.txt"; } || st=1
-    verdict S7.x64.build "$n" "$st" "x86_64 Android, API 21, the default configure: libffts.so exports exactly the $na API functions of include/ffts.h ($n functions)"
-    # it is portable C, so its references are those of the C code of b22d839
+    r=$(cat "$WORK"/b/x64a/CMakeFiles/ffts_*.dir/flags.make 2> /dev/null | grep -c '^C_DEFINES.* -DHAVE_SSE3' || true); [ "$r" = 2 ] || st=1
+    verdict S7.x64.build "$n" "$st" "x86_64 Android, API 21, the default configure: libffts.so exports exactly the $na API functions of include/ffts.h ($n functions); SSE code in $r of 2 libraries"
+    # the SSE code: a32 in the complex kinds, the x86-64 build of the work tree in the real ones
     # shellcheck disable=SC2086
     hash_file x64a $KIND_OOP; st=0
     # shellcheck disable=SC2086
@@ -3212,11 +3215,12 @@ if on S7; then
     r=$(cmph "$WORK/ref/a32.txt" "$WORK/res/x64a.txt" $KIND_OOPC 2>&1) || st=1
     verdict S7.x64.run "$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r")" "$st" "the harness against it, run on this host == a32, the complex kinds: $r"
     st=0; n=0; d=""; runs_done x64a r1d r2d > /dev/null || st=1
-    for p in a32n:r1d e3:r2d; do
-        r=$(cmph "$WORK/ref/${p%:*}.txt" "$WORK/res/x64a.txt" "${p#*:}" 2>&1) || st=1
-        a=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r"); n=$((n + ${a:-0})); d="$d; ${p#*:} == ${p%:*}: $r"
+    for k in r1d r2d; do
+        runs_done x86b $k > /dev/null || st=1
+        r=$(cmph "$WORK/res/x86b.$k.txt" "$WORK/res/x64a.txt" $k 2>&1) || st=1
+        a=$(sed -nE 's|^[0-9]+/([0-9]+) identical.*|\1|p' <<< "$r"); n=$((n + ${a:-0})); d="$d; $k: $r"
     done
-    verdict S7.x64.real "$n" "$st" "the same, the real kinds${d}"
+    verdict S7.x64.real "$n" "$st" "the real kinds == those of the x86-64 Linux build of the work tree${d}"
     st=0; r=$(plans_eval x64a) || st=1
     verdict S7.x64.plans "${r%% *}" "$st" "e2e/plan_args.c on it, real 2-D transforms included: calls with the right answer: ${r#* }"
     st=0; r=$(c2d_eval x64a) || st=1

@@ -234,7 +234,7 @@ S7.v7a.plans    3528  constructor calls of e2e/plan_args.c with the right answer
 S7.v7a.mem      13856 constructor calls of e2e/plan_mem.c with the right answer on the four builds, every plan run and freed (3464 each)
 S7.x64.build    8     API functions exported by the default x86_64 Android build
 S7.x64.run      812   complex runs of the x86_64 Android build equal to a32
-S7.x64.real     336   real 1-D runs (252) of the x86_64 Android build equal to a32n and real 2-D runs (84) equal to e3
+S7.x64.real     336   real 1-D (252) and real 2-D runs (84) of the x86_64 Android build equal to those of the x86-64 Linux build
 S7.x64.plans    882   constructor calls of e2e/plan_args.c with the right answer, x86_64 Android build
 S7.x64.c2d      1058  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT, x86_64 Android build
 S7.alloc        354   the same with the C library of Android, on armeabi-v7a and x86_64 at API 21, arm64-v8a at API 37 (118 each)
