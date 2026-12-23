@@ -184,6 +184,14 @@ R.a32_text      12    ARM32 config A objects compared by .text (libffts.a, ffts_
 R.a32_kernels   1736  instructions of neon32_static.S in ARM32 config A equal to b22d839's without the alignment hints; 11 hidden ARM functions
 R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)
 R.fused         2     build pairs with equal fused multiply-add counts, b22d839 against the work tree (ARM32 config A, x86-64 default)
+# J: the Java class and its JNI layer
+J.build         7     native methods exported by libffts_jni.so for x86-64 Linux, and nothing else
+J.javac         1     class file of the Java class, compiled for Java 8 without a warning
+J.contract      1624  checks of java/test/FFTSTest.java on the JVM with -Xcheck:jni
+J.faults        1737  the same with every allocation of the library and of the JNI layer failing in turn
+J.android       3     Android ABIs whose libffts_jni.so exports the same methods and needs the C and math libraries only
+J.control       3     planted defects of the JNI layer, each refused by the test
+
 S8.refdrift     1     reference hash file with one changed byte: exit 3
 S8.expect       2     planted expect errors (a wrong count, a criterion that never runs)
 S8.halfrun      28    runs printed by a harness that stops cleanly after half of the 56 c1d_small runs

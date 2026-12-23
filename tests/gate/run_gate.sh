@@ -4,11 +4,11 @@
 #
 # run_gate.sh - the gate of ffteast. Its exit status is the verdict.
 #
-#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,AB,R,S8,RT] <work-dir>
+#   bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,AB,R,J,S8,RT] <work-dir>
 #        --tier     quick (default; CI: every push to main), full (CI: every pull request into main, and nightly) or
 #                   release (CI: manual dispatch; full plus stage RT). The criteria of each tier and their counts are
 #                   pinned in tests/gate/expect/<tier>.txt.
-#        --stages   run only these stages (comma-separated); S2, S3, S4, S5, S6, S7 and R add S0 (the references and the
+#        --stages   run only these stages (comma-separated); S2, S3, S4, S5, S6, S7, R and J add S0 (references and
 #                   tool checks), S2, S3 and S4 add S1 (the checked kernel objects), S5 adds S4 and S6, S2, S8, AB and
 #                   RT (release tier only) add S6 and S7, S8 adds R, S3 and S4; S5 and AB are in the full and release
 #                   tiers only. Only the expect entries of the stages that ran are checked.
@@ -230,6 +230,12 @@
 #       as Apple and as Windows targets, where the kernels' ELF form does not apply. Full tier: the x86-64
 #       -march=haswell and ARM32 -mfpu=neon-vfpv4 builds
 #       equal b22d839's run by run, with as many fused multiply-adds
+#   J  Java: java/src and java/jni. libffts_jni.so (-DENABLE_JNI=ON) for this host exports the native methods of the class
+#       and nothing else; java/test/FFTSTest.java runs against it on the JVM with -Xcheck:jni: results against a
+#       double-precision DFT, every documented exception, offsets, direct buffers, threads and closed plans; the same
+#       with every allocation of the library and of the JNI layer failing in turn (java/test/alloc_hooks.c). The
+#       libraries of the three Android ABIs export the same methods, need only the C and math libraries, and have
+#       segments aligned to 16 KiB on the 64-bit ABIs. Controls: three planted defects, each refused by the test
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
 #       numeric error, three defects of the plan code (MEM_PLANTS, for the sanitizer build of S6), changes outside the
@@ -341,7 +347,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib.sh"
 
 usage() {
-    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,AB,R,S8,RT] <work-dir>" >&2
+    echo "usage: bash tests/gate/run_gate.sh [--tier quick|full|release] [--stages H,S0,S1,S2,S3,S4,S5,S6,S7,AB,R,J,S8,RT] <work-dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-refs <dir>" >&2
     echo "       bash tests/gate/run_gate.sh --check-expect <expect> <record> <stages>" >&2
     exit 2
@@ -371,9 +377,9 @@ while [ $# -gt 1 ]; do
 done
 [ $# = 1 ] || usage
 case $TIER in
-    quick) FULL=0; ALL_STAGES="H S0 S1 S2 S3 S4 S6 S7 R S8" ;;
-    full) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 AB R S8" ;;
-    release) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 AB R S8 RT" ;;
+    quick) FULL=0; ALL_STAGES="H S0 S1 S2 S3 S4 S6 S7 R J S8" ;;
+    full) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 AB R J S8" ;;
+    release) FULL=1; ALL_STAGES="H S0 S1 S2 S3 S4 S5 S6 S7 AB R J S8 RT" ;;
     *) usage ;;
 esac
 if [ -z "$STAGE_ARG" ]; then
@@ -386,7 +392,7 @@ else
     case $sel in *" S5 "*) sel="$sel S4 S6 " ;; esac
     case $sel in *" AB "*) sel="$sel S6 S7 " ;; esac
     case $sel in *" S2 "* | *" S3 "* | *" S4 "*) sel="$sel S1 " ;; esac
-    case $sel in *" S2 "* | *" S3 "* | *" S4 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "*) sel="$sel S0 " ;; esac
+    case $sel in *" S2 "* | *" S3 "* | *" S4 "* | *" S5 "* | *" S6 "* | *" S7 "* | *" R "* | *" J "*) sel="$sel S0 " ;; esac
     STAGES=
     for s in $ALL_STAGES; do case $sel in *" $s "*) STAGES="$STAGES $s" ;; esac; done
     STAGES=${STAGES# }
@@ -405,8 +411,8 @@ if [ "$(git -C "$anc" rev-parse --is-inside-work-tree 2>/dev/null || true)" = tr
 fi
 mkdir -p "$WORK" || die "cannot create $WORK"
 cd "$WORK"
-for d in src b h res ref log stage s1 s2 s3 s4 s6 s7 s8 rt ab h-selftest g k m; do rm -rf "${WORK:?}/$d"; done
-mkdir -p src b h res/s3 res/s4 res/m res/x ref log s1 s2 s3 s4 s6 s7 s8 rt ab k m
+for d in src b h res ref log stage s1 s2 s3 s4 s6 s7 s8 rt ab j h-selftest g k m; do rm -rf "${WORK:?}/$d"; done
+mkdir -p src b h res/s3 res/s4 res/m res/x ref log s1 s2 s3 s4 s6 s7 s8 rt ab j k m
 RECORD=$WORK/criteria.txt
 : > "$RECORD"
 ulimit -c 0
@@ -441,6 +447,16 @@ if on S0 || on S7; then
         die "stages S0 and S7 need the Android NDK r30 ($NDK_REV): set ANDROID_NDK_ROOT to its directory"
     NDK=$(cd "$NDK" && pwd -P)
 fi
+# Stage J: a JDK that has jni.h and compiles for Java 8 with --release (version 9 or later): JAVA_HOME, else that of the
+# javac on the PATH, else the first one under /usr/lib/jvm
+JDK=
+if on J; then
+    for d in "${JAVA_HOME:-/nonexistent}" "$(dirname "$(dirname "$(readlink -f "$(command -v javac || echo /nonexistent/bin/javac)")")")" /usr/lib/jvm/*; do
+        if [ -f "$d/include/jni.h" ] && [ -x "$d/bin/java" ] && "$d/bin/javac" --release 8 -version > /dev/null 2>&1; then JDK=$d; break; fi
+    done
+    [ -n "$JDK" ] || die "stage J needs a JDK of version 9 or later with jni.h: set JAVA_HOME or install openjdk-21-jdk-headless"
+fi
+
 # Stage RT (release tier): GCC 14 for AArch64 and CMake 4, outside the S0 pins. Without them the release tier
 # cannot give its verdict, so it stops here with exit 2; it never passes without them.
 GCC14=${GATE_GCC14:-aarch64-linux-gnu-gcc-14}
@@ -1082,7 +1098,7 @@ fi
 if on S0 || on S1 || on S3 || on S4 || on S6 || on S7 || on R || on S8 || on RT; then
 echo "== builds and harness runs"
 t=$(date +%s)
-if on S1 || on S6 || on S7 || on R; then
+if on J || on S1 || on S6 || on S7 || on R; then
     mkdir -p "$WORK/src/b"
     (cd "$REPO" && git ls-files -z --cached --others --exclude-standard |
         while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
@@ -3498,6 +3514,90 @@ if on R; then
         gate_cmp R.x86_haswell "x86-64 -march=haswell of the work tree == b22d839 built the same way, every kind but real 2-D" "$WORK/res/x86hp.txt" "$WORK/res/x86hb.txt" $KIND7
     fi
     info "R evaluation: $(since "$t")"
+fi
+
+# ==============================================================================================================
+if on J; then
+    echo "== J Java: the class nz.ac.waikato.ffts.FFTS and libffts_jni.so"
+    t=$(date +%s)
+    J=$WORK/j; mkdir -p "$J/classes"
+    JSRC=$WORK/src/b/java
+    # the defects of the controls: <name>|<file under java/>|<line>|<replacement>, exact lines that occur once
+    # offset: the output offset is ignored; lost: a copy buffer of a plan is never freed; overlap: only equal addresses are
+    # refused
+    J_PLANTS='offset|jni/ffts_jni.c|            (*env)->SetFloatArrayRegion(env, dst, doff, (jsize) p->out_floats, p->out);|            (*env)->SetFloatArrayRegion(env, dst, 0, (jsize) p->out_floats, p->out);
+lost|jni/ffts_jni.c|    free(p->in);|
+overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|        if (a == b) {'
+    PLANT_J=
+    while IFS='|' read -r p f a b; do
+        cp -a "$WORK/src/b" "$WORK/src/j_$p"
+        PLANT_J=$PLANT_J$(LC_ALL=C layout_mutate "$JSRC/$f" "$WORK/src/j_$p/java/$f" "$a" "$b")
+    done <<< "$J_PLANTS"
+    jni_build() { JAVA_HOME=$JDK build "$1" "$2" -DENABLE_JNI=ON -DENABLE_SHARED=OFF "${@:3}"; }
+    J_ABIS="arm64-v8a armeabi-v7a x86_64"
+    jni_build jni "$WORK/src/b" &
+    for a in $J_ABIS; do
+        jni_build "jni_$a" "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$a" -DANDROID_PLATFORM=android-21 &
+    done
+    while IFS='|' read -r p _; do jni_build "jni_$p" "$WORK/src/j_$p" & done <<< "$J_PLANTS"
+    wait
+    # the names that the native methods of the class must have: private static native <type> <name>(<parameters>)
+    printf '%s\n' complex_11d complex_1nd execute__JJLjava_nio_FloatBuffer_2ILjava_nio_FloatBuffer_2I execute__JJ_3FI_3FI free \
+        real_11d real_1nd | sed 's/^/Java_nz_ac_waikato_ffts_FFTS_/' > "$J/methods.txt"
+    st=0; built jni || st=1
+    dynsym_funcs "$WORK/b/jni/libffts_jni.so" > "$J/dyn.txt"; n=$(wc -l < "$J/dyn.txt")
+    cmp -s "$J/methods.txt" "$J/dyn.txt" || st=1
+    w=$(grep -c 'java/jni/.*warning:' "$WORK/log/jni.build" 2> /dev/null || true); [ "$w" = 0 ] || st=1
+    verdict J.build "$n" "$st" "libffts_jni.so for x86-64 Linux exports exactly the native methods of the class ($n functions); $w warning(s) in java/jni"
+    st=0
+    "$JDK/bin/javac" --release 8 -Xlint:all,-options -Werror -d "$J/classes" "$JSRC/src/nz/ac/waikato/ffts/FFTS.java" "$JSRC/test/FFTSTest.java" > "$J/javac.txt" 2>&1 || st=1
+    n=$(find "$J/classes" -name FFTS.class | wc -l)
+    verdict J.javac "$n" "$st" "the class and its test compile for Java 8 without a warning: $(grep -c . "$J/javac.txt" || true) line(s) from $("$JDK/bin/javac" -version 2>&1)"
+    # jtest <name> <library directory> [faults]: the contract test; output in $J/<name>.txt, status in $J/<name>.rc
+    jtest() {
+        local e=0
+        timeout "$JOB_TIMEOUT" "$JDK/bin/java" -Xcheck:jni -Djava.library.path="$2" -cp "$J/classes" FFTSTest "${@:3}" > "$J/$1.txt" 2>&1 || e=$?
+        echo "$e" > "$J/$1.rc"
+    }
+    # the library with the allocation hooks: java/jni of a source copy, java/test/alloc_hooks.c and the static library
+    jhooks() {
+        mkdir -p "$J/$1"
+        gcc -O2 -fPIC -shared -I"$2/include" -I"$JDK/include" -I"$JDK/include/linux" "$2/java/jni/ffts_jni.c" "$JSRC/test/alloc_hooks.c" \
+            "$WORK/b/jni/libffts.a" -lm -lpthread "$ALLOC_WRAP" -o "$J/$1/libffts_jni.so" > "$WORK/log/link.j_$1" 2>&1 || true
+    }
+    jhooks fault "$WORK/src/b"; jhooks fault_lost "$WORK/src/j_lost"
+    jtest contract "$WORK/b/jni" & jtest faults "$J/fault" faults & jtest offset "$WORK/b/jni_offset" &
+    jtest overlap "$WORK/b/jni_overlap" & jtest lost "$J/fault_lost" faults & wait
+    for r in contract:J.contract:"-Xcheck:jni, results, exceptions, offsets, buffers, threads" faults:J.faults:"the same and every allocation failing in turn"; do
+        IFS=: read -r p id d <<< "$r"
+        e=$(tail -n 1 "$J/$p.txt" 2> /dev/null); n=$(sed -nE 's/^END FFTSTest checks=([0-9]+)$/\1/p' <<< "$e"); st=0
+        { [ "$(cat "$J/$p.rc")" = 0 ] && [ -n "$n" ] && ! grep -qiE 'warning|exception|fatal' "$J/$p.txt"; } || st=1
+        verdict "$id" "${n:--}" "$st" "java/test/FFTSTest.java on $("$JDK/bin/java" -version 2>&1 | head -n 1) ($d): exit $(cat "$J/$p.rc"), $e"
+    done
+    st=0; n=0; d=""
+    for a in $J_ABIS; do
+        l=$WORK/b/jni_$a/libffts_jni.so; ok=1; built "jni_$a" || ok=0
+        dynsym_funcs "$l" > "$J/dyn.$a.txt"; cmp -s "$J/methods.txt" "$J/dyn.$a.txt" || ok=0
+        need=$(readelf -dW "$l" 2> /dev/null | sed -nE 's/.*\(NEEDED\).*\[(.*)\]/\1/p' | sort | tr '\n' ' ')
+        case $need in "libc.so libdl.so libm.so ") ;; *) ok=0 ;; esac
+        al=$(readelf -lW "$l" 2> /dev/null | awk '$1 == "LOAD" { print $NF }' | sort -u | tr '\n' ' ')
+        case $a:$al in armeabi-v7a:0x*) ;; *:"0x4000 ") ;; *) ok=0 ;; esac
+        if readelf -dW "$l" 2> /dev/null | grep -q TEXTREL; then ok=0; fi
+        if readelf --dyn-syms -W "$l" 2> /dev/null | grep -qE ' UND (mprotect|mmap)(@|$)'; then ok=0; fi
+        w=$(grep -c 'java/jni/.*warning:' "$WORK/log/jni_$a.build" 2> /dev/null || true); [ "$w" = 0 ] || ok=0
+        if [ $ok = 1 ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $a: $(wc -l < "$J/dyn.$a.txt") methods, needs $need, segments aligned to $al"
+    done
+    verdict J.android "$n" "$st" "libffts_jni.so of the Android ABIs at API 21: the same methods and nothing else, no text relocation, no run-time code, no warning in java/jni${d}"
+    st=0; n=0; d=""
+    [ "$PLANT_J" = 111 ] || { st=1; d="; replaced lines $PLANT_J, not 111"; }
+    for r in "offset:offsets: element" "overlap:overlap: null, not IllegalArgumentException" "lost:a block left"; do
+        p=${r%%:*}; r=${r#*:}
+        if [ "$(cat "$J/$p.rc")" = 1 ] && grep -qF "AssertionError: $r" "$J/$p.txt"; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: exit $(cat "$J/$p.rc"), $(grep -m 1 AssertionError "$J/$p.txt" | cut -c1-120)"
+    done
+    verdict J.control "$n" "$st" "the test on three libraries with one planted defect each (J_PLANTS) fails where it must${d}"
+    info "J evaluation: $(since "$t")"
 fi
 
 # ==============================================================================================================

@@ -285,6 +285,14 @@ R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of
 R.fused         4     build pairs with equal fused multiply-add counts, b22d839 against the work tree (ARM32 config A and neon-vfpv4, x86-64 default and haswell)
 R.a32_vfpv4     1112  runs of the ARM32 -mfpu=neon-vfpv4 build of the work tree equal to b22d839 built the same way
 R.x86_haswell   1112  runs of the x86-64 -march=haswell build of the work tree equal to b22d839 built the same way
+# J: the Java class and its JNI layer
+J.build         7     native methods exported by libffts_jni.so for x86-64 Linux, and nothing else
+J.javac         1     class file of the Java class, compiled for Java 8 without a warning
+J.contract      1624  checks of java/test/FFTSTest.java on the JVM with -Xcheck:jni
+J.faults        1737  the same with every allocation of the library and of the JNI layer failing in turn
+J.android       3     Android ABIs whose libffts_jni.so exports the same methods and needs the C and math libraries only
+J.control       3     planted defects of the JNI layer, each refused by the test
+
 S8.refdrift     1     reference hash file with one changed byte: exit 3
 S8.expect       2     planted expect errors (a wrong count, a criterion that never runs)
 S8.halfrun      28    runs printed by a harness that stops cleanly after half of the 56 c1d_small runs
