@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -31,8 +36,10 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 */
 
-#ifndef FFTS_MACROS_ALPHA_H
-#define FFTS_MACROS_ALPHA_H
+/* The V4SF operations of macros.h in portable C, for every target without SIMD code (upstream: macros-alpha.h). */
+
+#ifndef FFTS_MACROS_GENERIC_H
+#define FFTS_MACROS_GENERIC_H
 
 #if defined (_MSC_VER) && (_MSC_VER >= 1020)
 #pragma once
@@ -258,4 +265,4 @@ V4SF_ST(void *d, V4SF s)
     *r = s;
 }
 
-#endif /* FFTS_MACROS_ALPHA_H */
+#endif /* FFTS_MACROS_GENERIC_H */
