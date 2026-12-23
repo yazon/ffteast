@@ -14,8 +14,8 @@
 # Output: indented detail lines; the last line is the result. Exit 0 the test passed, 1 it failed, 2 usage.
 #
 # The plain query must give exactly "-I<stage>/include/ffts -L<stage>/lib -lffts -lm", with no variable defined on the
-# pkg-config command line, and the version of ffts.pc must be the version of the installed shared library
-# (libffts.so -> libffts.so.<version>).
+# pkg-config command line. The shared library is libffts.so -> libffts.so.<major> -> libffts.so.<version>, with the version
+# of ffts.pc, and libffts.so.<major> is its soname and what the program asks for.
 set -euo pipefail
 export LC_ALL=C
 
@@ -42,9 +42,12 @@ libs=$(pkg-config --libs ffts 2>&1) || fail "pkg-config --libs ffts failed: $lib
 [ "$(echo $cflags $libs)" = "$want" ] ||
     fail "the plain query gives '$(echo $cflags $libs | sed "s|$S|<stage>|g")', not '-I<stage>/include/ffts -L<stage>/lib -lffts -lm'"
 ver=$(pkg-config --modversion ffts 2>&1) || fail "pkg-config --modversion ffts failed: $ver"
-sover=$(readlink "$S/lib/libffts.so" | sed -n 's/^libffts\.so\.//p')
-[ -n "$sover" ] && [ "$ver" = "$sover" ] || fail "ffts.pc has the version '$ver', the shared library '${sover:-none}'"
-echo "  pkg-config: the plain query resolves to the staged prefix; version $ver, as the shared library; cflags '$(echo $cflags | sed "s|$S|<stage>|g")', libs '$(echo $libs | sed "s|$S|<stage>|g")'"
+major=${ver%%.*}
+[ "$(readlink "$S/lib/libffts.so")" = "libffts.so.$major" ] && [ "$(readlink "$S/lib/libffts.so.$major")" = "libffts.so.$ver" ] ||
+    fail "ffts.pc has the version '$ver', the shared library is $(readlink "$S/lib/libffts.so") -> $(readlink "$S/lib/libffts.so.$major")"
+soname=$(readelf -d "$S/lib/libffts.so" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')
+[ "$soname" = "libffts.so.$major" ] || fail "the soname is '$soname', not 'libffts.so.$major'"
+echo "  pkg-config: the plain query resolves to the staged prefix; version $ver, as the shared library, soname $soname; cflags '$(echo $cflags | sed "s|$S|<stage>|g")', libs '$(echo $libs | sed "s|$S|<stage>|g")'"
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/ffts-install-smoke.XXXXXX")
 trap 'rm -rf "$W"' EXIT
@@ -73,7 +76,7 @@ EOF
 # shellcheck disable=SC2086
 "$CC" -O2 $cflags "$W/smoke.c" $libs -Wl,-rpath,"$S/lib" -o "$W/smoke" > "$W/cc.log" 2>&1 || fail "compile and link failed: $(head -n 3 "$W/cc.log")"
 needed=$(readelf -d "$W/smoke" | sed -n 's/.*(NEEDED).*\[\(libffts[^]]*\)\].*/\1/p')
-[ -n "$needed" ] || fail "the program does not load a shared libffts (the staged libffts.so was not used)"
+[ "$needed" = "$soname" ] || fail "the program asks for '$needed', not for '$soname' (the staged libffts.so was not used)"
 out=$(cd "$W" && "${EMU[@]}" ./smoke 2>&1) && st=0 || st=$?
 echo "  program: linked against $needed from <stage>/lib; run: $out"
 [ "$st" = 0 ] || fail "the program exited $st"
