@@ -1311,6 +1311,14 @@ if on R; then build ra32n "$WORK/src/a32r" "${A32B[@]}" & build x86p "$WORK/src/
               BUILDS+=(ra32n ra32g x86p ra64mac ra64win)
               if ! on S6; then R64=ra64; build ra64 "$WORK/src/b" -DCMAKE_TOOLCHAIN_FILE="$TC64" & BUILDS+=(ra64); fi; fi
 if on R || on S7; then build x86b "$WORK/src/b" & BUILDS+=(x86b); fi
+# more ways to build for x86-64 Linux (R): with clang, the NDK's, in Release (x86c) and Debug (x86cd), with GCC in Debug
+# (x86d) and without the static library (x86o)
+if on R; then
+    CLX=(-DCMAKE_C_COMPILER="$NDKCC" -DCMAKE_ASM_COMPILER="$NDKCC" -DCMAKE_C_FLAGS=--target=x86_64-linux-gnu)
+    build x86c "$WORK/src/b" "${CLX[@]}" -DENABLE_SHARED=ON & build x86cd "$WORK/src/b" "${CLX[@]}" -DCMAKE_BUILD_TYPE=Debug &
+    build x86d "$WORK/src/b" -DCMAKE_BUILD_TYPE=Debug & build x86o "$WORK/src/b" -DENABLE_SHARED=ON -DENABLE_STATIC=OFF &
+    BUILDS+=(x86c x86cd x86d x86o)
+fi
 # x86-64 Android, for the emulator: the default configure at API 21. S7 compares its real transforms with x86b
 if on S7; then build x64a "$WORK/src/b" "${NDKX[@]}" -DENABLE_SHARED=ON & BUILDS+=(x64a); fi
 if on S8; then build x86t "$WORK/src/x86t" & BUILDS+=(x86t); fi
@@ -1789,7 +1797,7 @@ if on S8; then
 fi
 if on R; then
     if built x86p; then hl x86p "${CCX[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/x86p/libffts.a" -lm || die "cannot link the pristine x86-64 harness"; fi
-    if built x86b; then hl x86b "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/x86b/libffts.a" -lm || true; fi
+    for b in x86b x86c; do if built $b; then hl $b "${CCX[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/b/$b/libffts.a" -lm || true; fi; done
 fi
 if on R && [ "$FULL" = 1 ]; then
     hl a32v4p "${CC32[@]}" -I"$WORK/src/p/include" "$HASH" "$WORK/b/a32v4p/libffts.a" -lm -static || die "cannot link the pristine ARM32 neon-vfpv4 harness"
@@ -2118,7 +2126,7 @@ fi
             case $k in r1d | r2d) echo "ra32n|q32|h/ra32n||$k" ;; esac
             case " $KIND_OOP c1d_small_ip bluestein_ip c2d_ip " in *" $k "*) echo "ra32g|q32|h/ra32g||$k" ;; esac
             # c1d_ip is not supported, and its wrong results are not those of the run-time code of b22d839
-            case " $KIND_OOPC r1d r2d " in *" $k "*) echo "x86b|native|h/x86b||$k"; [ "$k" = r2d ] || echo "x86p|native|h/x86p||$k" ;; esac
+            case " $KIND_OOPC r1d r2d " in *" $k "*) echo "x86b|native|h/x86b||$k"; echo "x86c|native|h/x86c||$k"; [ "$k" = r2d ] || echo "x86p|native|h/x86p||$k" ;; esac
         fi
         if ! on R && on S7; then case $k in r1d | r2d) echo "x86b|native|h/x86b||$k" ;; esac; fi
         if on R && [ "$FULL" = 1 ]; then
@@ -3204,7 +3212,7 @@ if on S7; then
     dynsym_funcs "$WORK/b/x64a/libffts.so" > "$WORK/s7/dyn.x64a.txt"
     n=$(wc -l < "$WORK/s7/dyn.x64a.txt")
     { [ "$na" = 8 ] && cmp -s "$WORK/s7/api.txt" "$WORK/s7/dyn.x64a.txt"; } || st=1
-    r=$(cat "$WORK"/b/x64a/CMakeFiles/ffts_*.dir/flags.make 2> /dev/null | grep -c '^C_DEFINES.* -DHAVE_SSE3' || true); [ "$r" = 2 ] || st=1
+    r=$(cat "$WORK"/b/x64a/CMakeFiles/ffts_s*.dir/flags.make 2> /dev/null | grep -c '^C_DEFINES.* -DHAVE_SSE3' || true); [ "$r" = 2 ] || st=1
     verdict S7.x64.build "$n" "$st" "x86_64 Android, API 21, the default configure: libffts.so exports exactly the $na API functions of include/ffts.h ($n functions); SSE code in $r of 2 libraries"
     # the SSE code: a32 in the complex kinds, the x86-64 build of the work tree in the real ones
     # shellcheck disable=SC2086
@@ -3480,6 +3488,21 @@ if on R; then
     st=0; r=$(tr_ok ra32 ra32g) || st=1
     verdict R.a32_transpose "${r%% *}" "$st" "ab/ab_loops.c tr on ARM32 config A and generic C of the work tree: transposes w, h = 1...40 and 15 larger shapes, buffers next to a PROT_NONE page, 0, 4, 8 and 12 bytes after it or flush before it, equal to their definition: ${r#* }"
     gate_cmp R.x86 "x86-64 default configure of the work tree, the SSE code == b22d839's (+ the double_t fix), its run-time code, every kind but real 2-D and the unsupported c1d_ip" "$WORK/res/x86p.txt" "$WORK/res/x86b.txt" $KIND_OOPC r1d
+    hash_file x86b $KIND_OOP; hash_file x86c $KIND_OOP
+    gate_cmp R.x86_clang "the same configure with clang == with GCC, every kind out of place" "$WORK/res/x86b.txt" "$WORK/res/x86c.txt" $KIND_OOP
+    st=0; n=0; d=""
+    for b in x86c x86cd x86d x86o; do
+        l=$WORK/b/$b/libffts.a; [ $b = x86o ] && l=$WORK/b/$b/libffts.so
+        e=0; built $b || e=1; a=-; c=-
+        if [ $e = 0 ]; then
+            a=0; "$WORK/b/$b/ffts_test" 1024 -1 > "$WORK/log/$b.test" 2>&1 || a=$?
+            c=0; { g++ -std=c++11 -Wall -Wextra -Werror -I"$WORK/src/b/include" "$HERE/e2e/user.cpp" "$l" -lm -Wl,-rpath,"$WORK/b/$b" -o "$WORK/h/user_$b" &&
+                   "$WORK/h/user_$b"; } > "$WORK/log/$b.user" 2>&1 || c=$?
+        fi
+        if [ "$e$a$c" = 000 ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $b: build $e, ffts_test $a, C++ $c"
+    done
+    verdict R.builds "$n" "$st" "x86-64 Linux with clang in Release (x86c) and Debug (x86cd), with GCC in Debug (x86d) and without the static library (x86o): each builds, runs ffts_test and links with a C++ program (e2e/user.cpp)${d}"
     st=0; r=$(c2d_eval ra32 ra32g x86b) || st=1
     verdict R.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on ARM32 config A, ARM32 generic C and x86-64: complex 2-D transforms of the shapes 2...24 x 2...24 equal to a DFT: ${r#* }"
     st=0; r=$(alloc_eval ra32 ra32g x86b) || st=1

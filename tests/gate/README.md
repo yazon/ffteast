@@ -14,7 +14,7 @@ and push (`.github/workflows/gate.yml`), and the same command runs it locally.
 
       sudo apt-get install gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf binutils-aarch64-linux-gnu \
           binutils-arm-linux-gnueabihf libc6-dev-arm64-cross libc6-dev-armhf-cross \
-          qemu-user cmake python3 pkg-config
+          qemu-user cmake python3 pkg-config g++
 
   The gate pins GCC 13.x for both cross compilers and qemu 8.2 or newer, as Ubuntu 24.04 ships them. It runs the
   distribution's `cmake` (3.28).
@@ -595,7 +595,10 @@ the three Android ABIs are built and inspected, not run (`J.android`). A small p
 `add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants three defects.
 
 The x86_64 Android build is for emulators. It has the SSE code of the x86-64 build. Its static programs run on the gate's
-host (`S7.x64.*`), and its results equal a32 in the complex kinds and the x86-64 build in the real ones. `R.x86` compares the SSE code of the x86-64 build with `b22d839`, which generates its code at run time.
+host (`S7.x64.*`), and its results equal a32 in the complex kinds and the x86-64 build in the real ones. `R.x86` compares
+the SSE code of the x86-64 build with `b22d839`, which generates its code at run time, and `R.x86_clang` a build with clang
+with the one with GCC. `R.builds` builds for x86-64 Linux in more ways, Debug and the shared library alone among them, and
+links each with a C++ program.
 
 `e2e/plan_mem.c` makes, runs and frees plans of every kind and of many sizes (`S6.mem`). It is linked against an x86-64
 build of the work tree with the address and leak sanitizers, so an access outside an object, a constant table included,

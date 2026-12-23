@@ -280,6 +280,8 @@ R.a32_off4      1148  runs of every out-of-place kind of ARM32 config A with the
 R.a32_off8      1148  the same 8 bytes off
 R.a32_transpose 12920 transposes of the loop harness on ARM32 config A and generic C equal to their definition (6460 each)
 R.x86           1064  runs of the x86-64 default build of the work tree equal to b22d839 with its run-time code (every kind out of place but real 2-D)
+R.x86_clang     1148  runs of the same configure with clang equal to those with GCC (every kind out of place)
+R.builds        4     more x86-64 Linux builds (clang Release and Debug, GCC Debug, shared library only) that run ffts_test and link with a C++ program
 R.c2d           3174  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT on ARM32 config A, ARM32 generic C and x86-64 (1058 each)
 R.alloc         354   the same on ARM32 config A, ARM32 generic C and x86-64 (118 each)
 R.plans         2646  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A, ARM32 generic C and x86-64 builds of the work tree (882 each)
