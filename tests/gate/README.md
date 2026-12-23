@@ -181,8 +181,8 @@ four of them on glibc:
 * plain (every tier): the committed e and o kernels with the plain x source, and the generic C real 1-D loops
   (`patches/plain.patch`). No operation of this library is fused, and it equals the ARM32 references;
 * model (every tier): `scaffold/ref_kernels.c` and `oracle/ref.c` built with `-DREF_FUSED`, C stand-ins with the
-  kernels' signatures, and the generic C real 1-D loops with `fmaf` (`patches/model.patch`, on top of `plain.patch`).
-  It is the reference of kern;
+  kernels' signatures, and the real 1-D loops of the library under test in plain C with `fmaf` (`patches/model.patch`,
+  on top of `plain.patch`). It is the reference of kern;
 * scaf (full tier): the stand-ins with `oracle/ref.c` as it is, on the sources of plain. They test everything around the
   kernels on its own: the CMake wiring, the driver schedule of `src/ffts_static.c`, the plan, the twiddle-table layout A
   and the allocator.
@@ -210,7 +210,8 @@ the API, and every linked file has a non-executable stack. `elf/inline_asm.py` c
 (`S2.inline_asm`), which the scans of the kernel objects do not reach. It reads each asm statement of the C sources from
 the output of the compiler's preprocessor and takes the registers that every instruction reads and writes from a closed
 vocabulary. Each written register must be in the clobber list and none may be v8–v15, x18 or sp; `"memory"` must be
-there; a written operand must be `"+r"`; and no register may be read before the statement writes it. A result cannot
+there; a written operand must be `"+r"`; no register may be read before the statement writes it; and a statement has no
+branch but one `cbnz` at its end, back to its one label. A result cannot
 show most of these defects: a loop that destroys the caller's v8 computes the right output. The number of statements and
 of their `fmla` and `fmls` is pinned. S8 plants a defect for each rule in copies of `src/ffts_real.c` (`ASM_PLANTS`,
 `S8.inline_asm`).
@@ -381,42 +382,50 @@ rule for the process ids (`S8.v7a_pid`).
 ### Plain, model and the library under test
 
 The library under test fuses the twiddle products of the x kernels (x4, x8, x8_t; `tools/neon64/README.md`, "The fused
-form of the x kernels", has the rule) and the products of the real 1-D loops (`src/ffts_real.c`, whose comment has
-theirs). Its results therefore differ from those of the ARM32 assembly in the last bits, and no ARM32 output can be
-compared with them. Three links prove it, and the names of the criteria say which one a criterion belongs to:
+form of the x kernels", has the rule) and products of the real 1-D loops (`src/ffts_real.c`, whose comment has
+theirs). The real loops also compute the outputs k and N/2 − k together, from one table, and so add in another order
+than the generic C loops. The results therefore differ from those of the ARM32 assembly in the last bits, and no ARM32
+output can be compared with them. Three links prove it, and the names of the criteria say which one a criterion belongs
+to:
 
 1. **plain = ARM32.** The plain form has every product rounded. `gen_x48.py --form plain` writes its x source into the
    work directory; its sha256 is pinned (`PLAIN_SHA`) and it is never committed. The x kernels were committed in this
-   form before they were fused. With the committed e and o kernels and the generic C real loops it gives the ARM32
+   form before they were fused. With the committed e and o kernels and the generic C real loops with their two tables
+   (`patches/plain.patch` turns off the one condition that selects the AdvSIMD loops) it gives the ARM32
    results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
 2. **The rule.** The committed x kernels compute the expressions of the ARM32 source, each twiddle sum fused at its
    place and in the way that the rule says. `check_x48.py --form fused` proves it symbolically; it derives the fused
    expressions itself (S1). `S8.fused.*` are the mutants and controls of this form.
 3. **The library under test = the C model.** The model is written from the rule and not from the assembly or the
    generator: `oracle/ref.c` built with `-DREF_FUSED`, whose x4 and x8 call `fmaf` in the places that the rule names and
-   compute im(z·conj w) negated, as the kernels do, and the generic C real loops with `fmaf` (`patches/model.patch`).
+   compute im(z·conj w) negated, as the kernels do, and the real transforms from their formulas, one pair of outputs at
+   a time, with `fmaf` (`patches/model.patch`).
    Without the macro `ref.c` is the model of the ARM32 kernels. The library under test, called kern, must equal the
    model bit for bit in every kind, sign, pattern, offset and FPCR mode. Criteria: `S<n>.kern.*`.
 
 For the x kernels the second link proves the rule on the committed code. The real loops have no symbolic proof, so
-their place in the chain rests on the model, and two checks tie the model's real loops to the generic C ones, which
+their place in the chain rests on the model, and three checks tie the model's real loops to the generic C ones, which
 plain compares with ARM32:
 
+* the model takes its table from the two tables of the generic C loops, word by word, so a wrong table of the library
+  under test shows as a difference;
 * the model's loops are C code of their own. `S2.model.real_c` pins the fused operations of the model's `ffts_real.c`
   object (one scalar `fmadd`, no vector one) and requires that its preprocessed source does not contain the AdvSIMD
   loop, which would otherwise be compared with itself; plain must have no fused operation there at all.
   `S8.model.real_c` builds both without `patches/plain.patch`: every number goes red;
-* the model's loops add the right products in the right order. Compiled with `-DMODEL_UNFUSED`, which rounds each
-  product before it is added and changes nothing else, they must equal the loops of plain in every line of the loop
-  harness of AB under FPCR = FZ\|DN (`AB.model_unfused`; under FPCR = 0 the compiler chooses between two NaNs in the
-  generic C). Exchanged products, one pair in each direction, must differ (`AB.cplant_order_fwd`,
-  `AB.cplant_order_inv`).
+* the model's loops compute the same function. Even with every product rounded they could not give the bits of the
+  generic C loops, because they add in another order. So the part `dya` of the loop harness of AB gives both loops
+  tables and inputs for which no operation rounds: the table value t[k] a random multiple of 1/8, for the generic C
+  loops the two table values that the formulas derive from it, and inputs that are multiples of 1/8. The results must
+  then be equal as numbers, output for output, at every N, for the model (`AB.model_exact`) and directly for the library
+  under test (`AB.real_exact`, `AB.real_ndk_exact`). A model with one wrong sign, one in each direction, must differ
+  (`AB.cplant_exact_fwd`, `AB.cplant_exact_inv`).
 
-So the generic C expression fixes the four products of a real loop's sum, their signs, the two that are added first and
-the order of the other two. It cannot say which of the first two is the rounded one, since their unfused sum is the same
-either way. That is the choice of the rule, stated in the comments of `src/ffts_real.c` and of `patches/model.patch`;
+So the generic C expression fixes every product of the real loops, its sign and the elements it takes. It cannot say in
+which order the loops add and which product is the rounded one, since no exact result depends on that. That is the
+choice of the rule, stated in the comments of `src/ffts_real.c` and of `patches/model.patch`;
 kern and the model must make the same choice (`AB.cplant_round` shows that a difference is seen), but no check would
-notice if both made the other one.
+notice if both made another one, unless the error grew over the numeric bound of S6.
 
 Everything that is not a fused sum is tied to ARM32 in the third link too:
 
@@ -435,6 +444,8 @@ Everything that is not a fused sum is tied to ARM32 in the third link too:
 
 The model gives the NaN results of the kernels' instructions only up to the payload, so the comparisons under FPCR = 0
 canonicalise NaNs; the loop harness of AB compares the real loops with their NaN payloads, which `model.patch` computes.
+Only N = 4 is compared without them: that size is scalar C in the library under test, so the compiler chooses between
+two NaNs.
 
 `ref` of `S3.kern` replays the model that recorded the references, so it only shows that they are read and replayed
 consistently.
@@ -518,35 +529,41 @@ model and the library under test:
 
 * **The real 1-D loops.** `ffts_init_1d_real` with the inner complex transform replaced by a copy, so that
   `ffts_execute` applies exactly the post-processing loop of the forward transform or the pre-processing loop of the
-  inverse to the input. The corpus has the powers of two N = 4…4096 except 512 and 2048. N = 4 runs the fused loops'
-  two-lane block, which no shape of `ab_hash.c` reaches, N = 8 their single group of four lanes, the others N/16 pairs
-  of groups. Both directions, out of place and in place, six ordinary patterns
+  inverse to the input. The corpus has the powers of two N = 4…4096 except 2048. In the library under test N = 4 is
+  scalar code, which no shape of `ab_hash.c` reaches, N = 8 one group of two lanes, N = 16 one of four, and the others
+  N/32 times two groups of four. Both directions, out of place and in place, six ordinary patterns
   (uniform, exact small values with signed zeros, sparse ±0, subnormals, infinities, all NaNs with their own payloads)
   and two NaN-pair sweeps: `groups` puts, in 18 executions, a pair of NaNs with their own payloads, quiet or
   signalling, on every pair of the four input words of every output word, so that every addition of every output
   word meets two different NaNs; `allpairs`
-  (N ≤ 64, out of place) runs every pair of input words as quiet NaNs.
-* **NaNs in the tables** (part `tab`). The same loops with NaNs in the plan's tables `A` and `B` as well as in the
+  (N ≤ 64, out of place) runs every pair of input words as quiet NaNs. The lines `real_ov` put the output 1…N + 2 floats
+  after or before the input, so that the buffers overlap in part.
+* **The path.** The library under test writes a forward transform of N ≤ 256 straight to the output if the buffers do
+  not overlap. The copy that stands for the inner transform flags every call whose output overlaps its input, which a
+  real inner transform does not stand, and counts the lines in which it wrote to the output: exactly the forward ones
+  out of place with N ≤ 256 (`AB.real_path`). No result shows that limit.
+* **NaNs in the tables** (part `tab`). The same loops with NaNs in the plan's table as well as in the
   input, one line per N and direction, so that both factors of every product are NaNs in some execution, and an exchange
   of the factors shows. Only the library under test and the model run it, because the compiler orders the factors of the
   generic C loops as it likes.
+* **Exact data** (part `dya`). The same loops with tables and inputs for which no operation rounds, described above.
 * **The transposes.** `ffts_transpose` on every w, h = 1…40 and 15 larger shapes, input words that are distinct tags.
   The AdvSIMD form moves blocks of 8 input rows × 2 columns and copies the last column of an odd w and the last
   h mod 8 rows word by word; an odd w together with h mod 8 ≠ 0, which only these shapes have (no transform shape of
   `ab_hash.c`), runs both edges.
 * **Memory.** Every buffer a loop touches lies in a mapping of its own next to a `PROT_NONE` page: the user buffers
-  and, for the real loops, the plan's `buf` and copies of its tables `A` and `B` (the plan's own pointers come back
-  before `ffts_free`). Four placements: each user buffer starts 0, 4 or 16 bytes after its page, or ends at it; the
-  plan buffers keep the 32-byte alignment the library assumes. A read or write past that end faults (exit 139, the
-  configuration named on stderr), and the other bytes of each mapping must keep their fill.
+  and, for the real loops, the plan's `buf` and copies of its tables, `A` and `B` or `A` alone (the plan's own pointers
+  come back before `ffts_free`). Four placements: each user buffer starts 0, 4 or 16 bytes after its page, or ends at
+  it; the plan buffers keep the 32-byte alignment the library assumes. A read or write past that end faults (exit 139,
+  the configuration named on stderr), and the other bytes of each mapping must keep their fill.
 
-Each line carries a 128-bit hash of the raw output words (the real loops: also of the plan's `buf`) and flags for
-changed bytes outside the outputs, a changed input or table, a changed FPCR and, for the transposes, output words
+Each line carries a 128-bit hash of the raw output words (the generic C real loops: also of the plan's `buf`) and flags
+for changed bytes outside the outputs, a changed input or table, a changed FPCR and, for the transposes, output words
 that differ from the definition `out[i*h + j] = in[j*w + i]`. The real loops run under FPCR = 0, FZ\|DN and RM on
 glibc and under FPCR = 0 on the NDK; the transposes, pure moves, under FPCR = 0. The real loops of the library under
 test must equal the model's byte for byte, NaN payloads included (`AB.real_fpcr0`, `AB.real_fzdn`, `AB.real_rm`,
-`AB.real_ndk_fpcr0`), under FPCR = 0 also with NaNs in the tables (`AB.real_tables`, `AB.real_ndk_tables`). Those of the
-model compiled with `-DMODEL_UNFUSED` must equal plain's under FZ\|DN (`AB.model_unfused`, above). Those of plain,
+`AB.real_ndk_fpcr0`), under FPCR = 0 also with NaNs in the tables (`AB.real_tables`, `AB.real_ndk_tables`), and on exact
+data plain's (`AB.real_exact`, above). Those of plain,
 which are the generic C loops, and the transposes of the library under test must equal base's (`AB.loops_fpcr0`,
 `AB.loops_fzdn`, `AB.loops_rm`, `AB.loops_ndk_fpcr0`). No line may be flagged, and `AB.loops_tr_self` requires every
 transpose of base and of the library under test, with both compilers, to equal its definition.
@@ -556,16 +573,22 @@ The self-test plants defects in copies of `src/ffts_real.c` and `src/ffts_transp
 `ffts_static` target of the library under test and put into a copy of its `libffts.a` in place of its object. Each runs
 its part of the harness under FPCR = 0. The real loops: the unchanged copy must give the library's `.text` and the
 model's lines (`AB.cplant_null`). Each defect must differ from the model for exactly the sizes N that run it: in the
-pair of groups (N ≥ 16) the wrong product of a sum rounded (`AB.cplant_round`), a product not fused
+loop of two groups (N ≥ 32) the wrong product of a sum rounded (`AB.cplant_round`), a product not fused
 (`AB.cplant_unfused`), `fmls` for `fmla` (`AB.cplant_sign`), an operand of the right group taken from the left one
-(`AB.cplant_group`), swapped factors of an `fmls`, which change only the sign of a NaN (`AB.cplant_nan`), swapped
+(`AB.cplant_group`), mirrored outputs with exchanged lanes (`AB.cplant_lanes`), swapped factors of an `fmls`, which
+change only the sign of a NaN (`AB.cplant_nan`), swapped
 factors of an `fmla`, which only the part with NaNs in the tables sees (`AB.cplant_factors`), and the pointer of c
-stepped once per pair instead of twice (`AB.cplant_cstep`, N ≥ 32: N = 16 has one pair and stays right); a defect in the
-single group (`AB.cplant_block8`, N = 8 only) and one in the two-lane block (`AB.cplant_block4`, N = 4
-only). The transposes: the unchanged copy must give the library's `.text`, base's lines and no failed definition
-check (`AB.cplant_tr_null`); the last h mod 8 rows without the last column of an odd w (`AB.cplant_tr_col`) and one
-`stp` of the 8 × 2 block that stores a `zip2` result in the place of a `zip1` result (`AB.cplant_tr_zip`) must differ
-from base and fail the definition check. The shipped sources have no plant switch.
+stepped once per iteration instead of twice (`AB.cplant_cstep`, N ≥ 64: N = 32 has one iteration and stays right); a
+defect in the one group of four lanes (`AB.cplant_block16`, N = 16 only), in that of two lanes (`AB.cplant_block8`,
+N = 8 only) and in the scalar code (`AB.cplant_block4`, N = 4 only); the table split for N = 16 too (`AB.cplant_split`), the
+middle output not conjugated (`AB.cplant_middle`), the copy of the upper half two floats short (`AB.cplant_copy`), and
+the direct path although the buffers overlap, everywhere (`AB.cplant_overlap`) or by one float (`AB.cplant_edge`), both
+for N ≤ 256. A copy that is one float short is no defect: the last float is the imaginary part of output N/2, which is
+set to zero after it. Nor is a direct path when only the last two floats of the output overlap the input, which the
+inner transform does not write. The transposes: the unchanged copy must give the library's `.text`, base's lines and no
+failed definition check (`AB.cplant_tr_null`); the last h mod 8 rows without the last column of an odd w
+(`AB.cplant_tr_col`) and one `stp` of the 8 × 2 block that stores a `zip2` result in the place of a `zip1` result
+(`AB.cplant_tr_zip`) must differ from base and fail the definition check. The shipped sources have no plant switch.
 
 ## The constructor checks
 
@@ -583,6 +606,15 @@ SIMD transposes of ARM32 and x86-64 move whole blocks of 8 × 8, and the shapes 
 8, so it alone sees a shape for which the portable transpose was not taken. It runs on the library under test and the
 generic C build (`S6.c2d`), on ARM32 and x86-64 (`R.c2d`) and on the x86_64 Android build (`S7.x64.c2d`). The control
 `S8.x86_transpose` removes the condition on x86-64: exactly the shapes with a size that is not a multiple of 8 fail.
+
+`e2e/real_bufs.c` runs real 1-D transforms, N = 4…2048 in both directions, for every relation of their two buffers. The
+library under test takes one of two paths by the size and by whether the buffers overlap, and the other harnesses have
+no buffers that overlap in part. The out-of-place result is compared with a double-precision DFT, and every other case
+must give its words: buffers 0, 4, 8 and 12 bytes after or before an inaccessible page, apart and in place, and the
+output 1…N + 2 floats after or before the input. An input that the output does not overlap must be unchanged. For inputs
+with signed zeros the imaginary part of output 0 must be a zero and that of output N/2 +0, bit for bit. It runs on the
+library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`). The control `S8.real_bufs` plants five
+defects of the table, the middle output, the copy and the choice of the path, each seen at its sizes N.
 
 `e2e/alloc_fail.c` is linked with `ld --wrap` on the allocation functions and lets every allocation of every constructor
 fail, one after the other, once with the later ones succeeding and once with all of them failing. The call must return

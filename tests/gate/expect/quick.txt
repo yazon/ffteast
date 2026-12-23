@@ -63,7 +63,7 @@ S2.neon_nm      20    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a 
 S2.neon_kern    6     kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 37 clang; e, o, x) clean by the kernel scans
 S2.neon_text    6     the same kernel objects whose .text has the pinned size and sha256 of S1
 S2.neon_scan    24    objects of libffts.a and libffts.so of the NEON builds (glibc 12, NDK API 37 12) without FPCR/FPSR access and (NDK) x18 use, with 104 fused multiply-adds per file
-S2.neon_fused   416   fused operations of the NEON builds (glibc, NDK API 37; libffts.a and libffts.so, 104 each): 56 in the x object, in their exact number per function, 48 in that of ffts_real.c, none in any other
+S2.neon_fused   320   fused operations of the NEON builds (glibc, NDK API 37; libffts.a and libffts.so, 80 each): 56 in the x object, in their exact number per function, 24 in that of ffts_real.c, none in any other
 S2.neon_warn    14    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK API 37 clang 9)
 S2.neon_dynsym  2     shared libraries of the NEON builds (glibc, NDK API 37) that export exactly the 8 API functions, no kernel
 S2.neon_stack   4     libffts.so and ffts_test of the NEON builds with a non-executable stack (GNU_STACK RW)
@@ -118,7 +118,8 @@ S6.kern.model   1932  runs of the library under test equal to its C model, every
 S6.kern.shared  1812  runs of the library under test's shared-library harness, byte-identical to its static one
 S6.kern.bound   156   pattern-0 out-of-place runs of the library under test within the numeric error bound
 S6.kern.ip      784   in-place runs of the library under test equal to out of place (the four kinds)
-S6.kern.differs 868   out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
+S6.kern.bufs    390   cases of e2e/real_bufs.c on the library under test: real 1-D, N = 4...2048, equal to a DFT and the same words for buffers apart (four offsets, next to inaccessible pages), in place and overlapping in part, the zero imaginary parts
+S6.kern.differs 905 out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
 S6.kern.symmetry 4109520 comparisons of e2e/symmetry.c on the library under test, the six identities that the fused form keeps, none violated
 S6.plain.patch  1     patches/plain.patch (the generic C real loops) applies to the work tree with --fuzz=0
 S6.plain.build  2     libffts.a and libffts.so of the plain library: the committed e and o kernels, the generated plain x source and the generic C real loops
@@ -131,7 +132,7 @@ S6.plain.shared 1812  runs of the plain library's shared-library harness, byte-i
 S6.plain.bound  156   pattern-0 out-of-place runs of the plain library within the numeric error bound
 S6.plain.ip     784   in-place runs of the plain library equal to out of place (the four kinds)
 S6.plain.symmetry 4895760 comparisons of e2e/symmetry.c on the plain library, its seven identities, none violated
-S6.model.patch  1     patches/model.patch (the generic C real loops with fmaf) applies on top of plain.patch with --fuzz=0
+S6.model.patch  1     patches/model.patch (the real loops of the library under test in plain C with fmaf) applies on top of plain.patch with --fuzz=0
 S6.model.build  2     libffts.a and libffts.so of the C model of the library under test: scaffold/ref_kernels.c, oracle/ref.c with -DREF_FUSED and the patched real loops
 S6.model.configure 2  objects of the stand-ins in its libffts.a (no assembly; HAVE_NEON, -DREF_FUSED and -ffp-contract=off, no CMake warning)
 S6.plans        1764  constructor calls of e2e/plan_args.c with the right answer (882 on the library under test, 882 on the generic C build)
@@ -208,6 +209,7 @@ S8.plans        198   plans that b22d839, without the constructor checks, makes 
 S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison with a DFT when one output word is a NaN
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
 S8.alloc        3     planted defects of the allocation checks (two unchecked blocks, a lost one), each seen by e2e/alloc_fail.c
+S8.real_bufs    5     planted defects of the real 1-D transforms (the layout of the table, the middle output, a short copy, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
@@ -231,7 +233,7 @@ S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning) in the logs of the default builds (glibc, NDK API 37)
 S8.model.real_c 6     numbers of S2.model.real_c over their pins without patches/plain.patch, so with the AdvSIMD loop: three of the model, three of the plain library
-S8.inline_asm   11    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: ten planted defects of its inline assembly (v8, v8 declared, v0-v7 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a missing statement) red, the unchanged copy clean
+S8.inline_asm   12    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: eleven planted defects of its inline assembly (v8, v8 declared, v0-v7 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a loop without its branch, a missing statement) red, the unchanged copy clean
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)

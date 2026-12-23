@@ -156,9 +156,10 @@ Notes
 * The constructors of the real transforms return NULL for a size or rank that is not supported: 1-D sizes that are not
   a power of two N ≥ 4, a last 2-D size N2 that is not, and any rank but 2 in `ffts_init_nd_real`.
 * The AArch64 NEON build uses fused multiply-add in the twiddle products of every pass after the first and in the loop
-  that the real transforms add to a complex one. Its results are the same for every compiler, core and buffer
-  alignment. The portable C build and the 32-bit ARM NEON build round differently, so their results differ from these
-  in the last bits.
+  that the real transforms add to a complex one. That loop also computes two outputs together, which the other builds do
+  not. The results of the build are the same for every compiler, core and buffer alignment; only a NaN can have another
+  payload, in a real transform of N = 4. The portable C build and the 32-bit ARM NEON build round differently, so their
+  results differ from these in the last bits.
 * On AArch64 the library runs under the caller's FPCR and never changes it. In the default IEEE mode subnormals are
   kept, whereas the 32-bit ARM NEON code always flushes them to zero. A program linked by GCC with `-ffast-math` or
   `-Ofast` starts with flush-to-zero on.

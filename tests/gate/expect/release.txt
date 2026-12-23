@@ -54,7 +54,7 @@ S2.neon_nm      30    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a 
 S2.neon_kern    12    kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 21 and 37 clang, the BTI build; e, o, x) clean by the kernel scans
 S2.neon_text    9     the kernel objects of the builds without branch protection whose .text has the pinned size and sha256 of S1
 S2.neon_scan    36    objects of libffts.a and libffts.so of the NEON builds (glibc 12, NDK API 21 and 37 24) without FPCR/FPSR access and (NDK) x18 use, with 104 fused multiply-adds per file
-S2.neon_fused   1040  fused operations of the NEON builds (glibc, NDK API 21 and 37, both BTI builds; libffts.a and libffts.so, 104 each): 56 in the x object, in their exact number per function, 48 in that of ffts_real.c, none in any other
+S2.neon_fused   800   fused operations of the NEON builds (glibc, NDK API 21 and 37, both BTI builds; libffts.a and libffts.so, 80 each): 56 in the x object, in their exact number per function, 24 in that of ffts_real.c, none in any other
 S2.neon_warn    23    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK clang 9 at API 21 and 9 at API 37)
 S2.neon_dynsym  6     shared libraries of the NEON builds (scaffold, glibc, NDK API 21 and 37, both BTI builds) that export exactly the 8 API functions, no kernel
 S2.neon_stack   12    libffts.so and ffts_test of the same six builds with a non-executable stack (GNU_STACK RW)
@@ -158,7 +158,8 @@ S6.kern.lut     62916800 bytes of the library under test's plan-table dump, equa
 S6.kern.lutspec 6290848 words of p->ws of the library under test's plans equal to the layout-A scalar spec
 S6.kern.g1gen   4     files that g1_gen with ld --wrap writes through the library under test: the three references of S3.kern.refs byte for byte, and the manifest with the calls of the golden one; no footprint violation
 S6.kern.g1e2e   28    transforms of golden_big (24) and golden_huge (4), recorded again, where the library under test equals the last pass
-S6.kern.differs 868   out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
+S6.kern.bufs    390   cases of e2e/real_bufs.c on the library under test: real 1-D, N = 4...2048, equal to a DFT and the same words for buffers apart (four offsets, next to inaccessible pages), in place and overlapping in part, the zero imaginary parts
+S6.kern.differs 905 out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
 S6.kern.symmetry 4109520 comparisons of e2e/symmetry.c on the library under test, the six identities that the fused form keeps, none violated
 S6.plain.patch  1     patches/plain.patch (the generic C real loops) applies to the work tree with --fuzz=0
 S6.plain.build  2     libffts.a and libffts.so of the plain library: the committed e and o kernels, the generated plain x source and the generic C real loops
@@ -177,7 +178,7 @@ S6.plain.lutspec 6290848 words of p->ws of the plain library's plans equal to th
 S6.plain.g1gen  4     files of oracle/SHA256SUMS that g1_gen with ld --wrap reproduces through the plain library, no footprint violation
 S6.plain.g1e2e  28    transforms of golden_big (24) and golden_huge (4) where the plain library equals the last golden pass
 S6.plain.symmetry 4895760 comparisons of e2e/symmetry.c on the plain library, its seven identities, none violated
-S6.model.patch  1     patches/model.patch (the generic C real loops with fmaf) applies on top of plain.patch with --fuzz=0
+S6.model.patch  1     patches/model.patch (the real loops of the library under test in plain C with fmaf) applies on top of plain.patch with --fuzz=0
 S6.model.build  2     libffts.a and libffts.so of the C model of the library under test: scaffold/ref_kernels.c, oracle/ref.c with -DREF_FUSED and the patched real loops
 S6.model.configure 2  objects of the stand-ins in its libffts.a (no assembly; HAVE_NEON, -DREF_FUSED and -ffp-contract=off, no CMake warning)
 S6.plans        1764  constructor calls of e2e/plan_args.c with the right answer (882 on the library under test, 882 on the generic C build)
@@ -197,6 +198,7 @@ S7.neon_bionic37 1196 runs of the eight out-of-place kinds, harness static again
 S7.neon_model21 1148  the same runs of the API 21 default build equal to the C model of the library under test, without the 48 in-place runs of pow2 N >= 32, which are unsupported
 S7.neon_model37 1148  the same runs of the API 37 default build equal to that model
 S7.plans        882   constructor calls of e2e/plan_args.c with the right answer, bionic API 37 default (NEON) build
+S7.bufs         390   cases of e2e/real_bufs.c, as S6.kern.bufs, bionic API 37 default (NEON) build
 S7.bti_build    6     products of the BTI builds (API 37, the default configure; branch protection on C and ASM; on C only, copied to ASM, linked with -z force-bti)
 S7.bti_note     12    files with the property BTI, PAC (3 kernel objects, libffts.so, ffts_test of each BTI build; the BTI harness; bti_ind)
 S7.bti_pad      20    kernel entries that start with bti c (10 in each BTI build)
@@ -238,30 +240,40 @@ AB.plant_null   788   lines of the self-test subset (complex 1-D N <= 4096 and t
 AB.plant_ulp    128   lines of the self-test subset that differ from base with lane 0 of one x4_f sum one ulp larger
 AB.plant_swap   9     lines of the self-test subset that differ from base with mutant lib02 (x4_f: the operands of one fadd swapped)
 AB.objects      51    objects of the plain library compared with those of the library under test by .text (glibc 25, NDK API 37 26): exactly ffts_real.c and the x kernels differ
-AB.loops_fpcr0  7508  loop harness ab/ab_loops.c under FPCR = 0: the real loops of the plain library (1048 lines: N = 4...4096, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps) and the transposes of the library under test (6460 lines): byte-identical to base, no line flagged
-AB.loops_fzdn   1048  loop harness lines of the real loops of the plain library under FPCR = FZ|DN: byte-identical to base, no line flagged
-AB.loops_rm     1048  loop harness lines of the real loops of the plain library under RMode = RM: byte-identical to base, no line flagged
-AB.loops_ndk_fpcr0 7508 the lines of AB.loops_fpcr0 from the NDK API 37 builds (the harness static against bionic): byte-identical to base, no line flagged
-AB.real_fpcr0   1048  loop harness lines of the real loops of the library under test under FPCR = 0: byte-identical to its C model, NaN payloads included, no line flagged
-AB.real_fzdn    1048  the same under FPCR = FZ|DN
-AB.real_rm      1048  the same under RMode = RM
-AB.real_ndk_fpcr0 1048 the same under FPCR = 0 from the NDK API 37 builds
-AB.real_tables  18    the same under FPCR = 0 with NaNs in the plan's tables (N = 4...4096, both directions)
-AB.real_ndk_tables 18 the same from the NDK API 37 builds
-AB.model_unfused 1048 loop harness lines (FPCR = FZ|DN) of the real loops of the C model compiled with every product rounded before it is added: byte-identical to the plain library, whose loops are the generic C ones
-AB.cplant_order_fwd 172 loop harness lines that differ from the plain library with two products of a sum exchanged in that form of the model: forward transforms of every N but 4, no inverse one
-AB.cplant_order_inv 184 the same for the inverse loop: inverse transforms of every N but 4, no forward one
+AB.loops_fpcr0  7660  loop harness ab/ab_loops.c under FPCR = 0: the real loops of the plain library (1200 lines: N = 4...4096, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps, and buffers that overlap in part) and the transposes of the library under test (6460 lines): byte-identical to base, no line flagged
+AB.loops_fzdn   1200  loop harness lines of the real loops of the plain library under FPCR = FZ|DN: byte-identical to base, no line flagged
+AB.loops_rm     1200  loop harness lines of the real loops of the plain library under RMode = RM: byte-identical to base, no line flagged
+AB.loops_ndk_fpcr0 7660 the lines of AB.loops_fpcr0 from the NDK API 37 builds (the harness static against bionic): byte-identical to base, no line flagged
+AB.real_fpcr0   1200  loop harness lines of the real loops of the library under test under FPCR = 0: byte-identical to its C model, NaN payloads included for every N but 4, no line flagged
+AB.real_fzdn    1200  the same under FPCR = FZ|DN
+AB.real_rm      1200  the same under RMode = RM
+AB.real_ndk_fpcr0 1200 the same under FPCR = 0 from the NDK API 37 builds
+AB.real_tables  20    the same under FPCR = 0 with NaNs in the plan's table (N = 4...4096, both directions)
+AB.real_ndk_tables 20 the same from the NDK API 37 builds
+AB.model_exact  20    loop harness lines (N = 4...4096, both directions, 32 executions each) of the real loops of the C model with tables and inputs for which no operation rounds: the numbers of the plain library, whose loops are the generic C ones
+AB.real_exact   20    the same for the library under test
+AB.real_ndk_exact 20  the same for its NDK API 37 build, against that of the plain library
+AB.real_path    216   loop harness lines whose inner transform writes straight to the output, in the library under test and in its NDK build: the forward ones out of place with N = 4...256, no other
+AB.cplant_exact_fwd 9 lines of AB.model_exact that differ with one sign of the model's forward formulas wrong: forward transforms of every N but 4, no inverse one
+AB.cplant_exact_inv 10 the same for the inverse formulas: inverse transforms of every N, no forward one
 AB.loops_tr_self 25840 transposes of the loop harness equal to their definition, input and surrounding bytes unchanged (6460 lines in each of base, the library under test, and their NDK builds)
-AB.cplant_null  1048  loop harness lines of the real loops (FPCR = 0) on the library under test with ffts_real.c.o compiled again from an unchanged copy (the same .text): equal to the C model
-AB.cplant_round 648   loop harness lines of the real loops that differ from the C model, for exactly N >= 16, with the wrong product of one sum rounded in the pair of groups
-AB.cplant_unfused 540 the same with one product of the pair rounded before it is added; the count of S2.neon_fused sees it too
-AB.cplant_sign  784   the same with fmls for fmla in the pair
-AB.cplant_group 800   the same with an operand of the right group of the pair taken from the left one
-AB.cplant_nan   248   the same with the factors of one fmls of the pair swapped: only the sign of a NaN differs
-AB.cplant_factors 14  the lines of AB.real_tables that differ, for exactly N >= 16, with the factors of one fmla of the pair swapped: only the choice between two NaNs differs
-AB.cplant_cstep 688   loop harness lines that differ for exactly N >= 32 with the pointer of c stepped once per pair instead of twice
-AB.cplant_block8 120  loop harness lines that differ for exactly N = 8 with a defect of the single group of four lanes
-AB.cplant_block4 112  loop harness lines that differ for exactly N = 4 with a defect of the two-lane block
+AB.cplant_null  1200  loop harness lines of the real loops (FPCR = 0) on the library under test with ffts_real.c.o compiled again from an unchanged copy (the same .text): equal to the C model
+AB.cplant_round 576   loop harness lines of the real loops that differ from the C model, for exactly N >= 32, with the wrong product of one sum rounded in the loop of two groups
+AB.cplant_unfused 450 the same with one product of that loop rounded before it is subtracted; the count of S2.neon_fused sees it too
+AB.cplant_sign  716   the same with fmls for fmla in that loop
+AB.cplant_group 716   the same with an operand of the right group taken from the left one
+AB.cplant_lanes 820   the same with the lanes of the mirrored imaginary outputs of one group exchanged
+AB.cplant_nan   184   the same with the factors of one fmls swapped: only the sign of a NaN differs
+AB.cplant_factors 14  the lines of AB.real_tables that differ, for exactly N >= 32, with the factors of one fmla swapped: only the choice between two NaNs differs
+AB.cplant_cstep 704   loop harness lines that differ for exactly N >= 64 with the pointer of c stepped once per iteration of two groups instead of twice
+AB.cplant_block16 124 loop harness lines that differ for exactly N = 16 with a defect of the one group of four lanes
+AB.cplant_block8 116  loop harness lines that differ for exactly N = 8 with a defect of the group of two lanes
+AB.cplant_block4 76   loop harness lines that differ for exactly N = 4 with a defect of the scalar code
+AB.cplant_split 100   loop harness lines that differ for exactly N = 16 with its table split as for N >= 32
+AB.cplant_middle 592  loop harness lines that differ, for every N, with output N/4 of the forward transform not conjugated
+AB.cplant_copy  344   loop harness lines that differ, for every N, with the copy of the upper half of the forward output two floats short
+AB.cplant_overlap 210 loop harness lines that differ (the flag of the inner transform), for exactly N <= 256, with the forward transform straight to the output although the buffers overlap
+AB.cplant_edge  7     the same with an output that begins at the last word of the input
 AB.cplant_tr_null 6460 loop harness lines of the transposes on the library under test with ffts_transpose.c.o compiled again from an unchanged copy (the same .text): equal to base, every definition check passed
 AB.cplant_tr_col 2820 loop harness lines of the transposes that differ from base (and fail the definition check) with the last h mod 8 rows without the last column of an odd w
 AB.cplant_tr_zip 5196 loop harness lines of the transposes that differ from base (and fail the definition check) with one stp of the 8 x 2 block storing a zip2 result for a zip1 result
@@ -309,6 +321,7 @@ S8.plans        198   plans that b22d839, without the constructor checks, makes 
 S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison with a DFT when one output word is a NaN
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
 S8.alloc        3     planted defects of the allocation checks (two unchecked blocks, a lost one), each seen by e2e/alloc_fail.c
+S8.real_bufs    5     planted defects of the real 1-D transforms (the layout of the table, the middle output, a short copy, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
@@ -333,7 +346,7 @@ S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning) in the logs of the default builds (glibc, NDK API 37)
 S8.model.real_c 6     numbers of S2.model.real_c over their pins without patches/plain.patch, so with the AdvSIMD loop: three of the model, three of the plain library
-S8.inline_asm   11    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: ten planted defects of its inline assembly (v8, v8 declared, v0-v7 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a missing statement) red, the unchanged copy clean
+S8.inline_asm   12    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: eleven planted defects of its inline assembly (v8, v8 declared, v0-v7 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a loop without its branch, a missing statement) red, the unchanged copy clean
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)
@@ -438,7 +451,7 @@ S8.fused.s5_fpcr0 104 configurations of the small x dump whose FZ|DN check fails
 S8.fused.s5_raw    70    configurations of it whose FPCR = 0 check fails without NaN canonicalisation
 RT.gcc14        1     AArch64 cross compiler GCC 14.x
 RT.gcc14_build  2     libffts.a and libffts.so of the library under test (the default configure, NEON) built with GCC 14: -ffp-contract=off, ENABLE_NEON ON, HAVE_NEON, the three kernel objects
-RT.gcc14_fused  11    objects of the GCC 14 libffts.a of the library under test (8 C, 3 kernels): 56 fused multiply-adds in the x object, 48 in that of ffts_real.c, none in any other
+RT.gcc14_fused  11    objects of the GCC 14 libffts.a of the library under test (8 C, 3 kernels): 56 fused multiply-adds in the x object, 24 in that of ffts_real.c, none in any other
 RT.gcc14_runs   1196  runs of the eight out-of-place kinds on the GCC 14 library under test, all checks clean
 RT.gcc14_model  1932  runs of the GCC 14 library under test equal to its C model (GCC 13), every kind but the unsupported in-place pow2 N >= 32
 RT.gcc14_bound  156   pattern-0 out-of-place runs of the GCC 14 library under test within the numeric error bound

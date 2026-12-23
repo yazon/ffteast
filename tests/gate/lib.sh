@@ -433,7 +433,7 @@ ab_cmp() {
          { n++; k = $1 " " $2 " " $3 " " $4 " " $5 " " $6
            if (!(k in ref)) miss++; else if (ref[k] != $0) { d++; dp[$6]++ } else same++ }
          END { printf "%d lines: %d identical, %d differing, %d without a reference line", n, same, d, miss
-               np = split("p0 p1 p2 p3 p4 p5 p6 s0 s1 s2 s3 s4 s5 s6 n0 n1 pairs uni exact sparse sub inf nan groups allpairs tables words *", P, " "); s = ""
+               np = split("p0 p1 p2 p3 p4 p5 p6 s0 s1 s2 s3 s4 s5 s6 n0 n1 pairs uni exact sparse sub inf nan groups allpairs tables dyadic words *", P, " "); s = ""
                for (i = 1; i <= np; i++) if (P[i] in dp) s = s " " P[i] "=" dp[P[i]]
                if (s != "") printf "; differing by pattern:%s", s
                print "" }' "$1" "$2"
@@ -474,6 +474,8 @@ lines_eval() {
 # calls of e2e/alloc_fail.c that stand every failed allocation
 c2d_eval() { lines_eval c2d c2d_dft "$@"; }
 alloc_eval() { lines_eval alloc alloc_fail "$@"; }
+# bufs_eval <build...>: the real 1-D transforms for every relation of their buffers, e2e/real_bufs.c
+bufs_eval() { lines_eval bufs real_bufs "$@"; }
 
 # same_runs <A> <B>: the run lines of the harness output B are those of A, byte for byte, up to the size limit of B (its
 # line "LIMIT ffts_hash <points>"; without one every line)
@@ -621,7 +623,7 @@ fused_in() {
 # real_loop_c <libffts.a> <src/ffts_real.c of its tree> <C flags...>: "<n> <v> <l>", 0 0 0 for generic C real loops:
 # the fused multiply-adds in the library's ffts_real.c.o (as fused_in), the vector ones among them (fmla, fmls and the
 # like), and the lines of the source, preprocessed with the flags of its build, that name the AdvSIMD loop
-# ffts_real_loop_a64. The compiler inlines that function, so a missing symbol would prove nothing. "-" for a missing
+# ffts_real_pairs_a64. The compiler inlines that function, so a missing symbol would prove nothing. "-" for a missing
 # object or a failed preprocessor (S2, S8)
 real_loop_c() {
     local a=$1 s=$2 r l=-
@@ -632,7 +634,7 @@ real_loop_c() {
                                            else if ($2 ~ /^(fmadd|fmsub|fnmadd|fnmsub)$/) n++ }
         END { if (s == 1) print n + v, v + 0; else print "- -" }')
     if aarch64-linux-gnu-gcc "$@" -E -P "$s" > "$WORK/log/real_loop_c.i" 2> /dev/null; then
-        l=$(grep -c 'ffts_real_loop_a64' "$WORK/log/real_loop_c.i" || true)
+        l=$(grep -c 'ffts_real_pairs_a64' "$WORK/log/real_loop_c.i" || true)
     fi
     echo "$r $l"
 }
