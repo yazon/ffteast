@@ -3605,9 +3605,11 @@ overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|    
     w=$(grep -c 'java/jni/.*warning:' "$WORK/log/jni.build" 2> /dev/null || true); [ "$w" = 0 ] || st=1
     verdict J.build "$n" "$st" "libffts_jni.so for x86-64 Linux exports exactly the native methods of the class ($n functions); $w warning(s) in java/jni"
     st=0
-    "$JDK/bin/javac" --release 8 -Xlint:all,-options -Werror -d "$J/classes" "$JSRC/src/nz/ac/waikato/ffts/FFTS.java" "$JSRC/test/FFTSTest.java" > "$J/javac.txt" 2>&1 || st=1
+    # the sources are ASCII: a JDK before version 18 reads them in the encoding of the locale
+    "$JDK/bin/javac" --release 8 -encoding US-ASCII -Xlint:all,-options -Werror -d "$J/classes" "$JSRC/src/nz/ac/waikato/ffts/FFTS.java" "$JSRC/test/FFTSTest.java" > "$J/javac.txt" 2>&1 || st=1
     n=$(find "$J/classes" -name FFTS.class | wc -l)
     verdict J.javac "$n" "$st" "the class and its test compile for Java 8 without a warning: $(grep -c . "$J/javac.txt" || true) line(s) from $("$JDK/bin/javac" -version 2>&1)"
+    [ $st = 0 ] || head -n 20 "$J/javac.txt" | indent
     # jtest <name> <library directory> [faults]: the contract test; output in $J/<name>.txt, status in $J/<name>.rc
     jtest() {
         local e=0
