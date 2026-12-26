@@ -152,8 +152,8 @@
 #       the SSE code. e2e/c2d_dft.c: complex 2-D transforms of every shape up to 24 x 24 equal a DFT, in the library under
 #       test and the generic C build. e2e/real_bufs.c: real 1-D transforms of the library under test are right, and give
 #       the same words, for every relation of their buffers: apart, in place, overlapping in part. e2e/nd_bufs.c: the
-#       same for its complex 2-D transforms, on both sides of the limits of the batches of columns, against 1-D
-#       transforms of every row and column. e2e/alloc_fail.c lets
+#       same for its complex and real 2-D transforms, on both sides of the limits of the batches of columns, against
+#       1-D transforms of every row and column. e2e/alloc_fail.c lets
 #       every allocation of every constructor fail in turn, in the library under test and the generic C build:
 #       NULL and no lost block, or a plan with the right results. No library imports a function that maps, protects or
 #       flushes code memory. S7 and R check the last two on their builds
@@ -339,9 +339,9 @@
 #       from the clobbers, a pointer that is only an input, x18 or sp written, a register read before it is written, an
 #       instruction outside the vocabulary, a loop without its branch, a statement missing) are refused by
 #       elf/inline_asm.py. Five defects of the table, the middle output, the copy and the path (RB_PLANTS) are seen by
-#       e2e/real_bufs.c. The defects of the results of the loops are in AB. The complex 2-D transforms in batches of
-#       columns (NB_PLANTS): ten defects of the choice of the path, the batches, their two buffers and the transpose with
-#       strides are seen by e2e/nd_bufs.c, an equivalent change of the condition is not
+#       e2e/real_bufs.c. The defects of the results of the loops are in AB. The complex and real 2-D transforms in
+#       batches of columns (NB_PLANTS): fifteen defects of the choice of the path, the batches, their two buffers and the
+#       transpose with strides are seen by e2e/nd_bufs.c, two equivalent changes of the conditions are not
 #   RT release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test (NEON) and the generic C build (-DENABLE_NEON=OFF) built with GCC 14 for AArch64
 #       (-ffp-contract=off, the fused instructions of S2 in the former and none in the latter), each with its end to end
@@ -1084,37 +1084,58 @@ middle|4 8 16 32 64 128 256 512 1024 2048|dft
 copy|4 8 16 32 64 128 256 512 1024 2048|both
 overlap|64 128 256|buffers
 edge|64 128 256|buffers'
-# defects of the complex 2-D transforms in batches of columns that e2e/nd_bufs.c must see (S8.nd_bufs, every tier),
-# <name>|<source>|<what lib.sh nd_flags must print: shapes|cases|flags>|<line>|<replacement>, exact lines of a copy of the
-# source, each of which must occur once:
+# defects of the complex and real 2-D transforms in batches of columns that e2e/nd_bufs.c must see (S8.nd_bufs, every
+# tier), <name>|<source>|<what lib.sh nd_flags must print: shapes|cases|flags>|<line>|<replacement>, exact lines of a copy
+# of the source, each of which must occur once. The shapes that take the batches are NB_ALL (complex) and NR_ALL (real,
+# forward only). Of the complex transform:
 #   rows     the first row of the output missing: every shape that takes the batches, and no other, so this pins the
 #            choice of the path
 #   up       the output may begin at the last value of the input
 #   down     the output may begin one value or more before the input
 #   equal    the output may end with the first value of the input. No defect: a row that is written touches only input
 #            rows that have been read as soon as the output begins one row or more before the input. No flag
+# of the batches, which both have, 16 columns in the complex transform and 8 in the real one:
 #   short    the last batch left out if it is not a full one
 #   odd      the last column of an odd last batch left out
 #   second   the second part of the buffer begins at the last column of the first one; the parts then need less room, so
 #            one more shape takes the batches
-#   fit      the batches although the second part ends behind the buffer
+#   fit      the batches although the second part ends behind the buffer. The limits of the real transform leave out
+#            every shape whose parts do not fit, so only a complex one shows it
+#   mix      the second part placed for 8 columns: wrong for batches of 16, unless h is so small (16, 64) that they fit
+#            into the space between the parts
+#   mix_fit  the room for batches of 8 asked for, batches of 16 done: as fit
+# of the real transform:
+#   r_rows   as rows: pins the limits of h * m and h / m
+#   r_up     as up
+#   r_down   as down; the output of the wide shape begins far enough before the input
+#   r_equal  the lengths of the two arrays exchanged. No defect: the one of the input is then too large, and the one of
+#            the output too small by h values, so the last h of the output may lie in the input. The rows of the input
+#            there have been read, as in equal. No flag
 # and of the transpose between rows that are not next to each other:
 #   tail_in  the last h mod 8 input rows read as if they were
 #   tail_out the same written as if they were
 #   column   the last column of an odd width read as if they were
 NB_ALL="128x128 127x130 100x183 64x300 16x1024 512x256 4096x33"
 NB_COND='    if (in_begin + bytes > out_begin && out_begin + bytes > in_begin) {'
+NR_ALL="r256x1024:-1 r16x16384:-1 r511x512:-1 r1032x256:-1"
+NR_COND='    if (in_begin + h * w * sizeof(float) > out_begin && out_begin + h * m * sizeof(uint64_t) > in_begin) {'
 NB_PLANTS="rows|ffts_nd.c|$NB_ALL|apart|B|    for (j = 0; j < h; j++) {|    for (j = 1; j < h; j++) {
 up|ffts_nd.c|$NB_ALL|up|B|$NB_COND|    if (in_begin + bytes - sizeof(uint64_t) > out_begin && out_begin + bytes > in_begin) {
 down|ffts_nd.c|128x128 16x1024 512x256|down|B|$NB_COND|    if (in_begin + bytes > out_begin && out_begin + sizeof(uint64_t) > in_begin) {
 equal|ffts_nd.c||||$NB_COND|    if (in_begin + bytes > out_begin && out_begin + bytes - sizeof(uint64_t) > in_begin) {
-short|ffts_nd.c|127x130 100x183 64x300 4096x33|apart|B|    for (i = 0; i < w; i += FFTS_ND_BATCH) {|    for (i = 0; i + FFTS_ND_BATCH <= w; i += FFTS_ND_BATCH) {
-odd|ffts_nd.c|100x183 4096x33|apart|B|        const size_t n = (w - i < FFTS_ND_BATCH) ? w - i : FFTS_ND_BATCH;|        const size_t n = (w - i < FFTS_ND_BATCH) ? (w - i) & ~(size_t) 1 : FFTS_ND_BATCH;
-second|ffts_nd.c|4096x32 $NB_ALL|apart|B|    return ((FFTS_ND_BATCH * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;|    return (FFTS_ND_BATCH - 1) * ffts_nd_column_stride(h);
-fit|ffts_nd.c|4096x32|apart|M|        ffts_nd_second_buffer(h) + FFTS_ND_BATCH * ffts_nd_column_stride(h) <= w * h;|        ffts_nd_second_buffer(h) <= w * h;
-tail_in|ffts_transpose.c|127x130 100x183 64x300|apart|B|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
-tail_out|ffts_transpose.c|127x130 100x183 64x300 4096x33|apart|B|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];
-column|ffts_transpose.c|127x130 100x183 4096x33|apart|B|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];"
+short|ffts_nd.c|127x130 100x183 64x300 4096x33 $NR_ALL|apart|B|    for (i = 0; i < w; i += batch) {|    for (i = 0; i + batch <= w; i += batch) {
+odd|ffts_nd.c|100x183 4096x33 $NR_ALL|apart|B|        const size_t n = (w - i < batch) ? w - i : batch;|        const size_t n = (w - i < batch) ? (w - i) & ~(size_t) 1 : batch;
+second|ffts_nd.c|4096x32 $NB_ALL $NR_ALL|apart|B|    return ((batch * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;|    return (batch - 1) * ffts_nd_column_stride(h);
+fit|ffts_nd.c|4096x32|apart|M|        ffts_nd_second_buffer(h, batch) + batch * ffts_nd_column_stride(h) <= w * h;|        ffts_nd_second_buffer(h, batch) <= w * h;
+mix|ffts_nd.c|128x128 127x130 100x183 512x256 4096x33|apart|B|    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h, batch);|    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h, 8);
+mix_fit|ffts_nd.c|4096x32|apart|M|    if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0], FFTS_ND_BATCH,|    if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0], 8,
+r_rows|ffts_real_nd.c|$NR_ALL|apart|B|        plan->transform(plan, din + (j * w), dout + (j * m));|        if (j) plan->transform(plan, din + (j * w), dout + (j * m));
+r_up|ffts_real_nd.c|r256x1024:-1 r16x16384:-1 r511x512:-1|up|B|$NR_COND|    if (in_begin + h * w * sizeof(float) - sizeof(uint64_t) > out_begin && out_begin + h * m * sizeof(uint64_t) > in_begin) {
+r_down|ffts_real_nd.c|r256x1024:-1 r511x512:-1|down|B|$NR_COND|    if (in_begin + h * w * sizeof(float) > out_begin && out_begin + sizeof(uint64_t) > in_begin) {
+r_equal|ffts_real_nd.c||||$NR_COND|    if (in_begin + h * m * sizeof(uint64_t) > out_begin && out_begin + h * w * sizeof(float) > in_begin) {
+tail_in|ffts_transpose.c|127x130 100x183 64x300 r511x512:-1|apart|B|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
+tail_out|ffts_transpose.c|127x130 100x183 64x300 4096x33 $NR_ALL|apart|B|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];
+column|ffts_transpose.c|127x130 100x183 4096x33 $NR_ALL|apart|B|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];"
 
 # ==============================================================================================================
 if on H; then
@@ -1998,7 +2019,7 @@ if on S8 && built lut; then
             hl "bufs_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$BUFS" "$WORK/s8/bufs_$p/libffts.a" -lm -static || true
     done <<< "$RB_PLANTS"
 fi
-# complex 2-D transforms for every relation of their buffers (e2e/nd_bufs.c): the same builds; the controls (NB_PLANTS)
+# 2-D transforms for every relation of their buffers (e2e/nd_bufs.c): the same builds; the controls (NB_PLANTS)
 NDB=$HERE/e2e/nd_bufs.c
 NDB_WRAP="-Wl,--wrap=aligned_alloc,--wrap=free"
 if on S6 && built lut; then hl nd_lut "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/b/lut/libffts.a" -lm -static "$NDB_WRAP" || true; fi
@@ -3076,7 +3097,7 @@ if on S6; then
     st=0; r=$(bufs_eval lut) || st=1
     verdict S6.kern.bufs "${r%% *}" "$st" "real 1-D transforms of the library under test for every relation of their buffers, e2e/real_bufs.c: N = 4...2048, both signs, against a DFT, apart at four offsets next to inaccessible pages, in place, the output 1...N + 2 floats after or before the input: the same words, the input kept, the zero imaginary parts: cases without a flag: ${r#* }"
     st=0; r=$(nd_eval lut) || st=1
-    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: eleven shapes on both sides of the limits of the batches of columns, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, the input kept, nothing written behind a block of the library: cases without a flag: ${r#* }"
+    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex and real 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: eleven complex and seven real shapes on both sides of the limits of the batches of columns, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, the input kept, nothing written behind a block of the library: cases without a flag: ${r#* }"
     f=$WORK/res/x/mem_b
     st=0; ab_done "$f.txt" plan_mem || st=1
     n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
@@ -3947,7 +3968,7 @@ if on S8; then
         d="$d; $p: preparation $pst, $(cut -d ' ' -f 1 <<< "$r") cases flagged, $(cut -d ' ' -f 2- <<< "$r")"
     done <<< "$RB_PLANTS"
     verdict S8.real_bufs "$n" "$st" "e2e/real_bufs.c on the library under test with one defect of src/ffts_real.c each (RB_PLANTS, the lines of ABL_PLANTS): flagged at the pinned sizes N by the comparison with a DFT, by the other cases of the buffers or by both, as pinned: $n of $(grep -c . <<< "$RB_PLANTS")${d}"
-    # the complex 2-D transforms in batches of columns (NB_PLANTS): each defect is flagged at exactly its shapes, cases and
+    # the 2-D transforms in batches of columns (NB_PLANTS): each defect is flagged at exactly its shapes, cases and
     # with its flag
     st=0; n=0; d=""
     while IFS='|' read -r p s ws k fl _; do
@@ -3957,7 +3978,7 @@ if on S8; then
         if [ "$pst" = ok ] && ab_done "$f" nd_bufs > /dev/null && [ "$r" = "$ws|$k|$fl" ]; then n=$((n + 1)); else st=1; fi
         d="$d; $p: preparation $pst, $r"
     done <<< "$NB_PLANTS"
-    verdict S8.nd_bufs "$n" "$st" "e2e/nd_bufs.c on the library under test with one line of src/ffts_nd.c or src/ffts_transpose.c changed each (NB_PLANTS): flagged at exactly the pinned shapes, cases and flags: $n of $(grep -c . <<< "$NB_PLANTS")${d}"
+    verdict S8.nd_bufs "$n" "$st" "e2e/nd_bufs.c on the library under test with one line of src/ffts_nd.c, src/ffts_real_nd.c or src/ffts_transpose.c changed each (NB_PLANTS): flagged at exactly the pinned shapes, cases and flags: $n of $(grep -c . <<< "$NB_PLANTS")${d}"
     # the SSE transpose for every shape: it leaves out the rows and columns behind the last whole block
     f=$WORK/res/x/c2d_x86t.txt
     st=0; ab_done "$f" c2d_dft || st=1

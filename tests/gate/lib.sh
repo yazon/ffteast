@@ -476,9 +476,9 @@ c2d_eval() { lines_eval c2d c2d_dft "$@"; }
 alloc_eval() { lines_eval alloc alloc_fail "$@"; }
 # bufs_eval <build...>: the real 1-D transforms for every relation of their buffers, e2e/real_bufs.c
 bufs_eval() { lines_eval bufs real_bufs "$@"; }
-# nd_eval <build...>: the complex 2-D transforms for every relation of their buffers, e2e/nd_bufs.c. nd_flags <output>:
-# "<shapes>|<cases>|<flags>" of its flagged lines: the shapes with both signs flagged (<h>x<w>:<sign> with one), the kinds
-# of case (apart: s.., after and before; inplace: i..; up; down) and the letters
+# nd_eval <build...>: the complex and real 2-D transforms for every relation of their buffers, e2e/nd_bufs.c. nd_flags
+# <output>: "<shapes>|<cases>|<flags>" of its flagged lines: the shapes with both signs flagged ([r]<h>x<w>:<sign> with
+# one), the kinds of case (apart: s.., after and before; inplace: i..; up; down) and the letters
 nd_eval() { lines_eval nd nd_bufs "$@"; }
 nd_flags() {
     awk 'function add(l, w) { return index(" " l " ", " " w " ") ? l : l (l == "" ? "" : " ") w }
