@@ -12,9 +12,14 @@
  * each condition, both signs. The reference is the definition with 1-D plans of the library: every row, then every
  * column, copied together, through ffts_init_1d; for the inverse real transform the columns, then the rows. It says
  * which transforms a 2-D one consists of, and a 1-D transform gives the same bits at every address, so the outputs must
- * be equal word for word. A DFT would only bound the error; the 1-D transforms themselves are tested elsewhere. One
- * line per case, with an r before the shape of a real transform:
- *     [r]<h>x<w> <sign> <case> chk=<flags>
+ * be equal word for word. A DFT would only bound the error; the 1-D transforms themselves are tested elsewhere.
+ *
+ * Then complex 1-D transforms of N = 2^a * 3^b * 5^c values, a >= 2 (ffts_init_1d), here h x w with w = 2^a: they first
+ * write h transforms of w values to the output, for which all of the input must have been read. Their reference is the
+ * result with the buffers apart and aligned to 16 bytes, whose words ffts_hash.c compares with a model.
+ *
+ * One line per case, with an r before the shape of a real transform:
+ *     [r]<h>x<w> or <N> <sign> <case> chk=<flags>
  *   s<b><p>   in and out apart, each in a mapping of its own: they start (p = <) 0, 4 or 8 bytes (b = 0-2) after an
  *             inaccessible page, or end (p = >) that many before one, with another offset for the output
  *   i<b><p>   in place, placed in the same way
@@ -27,8 +32,10 @@
  * changed, G a byte outside both buffers changed, M a byte behind a block that the library allocated changed, P no
  * plan, N no allocation was seen, "-" none.
  *
- * Link with -Wl,--wrap=aligned_alloc,--wrap=free: each aligned block of the library gets ZONE bytes behind it, which
- * must keep their value.
+ * Link with ld --wrap on aligned_alloc, memalign, posix_memalign and free: each aligned block of the library gets ZONE
+ * bytes behind it, which must keep their value.
+ *
+ * usage: nd_bufs [1d]     1d: the 1-D transforms only, for the builds without the batches
  *
  * The last line is "END nd_bufs lines=<n> flagged=<n>"; the exit status is 0 whenever the program reaches it. An
  * access outside a buffer that reaches an inaccessible page stops it.
@@ -49,12 +56,14 @@ static size_t page;
 static long lines, flagged;
 static size_t H, W, C;                  /* C: complex values in a row, W or W/2 + 1 */
 static size_t ib, ob;                   /* bytes of the input and of the output */
-static int real, sign, few;             /* few: 0 every case, 1 some offsets and shifts, 2 one case */
+static int real, one_d, sign, few;      /* few: 0 every case, 1 some offsets and shifts, 2 one case */
 static unsigned char *x, *ref;
 static ffts_plan_t *p;
 
 /* ------------------------------------------------------------------ the blocks of the library */
 void *__real_aligned_alloc(size_t a, size_t n);
+void *__real_memalign(size_t a, size_t n);
+int __real_posix_memalign(void **q, size_t a, size_t n);
 void __real_free(void *q);
 static struct { unsigned char *q; size_t n; } block[BLOCKS];
 static long seen;
@@ -64,9 +73,9 @@ static void *stop(const char *what)
     fprintf(stderr, "nd_bufs: %s\n", what);
     exit(2);
 }
-void *__wrap_aligned_alloc(size_t a, size_t n)
+/* the zone behind the n bytes at q */
+static void *zone(unsigned char *q, size_t n)
 {
-    unsigned char *q = __real_aligned_alloc(a, n + ZONE);
     int i;
     for (i = 0; i < BLOCKS && block[i].q; i++) { }
     if (!q || i == BLOCKS) return stop("no memory for a block");
@@ -75,6 +84,14 @@ void *__wrap_aligned_alloc(size_t a, size_t n)
     block[i].n = n;
     seen++;
     return q;
+}
+void *__wrap_aligned_alloc(size_t a, size_t n) { return zone(__real_aligned_alloc(a, n + ZONE), n); }
+void *__wrap_memalign(size_t a, size_t n) { return zone(__real_memalign(a, n + ZONE), n); }
+int __wrap_posix_memalign(void **q, size_t a, size_t n)
+{
+    int st = __real_posix_memalign(q, a, n + ZONE);
+    if (!st) zone(*q, n);
+    return st;
 }
 void __wrap_free(void *q)
 {
@@ -110,7 +127,8 @@ static void line(const char *name, const char *chk)
 {
     lines++;
     flagged += *chk != 0;
-    printf("%s%zux%zu %+d %s chk=%s\n", real ? "r" : "", H, W, sign, name, *chk ? chk : "-");
+    if (one_d) printf("%zu", H * W); else printf("%s%zux%zu", real ? "r" : "", H, W);
+    printf(" %+d %s chk=%s\n", sign, name, *chk ? chk : "-");
     fflush(stdout);
 }
 
@@ -226,14 +244,21 @@ static int columns(ffts_plan_t *ph, const unsigned char *q, unsigned char *r)
     return 1;
 }
 
-/* ref: the 2-D transform of x by 1-D plans */
+/* ref: the 2-D transform of x by 1-D plans, or the 1-D one from x to ref */
 static int reference(void)
 {
-    ffts_plan_t *pw = real ? ffts_init_1d_real(W, sign) : ffts_init_1d(W, sign), *ph = ffts_init_1d(H, sign);
+    ffts_plan_t *pw, *ph;
     const size_t ir = ib / H, or = ob / H;
-    unsigned char *t = malloc(8 * H * C);
+    unsigned char *t;
     size_t j;
     int ok;
+    if (one_d) {
+        ffts_execute(p, x, ref);
+        return 1;
+    }
+    pw = real ? ffts_init_1d_real(W, sign) : ffts_init_1d(W, sign);
+    ph = ffts_init_1d(H, sign);
+    t = malloc(8 * H * C);
     if (!pw || !ph || !t) return 0;
     if (real && sign > 0) {
         ok = columns(ph, x, t);
@@ -248,7 +273,7 @@ static int reference(void)
     return ok;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     /* The complex path with batches needs 2^14 points if w >= h, else 2^17, and a buffer of the plan that takes its two
      * parts. The forward real one needs h * m >= 2^17, with m = w/2 + 1, and h <= 8 * m; the two parts then always fit.
@@ -265,8 +290,12 @@ int main(void)
         /* real, through the whole buffer: small; one row too few for 2^17; h > 8 * m by one */
         { 64, 64, 1, 1 }, { 255, 1024, 2, 1 }, { 1033, 256, 2, 1 },
         /* real, forward in batches: just 2^17; wide, closer to it; h mod 8 = 7; h = 8 * m */
-        { 256, 1024, 0, 1 }, { 16, 16384, 1, 1 }, { 511, 512, 1, 1 }, { 1032, 256, 2, 1 }
+        { 256, 1024, 0, 1 }, { 16, 16384, 1, 1 }, { 511, 512, 1, 1 }, { 1032, 256, 2, 1 },
+        /* 1-D: 12, 20, 24, 40, 60, 100, 180, 480; 1000, 2160, 3072, 15360 */
+        { 3, 4, 0, 2 }, { 5, 4, 0, 2 }, { 3, 8, 0, 2 }, { 5, 8, 0, 2 }, { 15, 4, 0, 2 }, { 25, 4, 0, 2 }, { 45, 4, 0, 2 },
+        { 15, 32, 0, 2 }, { 125, 8, 1, 2 }, { 135, 16, 1, 2 }, { 3, 1024, 1, 2 }, { 15, 1024, 1, 2 }
     };
+    const int all = argc < 2 || strcmp(argv[1], "1d");
     uint32_t state = 1;
     size_t k, i;
 
@@ -275,8 +304,10 @@ int main(void)
         H = shape[k][0];
         W = shape[k][1];
         few = (int) shape[k][2];
-        real = (int) shape[k][3];
-        C = real ? W / 2 + 1 : W;
+        real = shape[k][3] == 1;
+        one_d = shape[k][3] == 2;
+        if (!all && !one_d) continue;
+        C =real ? W / 2 + 1 : W;
         for (sign = -1; sign <= 1; sign += 2) {
             ib = real && sign < 0 ? 4 * H * W : 8 * H * C;
             ob = real && sign > 0 ? 4 * H * W : 8 * H * C;
@@ -290,7 +321,7 @@ int main(void)
                 memcpy(x + 4 * i, &f, 4);
             }
             seen = 0;
-            p = real ? ffts_init_2d_real(H, W, sign) : ffts_init_2d(H, W, sign);
+            p = one_d ? ffts_init_1d(H * W, sign) : real ? ffts_init_2d_real(H, W, sign) : ffts_init_2d(H, W, sign);
             if (!p || !seen || !reference()) {
                 line("plan", p && !seen ? "N" : "P");
             } else {

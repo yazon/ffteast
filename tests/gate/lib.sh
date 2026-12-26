@@ -121,7 +121,7 @@ check_expect() {
 # moved to tools/upstream/. Everything else (in particular src/macros-sse.h, src/macros-neon.h, src/patterns.h,
 # include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
 ALLOWED_MODIFY="src/ffts.c src/ffts_chirp_z.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_nd.c src/ffts_real.c src/ffts_real_nd.c src/macros.h src/neon.h src/ffts_trig.c tests/test.c"
-ALLOWED_ADD="src/ffts_asm_offsets.h src/macros-generic.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
+ALLOWED_ADD="src/ffts_asm_offsets.h src/ffts_mixed.c src/ffts_mixed.h src/macros-generic.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
 ALLOWED_DELETE="src/Makefile.am src/Makefile.in src/codegen.c src/codegen.h src/codegen_arm.h src/codegen_sse.h src/sequitur.h src/vfp.h src/vfp.s src/macros-alpha.h src/macros-altivec.h src/neon.s src/neon_static.s"
 allowed_diff() {
     awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" -v de="$ALLOWED_DELETE" '

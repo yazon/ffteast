@@ -11,10 +11,12 @@
  * was made without a failure, and must leave no block when it is freed.
  *
  * Then it asks for sizes for which the amount of memory would wrap around, or that are larger than the library supports:
- * the constructor must return NULL and leave no block (mode "large").
+ * the constructor must return NULL and leave no block, and ask for no memory but its plan (mode "large"). For two sizes
+ * just below the largest one it must ask for more, which it does not get (mode "limit").
  *
- * One line per constructor, sizes, sign and mode: <constructor> <sizes> <sign> <once|on|large> failures=<k> chk=<flags>
- * chk: P a plan with other results, or none without a failure, L a block left, N no allocation was seen, "-" none. The last line is
+ * One line per constructor, sizes, sign and mode: <constructor> <sizes> <sign> <once|on|large|limit> failures=<k> chk=<flags>
+ * chk: P a plan with other results, or none without a failure, L a block left, N no allocation was seen, S a size that is
+ * too large was not refused at once, or one that is not was refused, "-" none. The last line is
  * "END alloc_fail lines=<n> flagged=<n>"; the exit status is 0 whenever the program reaches it.
  */
 #include <errno.h>
@@ -60,7 +62,8 @@ void __wrap_free(void *p) { if (counting && p) live--; __real_free(p); }
 enum { C1, C2, C3, R1, R2, KINDS };
 static const char *const name[KINDS] = { "1d", "2d", "3d", "1d_real", "2d_real" };
 static const size_t size[][4] = {
-    { C1, 2 }, { C1, 16 }, { C1, 32 }, { C1, 64 }, { C1, 1024 }, { C1, 32768 }, { C1, 3 }, { C1, 100 }, { C1, 1000 },
+    { C1, 2 }, { C1, 16 }, { C1, 32 }, { C1, 64 }, { C1, 1024 }, { C1, 32768 }, { C1, 3 }, { C1, 90 }, { C1, 1001 },
+    { C1, 12 }, { C1, 60 }, { C1, 960 }, { C1, 3000 }, { C2, 48, 90 }, { R2, 12, 16 },      /* passes of 3 and 5 */
     { C2, 8, 8 }, { C2, 32, 64 }, { C2, 64, 32 }, { C2, 9, 15 }, { C2, 5, 32 }, { C3, 4, 8, 32 }, { C3, 8, 8, 8 },
     { R1, 4 }, { R1, 64 }, { R1, 1024 }, { R1, 32768 }, { R2, 8, 8 }, { R2, 5, 16 }, { R2, 33, 64 }, { R2, 64, 64 }
 };
@@ -128,24 +131,29 @@ int main(void)
             }
         }
     }
-    for (c = 0; c < 11; c++) {
-        /* the largest power of two, half of the bits of a size and all of them */
+    for (c = 0; c < 15; c++) {
+        /* the largest size, half of the bits of a size and all of them */
         const size_t m = (size_t) 1 << (sizeof m > 4 ? 28 : 26), h = (size_t) 1 << (sizeof h * 4), all = (size_t) -1;
-        const size_t large[11][4] = {
+        /* the last two are not too large, although Bluestein's algorithm could not do them */
+        const size_t large[15][4] = {
             { C1, 2 * m }, { C1, m + 1 }, { C1, m / 2 + 1 }, { C1, all / 2 + 1 }, { C1, all }, { C2, h, h }, { C2, all / 2 + 1, 2 },
-            { C3, h, h, 2 }, { R1, 4 * m }, { R2, h, h }, { R2, all / 1024, 1024 }
+            { C3, h, h, 2 }, { R1, 4 * m }, { R2, h, h }, { R2, all / 1024, 1024 }, { C1, m / 4 * 5 }, { C1, m / 2 + 4 },
+            { C1, m / 4 * 3 }, { C1, m / 16 * 15 }
         };
+        const int limit = c >= 13;
         for (sign = -1; sign <= 1; sign += 2) {
             ffts_plan_t *p;
-            live = 0;
-            left = -1;
+            int never;
+            live = failed = 0;
+            left = persistent = 1;      /* the plan itself, then no more memory */
             counting = 1;
             p = make(large[c], sign);
             counting = 0;
+            never = limit != (failed != 0);
             lines++;
-            flagged += p || live;
-            printf("%s %zux%zux%zu %d large failures=0 chk=%s%s%s\n", name[large[c][0]], large[c][1], large[c][2], large[c][3], sign,
-                   p ? "P" : "", live ? "L" : "", p || live ? "" : "-");
+            flagged += p || live || never;
+            printf("%s %zux%zux%zu %d %s failures=%ld chk=%s%s%s%s\n", name[large[c][0]], large[c][1], large[c][2], large[c][3], sign,
+                   limit ? "limit" : "large", failed, p ? "P" : "", live ? "L" : "", never ? "S" : "", p || live || never ? "" : "-");
         }
     }
     printf("END alloc_fail lines=%ld flagged=%ld\n", lines, flagged);
