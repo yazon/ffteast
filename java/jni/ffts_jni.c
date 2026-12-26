@@ -182,8 +182,8 @@ create(JNIEnv *env, int real, int rank, const jint *n, jint sign)
     }
 
     last = n[rank - 1];
-    if (real && (last < 4 || (last & (last - 1)))) {
-        ILLEGAL_ARGUMENT(env, "The last size of a real transform must be a power of two, 4 or greater");
+    if (real && (last < 4 || last % 2)) {
+        ILLEGAL_ARGUMENT(env, "The last size of a real transform must be even, 4 or greater");
         return 0;
     }
 

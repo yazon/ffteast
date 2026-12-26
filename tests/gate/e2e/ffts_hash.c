@@ -34,6 +34,9 @@
  *     mixed_ip, mixed_2d_ip   the same in place
  *                (b22d839 takes Bluestein's algorithm for these sizes, so the gate links the references with
  *                scaffold/mixed_model.c)
+ *     r1d_even   real 1-D, 28 even sizes 6 ... 15360 that are no power of two     r1d_even_ip  the same in place
+ *     r2d_even   real 2-D, 6 shapes whose last size is such a size (not run where r2d is not)
+ *                (b22d839 has no such transforms: the references have those of scaffold/real_model.c)
  *
  * Options (before the kinds; default: every kind):
  *     -e         error mode: for pattern 0 of every out-of-place run, the error against a double-precision DFT
@@ -294,13 +297,13 @@ static void err_add(struct errsum *s, int per_word, double yr, double yi, double
 }
 
 /* ---------------- one run ---------------- */
-#define NKINDS 16
+#define NKINDS 19
 static const char *kinds[NKINDS] = { "c1d", "c1d_small", "bluestein", "c2d", "c3d", "r1d", "r2d", "c1d_ip",
                                      "c1d_small_ip", "bluestein_ip", "r1d_ip", "c2d_ip",
-                                     "mixed", "mixed_2d", "mixed_ip", "mixed_2d_ip" };
+                                     "mixed", "mixed_2d", "mixed_ip", "mixed_2d_ip", "r1d_even", "r2d_even", "r1d_even_ip" };
 /* the out-of-place kind whose shapes, inputs and semantics an in-place kind repeats (itself for the others) */
-static const int base_kind[NKINDS] = { 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 5, 3, 12, 13, 12, 13 };
-static const int in_place[NKINDS] = { 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1 };
+static const int base_kind[NKINDS] = { 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 5, 3, 12, 13, 12, 13, 16, 17, 16 };
+static const int in_place[NKINDS] = { 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1 };
 /* the kinds that the error mode measures: those out of place, and c1d_ip for information */
 static int measured(int kx) { return !in_place[kx] || base_kind[kx] == kx; }
 static int errmode = 0, special = 0, canon = 0, nfail = 0;
@@ -330,7 +333,7 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
 {
     const char *kind = kinds[kx];
     int bk = base_kind[kx];
-    int real = (bk == 5 || bk == 6), inplace = in_place[kx];
+    int real = (bk == 5 || bk == 6 || bk == 16 || bk == 17), inplace = in_place[kx];
     /* c1d_ip keeps its own seed (its hashes predate the other in-place kinds); those repeat their base kind's input */
     const char *seed_name = kinds[bk];
     size_t total = 1, half_last, nin, nout, i, d, gstart, lead = GUARD_FLOATS + offset / 4;
@@ -459,7 +462,7 @@ static int usage(void)
 {
     fprintf(stderr, "usage: ffts_hash [-e] [-o <bytes>] [-f 0|fzdn|rm] [-m <points>] [-z] [-s] [kind ...]\n"
                     "kinds: c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip c1d_small_ip bluestein_ip r1d_ip c2d_ip\n"
-                    "       mixed mixed_2d mixed_ip mixed_2d_ip\n");
+                    "       mixed mixed_2d mixed_ip mixed_2d_ip r1d_even r2d_even r1d_even_ip\n");
     return 2;
 }
 
@@ -480,6 +483,13 @@ int main(int argc, char **argv)
     static const size_t m2[][2] = { {24,16}, {16,40}, {40,24}, {96,48}, {160,192}, {24,56} };
     static const size_t d3[][3] = { {8,8,8}, {8,16,32}, {32,16,8}, {16,16,64} };
     static const size_t r2[][2] = { {8,8}, {16,32}, {32,16}, {64,64}, {8,256}, {256,64} };
+    /* the complex half has N/2 values: odd (6, 10, 14, 18, 22, 30, 90, 194, 254, 258, 502, 1250, 2046), among them primes
+     * and 3^b * 5^c; even and Bluestein's (12, 20, 28, 36, 100); 2^a * 3^b * 5^c with a >= 2 (24, 40, 48, 96, 480, 960,
+     * 1000, 1920, 3000, 15360). The number of its pairs, (N/2 + 1) / 2, has every remainder modulo 8 up to N = 30. On
+     * AArch64 the transforms up to N = 256 go straight to the output, the others through a buffer */
+    static const size_t re[] = { 6, 10, 12, 14, 18, 20, 22, 24, 28, 30, 36, 40, 48, 90, 96, 100, 194, 254, 258, 480, 502, 960,
+                                 1000, 1250, 1920, 2046, 3000, 15360 };
+    static const size_t e2[][2] = { {5,6}, {3,14}, {16,10}, {9,20}, {24,36}, {64,96} };
     for (; a < argc && argv[a][0] == '-'; a++) {
         if (!strcmp(argv[a], "-e")) errmode = 1;
         else if (!strcmp(argv[a], "-z")) canon = 1;
@@ -522,6 +532,8 @@ int main(int argc, char **argv)
             case 7: for (i = 5; i <= 12; i++) for (pat = 0; pat < 3; pat++) { Ns[0] = (size_t) 1 << i; run(k, 1, Ns, s, pat); } break;
             case 12: for (i = 0; i < (int) (sizeof mx / sizeof mx[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = mx[i]; run(k, 1, Ns, s, pat); } break;
             case 13: for (i = 0; i < (int) (sizeof m2 / sizeof m2[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = m2[i][0]; Ns[1] = m2[i][1]; run(k, 2, Ns, s, pat); } break;
+            case 16: for (i = 0; i < (int) (sizeof re / sizeof re[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = re[i]; run(k, 1, Ns, s, pat); } break;
+            case 17: for (i = 0; i < (int) (sizeof e2 / sizeof e2[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = e2[i][0]; Ns[1] = e2[i][1]; run(k, 2, Ns, s, pat); } break;
             }
         }
     }

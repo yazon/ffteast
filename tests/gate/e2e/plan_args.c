@@ -5,10 +5,10 @@
 /* plan_args.c -- which sizes and ranks the constructors of the real transforms accept, through the public API.
  *
  * A real plan must exist exactly for
- *   1d_real  N a power of two, N >= 4;
- *   2d_real  N1 >= 2 of any size and N2 a power of two, N2 >= 4 (N2, the last size, runs the real 1-D transform);
+ *   1d_real  N even, N >= 4;
+ *   2d_real  N1 >= 2 of any size and N2 even, N2 >= 4 (N2, the last size, runs the real 1-D transform);
  *   nd_real  rank 2, sizes as 2d_real;
- * and every other call must return NULL: the tables of the real 1-D transform exist for powers of two only, and
+ * and every other call must return NULL: the real 1-D transform is a complex one of N/2 values, at least 2, and
  * ranks other than 2 read or write outside the plan's arrays or the output buffer.
  *
  * One line per call, both signs:
@@ -20,7 +20,8 @@
  *
  * Options:
  *   -c   control for a library without the checks: no plan is executed or freed (ffts_free frees parts of some plans
- *        of rank 3 twice) and the odd sizes, whose construction writes outside its tables, are left out
+ *        of rank 3 twice) and the odd sizes, whose construction writes outside its tables, are left out. The library
+ *        may have a plan for each size that is wanted, but it need not be right
  *   -p   control of the comparison: the first output word of every executed plan becomes a NaN
  */
 #include <math.h>
@@ -36,7 +37,7 @@
 static int control, plant;
 static long lines, flagged;
 
-static int pow2(size_t n) { return n >= 4 && !(n & (n - 1)); }
+static int even(size_t n) { return n >= 4 && n % 2 == 0; }
 
 static double *alloc_d(size_t n)
 {
@@ -110,7 +111,7 @@ static void one(const char *ctor, int rank, size_t *Ns, int sign)
 {
     const size_t n1 = rank == 1 ? 1 : Ns[0], n2 = rank == 1 ? Ns[0] : rank >= 2 ? Ns[1] : 0;
     const int nd = !strcmp(ctor, "nd_real");
-    const int want = rank == 1 && !nd ? pow2(n2) : rank == 2 && n1 >= 2 && pow2(n2);
+    const int want = rank == 1 && !nd ? even(n2) : rank == 2 && n1 >= 2 && even(n2);
     const char *res = "-";
     char flags[3] = "", sizes[64] = "";
     ffts_plan_t *p;

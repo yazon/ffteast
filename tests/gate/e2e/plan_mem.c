@@ -8,8 +8,8 @@
  * Both signs of
  *   1d       N = 1...300, and the powers of two up to 65536;
  *   2d       N1, N2 = 1...33;
- *   1d_real  N = 4...65536, a power of two;
- *   2d_real  N1 = 2...65, N2 = 4...64, a power of two: N1 = N2 and N1 = N2/2 + 1 are among them.
+ *   1d_real  N = 4...300, even, and the powers of two up to 65536;
+ *   2d_real  N1 = 2...65, N2 = 4...34, even, and 64: N1 = N2 and N1 = N2/2 + 1 are among them.
  * A complex size of 1 has no plan, so a constructor must return NULL for it. The input and output buffers have exactly
  * the size that the transform needs.
  *
@@ -56,11 +56,11 @@ int main(void)
         for (a = 1; a <= 33; a++) {
             for (b = 1; b <= 33; b++) one("2d", a, b, s, a > 1 && b > 1, ffts_init_2d(a, b, s), 2 * a * b, 2 * a * b);
         }
-        for (a = 4; a <= 65536; a *= 2) {
+        for (a = 4; a <= 65536; a = a < 300 ? a + 2 : a == 300 ? 512 : 2 * a) {
             one("1d_real", a, 1, s, 1, ffts_init_1d_real(a, s), s < 0 ? a : a + 2, s < 0 ? a + 2 : a);
         }
         for (a = 2; a <= 65; a++) {
-            for (b = 4; b <= 64; b *= 2) {
+            for (b = 4; b <= 64; b = b < 34 ? b + 2 : b + 30) {
                 one("2d_real", a, b, s, 1, ffts_init_2d_real(a, b, s), s < 0 ? a * b : a * (b + 2), s < 0 ? a * (b + 2) : a * b);
             }
         }

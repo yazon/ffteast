@@ -171,7 +171,7 @@ ffts_execute_nd_real_inv(ffts_plan_t *p, const void *in, void *out)
 #define FFTS_REAL_ND_COLUMNS_RATIO 8
 #endif
 
-/* columns in a batch; the last one has one column, as m is a power of two and one */
+/* columns in a batch; the last one can have fewer */
 #define FFTS_REAL_ND_BATCH 8
 
 /* The rows go straight to the output, and its columns through two small parts of p->buf. */

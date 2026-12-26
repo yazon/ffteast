@@ -47,6 +47,8 @@ VOCABULARY = [(re.compile(p), g) for p, g in (
     (r'ldp q(\d+), q(\d+), \[%s\](, %s)' % (R, IMM), 'wwb'),
     (r'ld2 \{%s, %s\}, \[%s\](, %s)?' % (V, V, R, IMM), 'wwb'),
     (r'st2 \{%s, %s\}, \[%s\](, %s)?' % (V, V, R, IMM), 'rrb'),
+    (r'ldp s(\d+), s(\d+), \[%s\](, %s)?' % (R, IMM), 'wwb'),
+    (r'stp s(\d+), s(\d+), \[%s\](, %s)?' % (R, IMM), 'rrb'),
     (r'ldr q(\d+), \[%s(?:, %s)?\]' % (R, IMM), 'wr'),
     (r'ldr q(\d+), \[%s, %s\]' % (R, R), 'wrr'),
     (r'stp q(\d+), q(\d+), \[%s(?:, %s)?\]' % (R, IMM), 'rrr'),

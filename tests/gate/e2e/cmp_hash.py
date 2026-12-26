@@ -29,7 +29,7 @@ import math
 import sys
 
 EPS24 = 2.0 ** -24
-RELATIVE_KINDS = {'bluestein', 'r1d', 'r2d'}     # gated by the relative metrics whatever the shape
+RELATIVE_KINDS = {'bluestein', 'r1d', 'r2d', 'r1d_even', 'r2d_even'}     # gated by the relative metrics whatever the shape
 
 
 def is_direct(n):

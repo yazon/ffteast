@@ -395,7 +395,7 @@ to:
    work directory; its sha256 is pinned (`PLAIN_SHA`) and it is never committed. The x kernels were committed in this
    form before they were fused. With the committed e and o kernels, the generic C real loops with their two tables and
    the passes of 3 and 5 without fused operations (`patches/plain.patch` turns off the condition that selects the
-   AdvSIMD loops and the one that selects the fused operations) it gives the ARM32 results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
+   AdvSIMD loops and the one that selects the fused operations, and turns on a line that only the C loops need) it gives the ARM32 results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
 2. **The rule.** The committed x kernels compute the expressions of the ARM32 source, each twiddle sum fused at its
    place and in the way that the rule says. `check_x48.py --form fused` proves it symbolically; it derives the fused
    expressions itself (S1). `S8.fused.*` are the mutants and controls of this form.
@@ -410,8 +410,9 @@ For the x kernels the second link proves the rule on the committed code. The rea
 their place in the chain rests on the model, and three checks tie the model's real loops to the generic C ones, which
 plain compares with ARM32:
 
-* the model takes its table from the two tables of the generic C loops, word by word, so a wrong table of the library
-  under test shows as a difference;
+* for a power of two the model takes its table from the two tables of the generic C loops, word by word, so a wrong table
+  of the library under test shows as a difference. For the other even sizes it takes each value from its angle, with the
+  same function for cosine and sine as the library;
 * the model's loops are C code of their own. `S2.model.real_c` pins the fused operations of the model's `ffts_real.c`
   object (one scalar `fmadd`, no vector one) and requires that its preprocessed source does not contain the AdvSIMD
   loop, which would otherwise be compared with itself; plain must have no fused operation there at all.
@@ -526,6 +527,43 @@ the kind `bluestein` must stay as it is. `S8.mixed_sse` lets the SSE code of x86
 to an output without alignment, which stops it. `FFTS_MIXED_PART`, the size up to which the passes are done part by part,
 changes no result, so no check can pin its value; the sizes of `mixed` lie on both sides of it.
 
+### The real transforms of the even sizes that are no power of two
+
+A real 1-D transform takes every even N ≥ 4, and a real 2-D one every such last size. The complex transform inside has
+N/2 values: a power of two, a size with passes of 3 and 5 or one of Bluestein's algorithm, which can be odd. `b22d839` and
+the release that AB compares with have powers of two only. `e2e/ffts_hash.c` runs the other sizes as kinds of their own,
+`r1d_even` (28 sizes, 6…15360), `r2d_even` (6 shapes) and `r1d_even_ip`, and the kinds of the powers of two are as they
+were.
+
+* **The references.** `scaffold/real_model.c` has these transforms in scalar C, written from the formulas in its first
+  comment. The harnesses of a32, a32n, e3, e3z and the x86-64 build of `b22d839` are linked with it through
+  `ld --wrap=ffts_init_1d_real`, so their hash files have these kinds too, with their pins in `e2e/ref.sha256`. The loops
+  of the library add four products in an order that depends on the target: the portable C from left to right, SSE3 and the
+  inline assembly of ARM32 in two different pairs. The model has the three orders (`REAL_SUMS`), and each reference takes
+  that of the loop it is compared with. Every build but those of the AArch64 NEON loops must equal its reference bit for
+  bit: generic C and plain (S5, S6), ARM32 and x86-64 Linux (R), the Android builds (S7).
+* **The zero.** The portable C loops leave a rounding error in the imaginary part of output 0. For the new sizes the
+  library sets it to zero; for the powers of two it stays, so that their results do not change. `patches/plain.patch` and
+  the copy of the work tree with the C real loops on ARM32 turn that line on too.
+* **The library under test** equals the model library here as everywhere (S5, S6, S7): `patches/model.patch` has the
+  formulas for every even N. `ab/ab_loops.c -e` tests the loop on its own at 35 sizes, with the memory layouts, the
+  overlapping buffers, the NaNs in the tables and the exact data of the powers of two (AB): the even N = 6…70, whose
+  numbers of pairs have every remainder modulo 8, below and above 8, for odd and even N/2, and six larger ones.
+* **NaNs.** The comparisons of special values under FPCR = 0 canonicalise the NaNs of these kinds, in generic C too: in
+  the scalar model the compiler chooses which of two NaNs an operation returns. The loop harness of AB compares the NaN
+  payloads.
+* **Error.** The two kinds have the relative bound of the other real transforms (S6.bound, S6.kern.bound).
+* **Buffers and memory.** `e2e/real_bufs.c` runs 41 of these sizes for every relation of the buffers, on the library
+  under test with the powers of two, and alone (argument `even`) on the other targets (`S6.even_bufs`, `S7.even_bufs`,
+  `R.even_bufs`). `e2e/nd_bufs.c` has twelve real 2-D shapes with such a last size, `e2e/alloc_fail.c` seven, and
+  `e2e/plan_mem.c` runs the even sizes up to 300 with the sanitizers. `e2e/plan_args.c` checks that odd sizes are refused.
+* **Where the compiler may fuse.** `R.mixed_bound` holds the x86-64 `-march=haswell` and ARM32 `-mfpu=neon-vfpv4` builds
+  to the error bound in these kinds.
+
+The controls: defects of the pair loop and its table in AB (`ABL_PLANTS`) and in S8 (`RB_PLANTS`), each pinned to the
+sizes at which it must show, and `S8.even`, one line of `src/ffts_real.c` changed in the SSE code, in that of ARM32, in
+the portable C and in the tables that they share (`EV_PLANTS`).
+
 ### The A/B identity stage (AB)
 
 Stage AB (full and release tiers) checks that the plain library computes bit-identical results to an earlier release,
@@ -541,7 +579,8 @@ bit patterns of one execution's output, so zero signs and NaN payloads count. Th
 own (`cc -O2 -ffp-contract=off -I<ffts>/include ab_hash.c libffts.a -lm`), so the same corpus can run natively.
 
 The corpus: complex 1-D N = 2…2^20 and 20 Bluestein sizes, real 1-D N = 2^3…2^20, the complex 2-D and 3-D and the real
-2-D shapes of `ffts_hash` (not its kinds `mixed…`, which the base computes otherwise), both directions; in place for N ≤ 16, Bluestein, real 1-D and complex 2-D; in and out 16 and
+2-D shapes of `ffts_hash` (not its kinds `mixed…`, which the base computes otherwise, nor `…_even`, which it does not have), both directions; in
+place for N ≤ 16, Bluestein, real 1-D and complex 2-D; in and out 16 and
 4 bytes after a 64-byte boundary; under FPCR = 0, FZ|DN and RMode = RM, which the harness sets around plan creation and
 execution (the library never sets the FPCR). The patterns are the seven ordinary and seven special-value patterns of
 `ffts_hash`, all words NaNs with their own payloads, and a sparse NaN pattern. Shapes of 2^16 points or more run six
@@ -573,15 +612,18 @@ model and the library under test:
 
 * **The real 1-D loops.** `ffts_init_1d_real` with the inner complex transform replaced by a copy, so that
   `ffts_execute` applies exactly the post-processing loop of the forward transform or the pre-processing loop of the
-  inverse to the input. The corpus has the powers of two N = 4…4096 except 2048. In the library under test N = 4 is
-  scalar code, which no shape of `ab_hash.c` reaches, N = 8 one group of two lanes, N = 16 one of four, and the others
-  N/32 times two groups of four. Both directions, out of place and in place, six ordinary patterns
+  inverse to the input. The corpus has the powers of two N = 4…4096 except 2048 and, with the option `-e`, which only the
+  library under test, its model and plain run, 35 other even sizes. In the library under test N = 4 is
+  scalar code, which no shape of `ab_hash.c` reaches. The other sizes have P = (N/2 + 1)/2 pairs of outputs: P/8 times two
+  groups of four and then a group of four, one of two and a single pair, as the last three bits of P say, so N = 8 is one
+  group of two lanes, N = 16 one of four, and every larger power of two has pairs of groups only. Both directions, out of
+  place and in place, six ordinary patterns
   (uniform, exact small values with signed zeros, sparse ±0, subnormals, infinities, all NaNs with their own payloads)
   and two NaN-pair sweeps: `groups` puts, in 18 executions, a pair of NaNs with their own payloads, quiet or
   signalling, on every pair of the four input words of every output word, so that every addition of every output
   word meets two different NaNs; `allpairs`
-  (N ≤ 64, out of place) runs every pair of input words as quiet NaNs. The lines `real_ov` put the output 1…N + 2 floats
-  after or before the input, so that the buffers overlap in part.
+  (N ≤ 64, with `-e` N ≤ 34, out of place) runs every pair of input words as quiet NaNs. The lines `real_ov` put the
+  output 1…N + 2 floats after or before the input, so that the buffers overlap in part.
 * **The path.** The library under test writes a forward transform of N ≤ 256 straight to the output if the buffers do
   not overlap. The copy that stands for the inner transform flags every call whose output overlaps its input, which a
   real inner transform does not stand, and counts the lines in which it wrote to the output: exactly the forward ones
@@ -620,18 +662,31 @@ The self-test plants defects in copies of `src/ffts_real.c` and `src/ffts_transp
 `run_gate.sh`): exact lines replaced, each of which must occur once, the copy compiled with the flags of the
 `ffts_static` target of the library under test and put into a copy of its `libffts.a` in place of its object. Each runs
 its part of the harness under FPCR = 0. The real loops: the unchanged copy must give the library's `.text` and the
-model's lines (`AB.cplant_null`). Each defect must differ from the model for exactly the sizes N that run it: in the
-loop of two groups (N ≥ 32) the wrong product of a sum rounded (`AB.cplant_round`), a product not fused
-(`AB.cplant_unfused`), `fmls` for `fmla` (`AB.cplant_sign`), an operand of the right group taken from the left one
-(`AB.cplant_group`), mirrored outputs with exchanged lanes (`AB.cplant_lanes`), swapped factors of an `fmls`, which
-change only the sign of a NaN (`AB.cplant_nan`), swapped
-factors of an `fmla`, which only the part with NaNs in the tables sees (`AB.cplant_factors`), and the pointer of c
-stepped once per iteration instead of twice (`AB.cplant_cstep`, N ≥ 64: N = 32 has one iteration and stays right); a
-defect in the one group of four lanes (`AB.cplant_block16`, N = 16 only), in that of two lanes (`AB.cplant_block8`,
-N = 8 only) and in the scalar code (`AB.cplant_block4`, N = 4 only); the table split for N = 16 too (`AB.cplant_split`), the
-middle output not conjugated (`AB.cplant_middle`), the copy of the upper half two floats short (`AB.cplant_copy`), and
-the direct path although the buffers overlap, everywhere (`AB.cplant_overlap`) or by one float (`AB.cplant_edge`), both
-for N ≤ 256. A copy that is one float short is no defect: the last float is the imaginary part of output N/2, which is
+model's lines (`AB.cplant_null`). Each defect must differ from the model for exactly the sizes N that run it. They are
+pinned as a condition on N, M = N/2 and the number of pairs P = (M + 1)/2, which the gate evaluates at every size of both
+corpora:
+
+* in the loop of two groups (P ≥ 8) the wrong product of a sum rounded (`AB.cplant_round`), a product not fused
+  (`AB.cplant_unfused`), `fmls` for `fmla` (`AB.cplant_sign`), an operand of the right group taken from the left one
+  (`AB.cplant_group`), mirrored outputs with exchanged lanes (`AB.cplant_lanes`), swapped factors of an `fmls`, which
+  change only the sign of a NaN (`AB.cplant_nan`), swapped
+  factors of an `fmla`, which only the part with NaNs in the tables sees (`AB.cplant_factors`), and the pointer of c
+  stepped once per iteration instead of twice (`AB.cplant_cstep`, P ≥ 16: one iteration stays right);
+* a defect in the group of four lanes (`AB.cplant_group4`), in that of two (`AB.cplant_group2`) and in the single pair
+  (`AB.cplant_group1`), the single pair with no fused operation (`AB.cplant_single`), and one in the scalar code
+  (`AB.cplant_block4`, N = 4 only);
+* in what connects them, one pair too few for an odd M (`AB.cplant_pairs`), the single pair left out (`AB.cplant_last`),
+  the pairs after the group of four taken two too early (`AB.cplant_next`) and the wrong place in the table for every group
+  but the first (`AB.cplant_tindex`);
+* the table split for the group of four too (`AB.cplant_split`) and, for the sizes that are no power of two, its values
+  not conjugated (`AB.cplant_conj`) or taken at other angles (`AB.cplant_angle`);
+* the middle output, which only an even M has, not conjugated (`AB.cplant_middle`), left out (`AB.cplant_nomiddle`) or
+  written for an odd M too (`AB.cplant_oddmiddle`: only on the direct path, where it changes an input of the last pair);
+* the copy of the upper half two floats short (`AB.cplant_copy`) or begun one float too late for an odd M
+  (`AB.cplant_first`), and the direct path although the buffers overlap, everywhere (`AB.cplant_overlap`) or by one float
+  (`AB.cplant_edge`), both for N ≤ 256.
+
+A copy that is one float short at its end is no defect: the last float is the imaginary part of output N/2, which is
 set to zero after it. Nor is a direct path when only the last two floats of the output overlap the input, which the
 inner transform does not write. The transposes: the unchanged copy must give the library's `.text`, base's lines and no
 failed definition check (`AB.cplant_tr_null`); the last h mod 8 rows without the last column of an odd w
@@ -643,12 +698,13 @@ none. The shipped sources have no plant switch.
 ## The constructor checks
 
 `e2e/plan_args.c` calls the constructors of the real transforms through the public API with 441 combinations of sizes
-and rank in both directions. A plan must exist exactly for a 1-D power of two N ≥ 4 and for rank 2 with N1 ≥ 2 of any
-size and a power of two N2 ≥ 4; every other call must return NULL. Each plan of up to 64 × 1024 points runs once and is
+and rank in both directions. A plan must exist exactly for an even 1-D N ≥ 4 and for rank 2 with N1 ≥ 2 of any size and
+an even N2 ≥ 4; every other call must return NULL. Each plan of up to 64 × 1024 points runs once and is
 compared with a double-precision DFT. It runs on the library under test and the generic C build (`S6.plans`), on the
 NDK build at API 37 (`S7.plans`), on the ARM32 builds (`R.plans`, `S7.v7a.plans`) and on the x86-64 builds (`R.plans`,
 `S7.x64.plans`). The control `S8.plans` runs the calls with even sizes on `b22d839`, which has no checks, and executes
-nothing: it must see each plan that `b22d839` makes for a size or rank it computes wrongly. The control `S8.plans_nan`
+nothing: it must see each plan that `b22d839` makes for a rank it computes wrongly. It also runs every call on the library
+under test with the condition for odd sizes removed, and must see each plan for an odd size. The control `S8.plans_nan`
 puts a NaN into the output of every executed plan: each must fail the comparison.
 
 `e2e/c2d_dft.c` compares complex 2-D transforms of every shape from 2 × 2 to 24 × 24 with a double-precision DFT. The
@@ -657,14 +713,18 @@ SIMD transposes of ARM32 and x86-64 move whole blocks of 8 × 8, and the shapes 
 generic C build (`S6.c2d`), on ARM32 and x86-64 (`R.c2d`) and on the x86_64 Android build (`S7.x64.c2d`). The control
 `S8.x86_transpose` removes the condition on x86-64: exactly the shapes with a size that is not a multiple of 8 fail.
 
-`e2e/real_bufs.c` runs real 1-D transforms, N = 4…2048 in both directions, for every relation of their two buffers. The
+`e2e/real_bufs.c` runs real 1-D transforms, the powers of two N = 4…2048 and 41 other even sizes up to 2046 in both
+directions, for every relation of their two buffers. The
 library under test takes one of two paths by the size and by whether the buffers overlap, and the other harnesses have
 no buffers that overlap in part. The out-of-place result is compared with a double-precision DFT, and every other case
 must give its words: buffers 0, 4, 8 and 12 bytes after or before an inaccessible page, apart and in place, and the
 output 1…N + 2 floats after or before the input. An input that the output does not overlap must be unchanged. For inputs
 with signed zeros the imaginary part of output 0 must be a zero and that of output N/2 +0, bit for bit. It runs on the
-library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`). The control `S8.real_bufs` plants five
-defects of the table, the middle output, the copy and the choice of the path, each seen at its sizes N.
+library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`), and without the powers of two on the other
+targets, whose loops have one path but read and write next to the ends of the buffers for an odd N/2 (`S6.even_bufs`,
+`S7.even_bufs`, `R.even_bufs`). The control `S8.real_bufs` plants ten defects of the pairs, the table, the middle output,
+the copy and the choice of the path, each seen at its sizes N. The direct path with overlapping buffers shows only for
+N = 64, 128 and 256: every other size N/2 has a complex transform that works in place too.
 
 `e2e/nd_bufs.c` does the same for 2-D transforms, first the complex ones. The AArch64 NEON build takes the columns of a
 large transform in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every
@@ -684,12 +744,13 @@ batch size of the real transforms, and three strides of the transpose. The condi
 before the input gives the right words in batches too, so a condition that is one value looser on that side is no
 defect, and the control pins that it raises no flag.
 
-The same program runs real 2-D transforms, seven more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
+The same program runs real 2-D transforms, nineteen more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
 forward transform takes batches of 8 columns if h · m ≥ 2^17 and h ≤ 8 m, and if the buffers, which have different
-lengths, have no byte in common. The last batch always has one column. The inverse transform always goes through the
+lengths, have no byte in common. The last batch has m mod 8 columns: always one if w is a power of two, as in seven of the
+shapes, and every number from one to eight in the others. The inverse transform always goes through the
 whole buffer; its reference is every column and then every row. It runs at the same shapes, and no defect of the batches
-shows there. Four shapes run at several offsets and shifts, one of them at all; the shapes that are there for a limit
-run once in each direction. The limits cannot show in the results, because both paths give the same words, so changing
+shows there. Eight shapes run at several offsets and shifts, two of them at all; the shapes that are there for a limit
+or a last batch run once in each direction. The limits cannot show in the results, because both paths give the same words, so changing
 one alone is not a planted defect. What pins them is the list of the shapes at which a missing first row shows (`NR_ALL`
 in `run_gate.sh`): a ratio h / m that changes by one takes a shape out of the list or puts one in, and so does a
 smallest size that differs by a row of 1024 values. A limit that is changed on purpose needs other shapes in
@@ -714,7 +775,7 @@ power-of-two transforms need an aligned output and here get any.
 fail, one after the other, once with the later ones succeeding and once with all of them failing. The call must return
 NULL and leave no block, or a plan with the same results as any other: the `qsort` of a C library works without its
 buffer. Sizes above the largest one, and sizes whose product does not fit in a `size_t`, must give NULL at once; two sizes
-2^a · 3^b · 5^c just below it must ask for the memory of a plan. It runs
+2^a · 3^b · 5^c just below it, and the real transform of twice such a size, must ask for the memory of a plan. It runs
 on the library under test and the generic C build (`S6.alloc`), on ARM32 and x86-64 (`R.alloc`) and with
 the C library of Android (`S7.alloc`). The control `S8.alloc` removes three checks, which stops the program, and two
 calls that free a block, which is reported as lost.

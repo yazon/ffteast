@@ -44,8 +44,9 @@
  *   c1d_pairs  complex 1-D, N = 2^5 ... 2^9, and r1d_pairs, real 1-D, N = 2^6 ... 2^8: the NaN-pair sweeps (below),
  *              under FPCR = 0 only: every output word of a sweep is a NaN, so fzdn would make them all the default NaN,
  *              and rm propagates NaNs as FPCR = 0 does
- * Not in the corpus: in place for pow2 N >= 32 (unsupported: a leaf pass reads input it has already overwritten), and
- * real transforms of rank 3 or more (they write past the output buffer).
+ * Not in the corpus: in place for pow2 N >= 32 (unsupported: a leaf pass reads input it has already overwritten),
+ * real transforms of rank 3 or more (they write past the output buffer), and the kinds of e2e/ffts_hash.c for sizes that
+ * base computes with another method or not at all: mixed..., r1d_even... and r2d_even.
  *
  * Input patterns of the ordinary kinds: the seven patterns and the seven special-value patterns of e2e/ffts_hash.c,
  * and two NaN-payload patterns:
