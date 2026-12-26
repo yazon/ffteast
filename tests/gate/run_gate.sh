@@ -258,7 +258,7 @@
 #       double-precision DFT, every documented exception, offsets, direct buffers, threads and closed plans; the same
 #       with every allocation of the library and of the JNI layer failing in turn (java/test/alloc_hooks.c). The
 #       libraries of the three Android ABIs export the same methods, need only the C and math libraries, and have
-#       segments aligned to 16 KiB. A project with add_subdirectory builds them too. Controls: three
+#       segments aligned to 16 KiB. A project with add_subdirectory builds them too. Controls: four
 #       planted defects, each refused by the test
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
@@ -3851,14 +3851,15 @@ if on J; then
     JSRC=$WORK/src/b/java
     # the defects of the controls: <name>|<file under java/>|<line>|<replacement>, exact lines that occur once
     # offset: the output offset is ignored; lost: a copy buffer of a plan is never freed; overlap: only equal addresses are
-    # refused
+    # refused; limit: every size above 2^27 that is not a power of two is refused (!! stands for two bars)
     J_PLANTS='offset|jni/ffts_jni.c|            (*env)->SetFloatArrayRegion(env, dst, doff, (jsize) p->out_floats, p->out);|            (*env)->SetFloatArrayRegion(env, dst, 0, (jsize) p->out_floats, p->out);
 lost|jni/ffts_jni.c|    free(p->in);|
-overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|        if (a == b) {'
+overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|        if (a == b) {
+limit|jni/ffts_jni.c|    if (n > MAX_SIZE !! n % 4) {|    if (n > MAX_SIZE !! (n & (n - 1))) {'
     PLANT_J=
     while IFS='|' read -r p f a b; do
         cp -a "$WORK/src/b" "$WORK/src/j_$p"
-        PLANT_J=$PLANT_J$(LC_ALL=C layout_mutate "$JSRC/$f" "$WORK/src/j_$p/java/$f" "$a" "$b")
+        PLANT_J=$PLANT_J$(LC_ALL=C layout_mutate "$JSRC/$f" "$WORK/src/j_$p/java/$f" "${a//!!/||}" "${b//!!/||}")
     done <<< "$J_PLANTS"
     jni_build() { JAVA_HOME=$JDK build "$1" "$2" -DENABLE_JNI=ON -DENABLE_SHARED=OFF "${@:3}"; }
     J_ABIS="arm64-v8a armeabi-v7a x86_64"
@@ -3903,9 +3904,9 @@ overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|    
         gcc -O2 -fPIC -shared -I"$2/include" -I"$JDK/include" -I"$JDK/include/linux" "$2/java/jni/ffts_jni.c" "$JSRC/test/alloc_hooks.c" \
             "$WORK/b/jni/libffts.a" -lm -lpthread "$ALLOC_WRAP" -o "$J/$1/libffts_jni.so" > "$WORK/log/link.j_$1" 2>&1 || true
     }
-    jhooks fault "$WORK/src/b"; jhooks fault_lost "$WORK/src/j_lost"
+    jhooks fault "$WORK/src/b"; jhooks fault_lost "$WORK/src/j_lost"; jhooks fault_limit "$WORK/src/j_limit"
     jtest contract "$WORK/b/jni" & jtest faults "$J/fault" faults & jtest offset "$WORK/b/jni_offset" &
-    jtest overlap "$WORK/b/jni_overlap" & jtest lost "$J/fault_lost" faults & wait
+    jtest overlap "$WORK/b/jni_overlap" & jtest lost "$J/fault_lost" faults & jtest limit "$J/fault_limit" faults & wait
     for r in contract:J.contract:"-Xcheck:jni, results, exceptions, offsets, buffers, threads" faults:J.faults:"the same and every allocation failing in turn"; do
         IFS=: read -r p id d <<< "$r"
         e=$(tail -n 1 "$J/$p.txt" 2> /dev/null); n=$(sed -nE 's/^END FFTSTest checks=([0-9]+)$/\1/p' <<< "$e"); st=0
@@ -3938,13 +3939,13 @@ overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|    
     done
     verdict J.subproject "$n" "$st" "a project with add_subdirectory and no other setting than ENABLE_JNI builds libffts_jni.so and a library that links with ffts_static, and not the test program${d}"
     st=0; n=0; d=""
-    [ "$PLANT_J" = 111 ] || { st=1; d="; replaced lines $PLANT_J, not 111"; }
-    for r in "offset:offsets: element" "overlap:overlap: null, not IllegalArgumentException" "lost:a block left"; do
+    [ "$PLANT_J" = 1111 ] || { st=1; d="; replaced lines $PLANT_J, not 1111"; }
+    for r in "offset:offsets: element" "overlap:overlap: null, not IllegalArgumentException" "lost:a block left" "limit:3 * 2^26: java.lang.IllegalArgumentException"; do
         p=${r%%:*}; r=${r#*:}
         if [ "$(cat "$J/$p.rc")" = 1 ] && grep -qF "AssertionError: $r" "$J/$p.txt"; then n=$((n + 1)); else st=1; fi
         d="$d; $p: exit $(cat "$J/$p.rc"), $(grep -m 1 AssertionError "$J/$p.txt" | cut -c1-120 || true)"
     done
-    verdict J.control "$n" "$st" "the test on three libraries with one planted defect each (J_PLANTS) fails where it must${d}"
+    verdict J.control "$n" "$st" "the test on four libraries with one planted defect each (J_PLANTS) fails where it must${d}"
     info "J evaluation: $(since "$t")"
 fi
 

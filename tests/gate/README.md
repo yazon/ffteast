@@ -725,7 +725,7 @@ exception that the class documents, offsets, direct buffers, threads that share 
 (`J.contract`). It runs again with `java/test/alloc_hooks.c` in the library, which lets every allocation of the library
 and of the JNI layer fail in turn: each must give an `OutOfMemoryError` and leave no block (`J.faults`). The libraries of
 the three Android ABIs are built and inspected, not run (`J.android`). A small project takes the library with
-`add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants three defects.
+`add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants four defects.
 
 The x86_64 Android build is for emulators. It has the SSE code of the x86-64 build. Its static programs run on the gate's
 host (`S7.x64.*`), and its results equal a32 in the complex kinds and the x86-64 build in the real ones. `R.x86` compares
