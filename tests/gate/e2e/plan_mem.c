@@ -6,7 +6,8 @@
  * sanitizers: they report every access outside an object, tables included, and every block that ffts_free leaves.
  *
  * Both signs of
- *   1d       N = 1...300, and the powers of two up to 65536;
+ *   1d       N = 1...300, the powers of two up to 65536, and twelve sizes 2^a * 3^b * 5^c on both sides of 2048, eight of
+ *            them with a < 2: up to there src/ffts_mixed.c does its passes part by part;
  *   2d       N1, N2 = 1...33;
  *   1d_real  N = 4...300, even, and the powers of two up to 65536;
  *   2d_real  N1 = 2...65, N2 = 4...34, even, and 64: N1 = N2 and N1 = N2/2 + 1 are among them.
@@ -46,12 +47,17 @@ static void one(const char *name, size_t a, size_t b, int sign, int want, ffts_p
 
 int main(void)
 {
+    static const size_t passes[] = { 1920, 2160, 3000, 26244, 2025, 2187, 2250, 3125, 4374, 5625, 6561, 6750 };
     size_t a, b;
     int s;
 
     for (s = -1; s <= 1; s += 2) {
         for (a = 1; a <= 65536; a = a < 300 ? a + 1 : a == 300 ? 512 : 2 * a) {
             one("1d", a, 1, s, a > 1, ffts_init_1d(a, s), 2 * a, 2 * a);
+        }
+        for (b = 0; b < sizeof passes / sizeof *passes; b++) {
+            a = passes[b];
+            one("1d", a, 1, s, 1, ffts_init_1d(a, s), 2 * a, 2 * a);
         }
         for (a = 1; a <= 33; a++) {
             for (b = 1; b <= 33; b++) one("2d", a, b, s, a > 1 && b > 1, ffts_init_2d(a, b, s), 2 * a * b, 2 * a * b);

@@ -497,6 +497,31 @@ sizes_where() {
     done
     echo "${o# }"
 }
+# mixed_where <condition>: the same for the sizes N = 2^A * 3^B * 5^C of src/ffts_mixed.c, an integer expression of N, A, B,
+# C and what they give there. For A < 2 the first step has S transforms of F points: F = 2^A * 5, or without a factor 5
+# 2^A * 3, and 9 for N = 9, 27, ...; for A >= 2 F is 0 and S = N / 2^A. T passes follow, U of 5 and then V of 3, and the
+# first K of them are done in parts: their results have at most 2048 values
+mixed_where() {
+    local N A B C F S T U V K L o=""
+    if [ "${1#=}" != "$1" ]; then cat > /dev/null; echo "${1#=}"; return; fi
+    while read -r N; do
+        A=0; B=0; C=0; L=$N
+        while ((L % 2 == 0)); do L=$((L / 2)); A=$((A + 1)); done
+        while ((L % 3 == 0)); do L=$((L / 3)); B=$((B + 1)); done
+        while ((L % 5 == 0)); do L=$((L / 5)); C=$((C + 1)); done
+        F=0; U=$C; V=$B; L=$((1 << A))
+        if ((A < 2)); then
+            if ((C)); then F=$((5 * L)); U=$((C - 1))
+            elif ((A == 0 && B > 1)); then F=9; V=$((B - 2))
+            else F=$((3 * L)); V=$((B - 1)); fi
+            L=$F
+        fi
+        S=$((N / L)); T=$((U + V)); K=0
+        while ((K < T && L * (K < U ? 5 : 3) <= 2048)); do L=$((L * (K < U ? 5 : 3))); K=$((K + 1)); done
+        if (($1)); then o="$o $N"; fi
+    done
+    echo "${o# }"
+}
 # real_flags <output of e2e/real_bufs.c>: "<number of flagged cases> <kind> <sizes N>": dft, zero (the case zero alone),
 # buffers or both. real_sizes <output>...: the sizes N of its lines (field 1; 2 in outputs of ab/ab_loops.c with -2)
 real_flags() {

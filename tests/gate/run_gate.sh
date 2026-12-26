@@ -268,7 +268,7 @@
 #       planted defects, each refused by the test
 #   S8  negative controls, each a planted defect that must turn its check red: a changed byte in a reference hash
 #       file (exit 3), wrong and missing expect entries, a harness that stops cleanly after half its runs, a planted
-#       numeric error, three defects of the plan code (MEM_PLANTS, for the sanitizer build of S6), changes outside the
+#       numeric error, five defects of the plan code (MEM_PLANTS, for the sanitizer build of S6), changes outside the
 #       allowed-diff list, a removed option, a macro of the removed code, an unused file under src/ and calls of mmap and
 #       mprotect (R's checks of what is gone), four defects of the twiddle-table layout selector (AArch64 or ARM32 with
 #       NEON not on A, ARM32 without NEON on A, the table loops of src/ffts.c back on the upstream gate; each red in
@@ -357,8 +357,8 @@
 #       odd real sizes is seen by e2e/plan_args.c. The defects of the results of the loops are in AB. The complex and real 2-D transforms in
 #       batches of columns (NB_PLANTS): fifteen defects of the choice of the path, the batches, their two buffers and the
 #       transpose with strides are seen by e2e/nd_bufs.c, two equivalent changes of the conditions are not. The sizes
-#       2^a * 3^b * 5^c (MX_PLANTS): fourteen defects of src/ffts_mixed.c, each seen at its sizes N by the comparison with
-#       the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code
+#       2^a * 3^b * 5^c (MX_PLANTS): 33 defects of src/ffts_mixed.c, 19 of them in its path for a < 2, each seen at its
+#       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code
 #   RT release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test (NEON) and the generic C build (-DENABLE_NEON=OFF) built with GCC 14 for AArch64
 #       (-ffp-contract=off, the fused instructions of S2 in the former and none in the latter), each with its end to end
@@ -533,7 +533,7 @@ if on S7; then
 fi
 export PID32
 
-# mixed and mixed_2d: the sizes 2^a * 3^b * 5^c with a >= 2 (src/ffts_mixed.c). b22d839 takes Bluestein's algorithm for
+# mixed and mixed_2d: the sizes 2^a * 3^b * 5^c (src/ffts_mixed.c), in 2-D with a >= 3. b22d839 takes Bluestein's algorithm for
 # them, so the harnesses of the references are linked with scaffold/mixed_model.c, a model of this method in scalar C
 # that takes the power-of-two transforms of b22d839 (hlr). r1d_even and r2d_even: the real transforms of the even sizes
 # that are no power of two, which b22d839 does not have: there the harnesses have those of scaffold/real_model.c
@@ -575,12 +575,15 @@ height|    if (!(h % 8)) {'
 # the sanitizer build (S6, S8) and its controls: <name>|<source>|<line>|<replacement>, exact lines of a copy of the work
 # tree, each of which must occur once. leak: ffts_free tells shared real plans by their sizes, which the constructor
 # changes; overread: the real table generator reads past the end of its table; nullplan: the complex constructor returns
-# a plan although the plan of one dimension is missing
+# a plan although the plan of one dimension is missing; places: the sizes 2^a * 3^b * 5^c with fewer than four transforms
+# in the first step have no place for the others; pad: the copy of three transforms of 10 points is too large for its array
 MEM_FLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer -include $HERE/e2e/portable.h"
 MEM_FLAGS_SSE=${MEM_FLAGS%% -include*}
 MEM_PLANTS='leak|ffts_real_nd.c|                if (p->plans[i] == p->plans[j]) {|                if (p->Ns[i] == p->Ns[j]) {
 overread|ffts_trig.c|    for (i = 0; i < log_2 - 1; i++) {|    for (i = 0; i <= log_2; i++) {
-nullplan|ffts_nd.c|            if (!p->plans[i]) {|            if (!p->plans) {'
+nullplan|ffts_nd.c|            if (!p->plans[i]) {|            if (!p->plans) {
+places|ffts_mixed.c|    p->is = (ptrdiff_t*) malloc(places * sizeof(*p->is));|    p->is = (ptrdiff_t*) malloc(S * sizeof(*p->is));
+pad|ffts_mixed.c|    float pad[2 * 4 * 10];|    float pad[2 * 4 * 9];'
 # the controls of e2e/alloc_fail.c (S8), the same way: unchecked, unchecked_z, unchecked_m: a missing block is used; lost:
 # a block is left when its neighbour is missing; lost_m: one is never freed. The replacement of the last two is nothing
 ALLOC_PLANTS='unchecked|ffts.c|            if (!w0 !! !w1 !! !w2) {|            if (!w0 !! !w1) {
@@ -608,17 +611,27 @@ ONE_SHA=acc0c108473e8e6cfe6cd039ce37bd1fd8ea22bf9279e9dbfcab4cf2d83d06d8
 # FUSED_OPS in all; FUSED_REAL in the object of src/ffts_real.c, whose asm has in each direction the loop of two groups
 # of four pairs and, for the pairs that are left, a group of four, one of two and a single pair, with 4 for a group in the
 # forward transform and 2 in the inverse one: 5 * (4 + 2), each once, because the loop is inlined into both callers with
-# one direction, the same number with GCC and with the NDK's clang; FUSED_MIXED in the object of
-# src/ffts_mixed.c, which has four forms of each pass, one for each kind of loads and stores: 10 in a pass of 3 (2 in
-# each of 2 twiddle products, 6 in the butterfly) and 20 in a pass of 5 (2 in each of 4 products, 12 in the butterfly),
-# 4 * (10 + 20), with both compilers too; none in any other object. FUSED_OBJ as lib.sh fused_in prints them, FUSED_LIB
-# in one library
+# one direction, the same number with GCC and with the NDK's clang; none in any other object but that of
+# src/ffts_mixed.c. That has
+#   FUSED_PASS, the passes: 10 in a pass of 3 (2 in each of 2 twiddle products, 6 in the butterfly) and 20 in a pass of 5
+#   (2 in each of 4 products, 12 in the butterfly), each in place and from one buffer to another, and each of these in
+#   four forms, one for each kind of loads and stores: 2 * 4 * (10 + 20), with both compilers;
+#   the first step for a < 2, with the butterflies of all its outputs: 6 for 3 points, 12 for 5, 4 + 2 * 6 for 6, 8 + 6 * 6
+#   for 9 and 8 + 2 * 12 for 10, together FUSED_FIRST = 110, once for a single transform and once for four at a time. A
+#   compiler may keep a loop and has fewer then. In the second form both keep the one over the 2 outputs of 5 points (12
+#   less), and GCC also the one over the 3 outputs of 3 points (2 * 6 and the 4 of one output's twiddles less).
+# FUSED_OBJ as lib.sh fused_in prints them, FUSED_LIB in one library, both with GCC 13 (g) and the NDK's clang (c)
 FUSED_FN="x4_f:2 x4_i:2 x8_f:6 x8_i:6 x8_t_f:6 x8_t_i:6"
 FUSED_OPS=56
 FUSED_REAL=30
-FUSED_MIXED=120
-FUSED_OBJ="ffts_mixed.c.o:$FUSED_MIXED ffts_real.c.o:$FUSED_REAL neon64_static_x.S.o:$FUSED_OPS"
-FUSED_LIB=$((FUSED_MIXED + FUSED_REAL + FUSED_OPS))
+FUSED_PASS=240
+FUSED_FIRST=110
+declare -A FUSED_MIXED=([g]=$((FUSED_PASS + 2 * FUSED_FIRST - 12 - 16)) [c]=$((FUSED_PASS + 2 * FUSED_FIRST - 12)))
+declare -A FUSED_OBJ FUSED_LIB
+for c in g c; do
+    FUSED_OBJ[$c]="ffts_mixed.c.o:${FUSED_MIXED[$c]} ffts_real.c.o:$FUSED_REAL neon64_static_x.S.o:$FUSED_OPS"
+    FUSED_LIB[$c]=$((FUSED_MIXED[$c] + FUSED_REAL + FUSED_OPS))
+done
 # the fused operations of the model in its objects of src/ffts_real.c and src/ffts_mixed.c each: the fmaf of
 # patches/model.patch and of scaffold/mixed_model.c, which GCC compiles into one scalar fmadd of a function of its own;
 # and what lib.sh real_loop_c must say about the model and the plain library, whose real loops are plain C (S2):
@@ -1165,7 +1178,7 @@ edge|!(N & (N - 1)) && N >= 64 && N <= 256|buffers'
 EV_PLANTS='sse|x86b|M & 1|M & 1|both|    for (; i < N; i += 4) {|    for (; i + 4 <= N; i += 4) {
 a32fwd|ra32|M & 1|M & 1|both|    for (i = 0; i < N; i += 4) {|    for (i = 0; i + 4 <= N; i += 4) {
 a32inv|ra32|M & 1|M & 1|dft|    for (i = 0; i < N/2; i += 2) {|    for (i = 0; i + 2 <= N/2; i += 2) {
-zero|gen|=10 12 14 18 20 22 24 30 36 40 48 90 100 194 254 960 1000 1250 1920 2046 3000 15360|=6 10 12 14 18 20 22 26 28 30 34 36 38 42 44 46 50 52 54 56 58 60 62 66 68 70 90 100 194 254 258 480 502 960 1250 2046|zero|        out[1] = 0.0f;|
+zero|gen|=10 12 14 18 22 24 26 30 34 36 40 42 44 48 56 62 66 90 92 98 100 194 254 960 1000 1246 1920 2046 3000 4500 15360|=14 18 22 26 28 34 38 42 44 46 52 54 56 58 62 66 68 70 92 98 194 254 258 502 2046|zero|        out[1] = 0.0f;|
 table|gen|1|1|dft|        b0 = (float) (h * (1.0 + z[1]));|        b0 = (float) (h * (1.0 - z[1]));'
 # defects of the complex and real 2-D transforms in batches of columns that e2e/nd_bufs.c must see (S8.nd_bufs, every
 # tier), <name>|<source>|<what lib.sh nd_flags must print: shapes|cases|flags>|<line>|<replacement>, exact lines of a copy
@@ -1199,7 +1212,7 @@ table|gen|1|1|dft|        b0 = (float) (h * (1.0 + z[1]));|        b0 = (float) 
 #   tail_in  the last h mod 8 input rows read as if they were
 #   tail_out the same written as if they were
 #   column   the last column of an odd width read as if they were
-NB_ALL="128x128 127x130 100x183 64x300 16x1024 512x256 4096x33"
+NB_ALL="128x128 127x130 100x183 64x300 16x1024 512x256 4096x33 135x150"
 NB_COND='    if (in_begin + bytes > out_begin && out_begin + bytes > in_begin) {'
 # of the real shapes the first four have w = 2^k, so one column in the last batch, the others 5, 1, 2, 3, 4, 6, 7 and 8
 NR_POW2="r256x1024:-1 r16x16384:-1 r511x512:-1 r1032x256:-1"
@@ -1211,54 +1224,100 @@ NB_PLANTS="rows|ffts_nd.c|$NB_ALL|apart|B|    for (j = 0; j < h; j++) {|    for 
 up|ffts_nd.c|$NB_ALL|up|B|$NB_COND|    if (in_begin + bytes - sizeof(uint64_t) > out_begin && out_begin + bytes > in_begin) {
 down|ffts_nd.c|128x128 16x1024 512x256|down|B|$NB_COND|    if (in_begin + bytes > out_begin && out_begin + sizeof(uint64_t) > in_begin) {
 equal|ffts_nd.c||||$NB_COND|    if (in_begin + bytes > out_begin && out_begin + bytes - sizeof(uint64_t) > in_begin) {
-short|ffts_nd.c|127x130 100x183 64x300 4096x33 $NR_SHORT|apart|B|    for (i = 0; i < w; i += batch) {|    for (i = 0; i + batch <= w; i += batch) {
+short|ffts_nd.c|127x130 100x183 64x300 4096x33 135x150 $NR_SHORT|apart|B|    for (i = 0; i < w; i += batch) {|    for (i = 0; i + batch <= w; i += batch) {
 odd|ffts_nd.c|100x183 4096x33 $NR_ODD|apart|B|        const size_t n = (w - i < batch) ? w - i : batch;|        const size_t n = (w - i < batch) ? (w - i) & ~(size_t) 1 : batch;
 second|ffts_nd.c|4096x32 $NB_ALL $NR_ALL|apart|B|    return ((batch * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;|    return (batch - 1) * ffts_nd_column_stride(h);
 fit|ffts_nd.c|4096x32|apart|M|        ffts_nd_second_buffer(h, batch) + batch * ffts_nd_column_stride(h) <= w * h;|        ffts_nd_second_buffer(h, batch) <= w * h;
-mix|ffts_nd.c|128x128 127x130 100x183 512x256 4096x33|apart|B|    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h, batch);|    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h, 8);
+mix|ffts_nd.c|128x128 127x130 100x183 512x256 4096x33 135x150|apart|B|    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h, batch);|    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h, 8);
 mix_fit|ffts_nd.c|4096x32|apart|M|    if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0], FFTS_ND_BATCH,|    if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0], 8,
 r_rows|ffts_real_nd.c|$NR_ALL|apart|B|        plan->transform(plan, din + (j * w), dout + (j * m));|        if (j) plan->transform(plan, din + (j * w), dout + (j * m));
 r_up|ffts_real_nd.c|r256x1024:-1 r16x16384:-1 r511x512:-1 r300x1000:-1|up|B|$NR_COND|    if (in_begin + h * w * sizeof(float) - sizeof(uint64_t) > out_begin && out_begin + h * m * sizeof(uint64_t) > in_begin) {
 r_down|ffts_real_nd.c|r256x1024:-1 r511x512:-1 r300x1000:-1|down|B|$NR_COND|    if (in_begin + h * w * sizeof(float) > out_begin && out_begin + sizeof(uint64_t) > in_begin) {
 r_equal|ffts_real_nd.c||||$NR_COND|    if (in_begin + h * m * sizeof(uint64_t) > out_begin && out_begin + h * w * sizeof(float) > in_begin) {
-tail_in|ffts_transpose.c|127x130 100x183 64x300 r511x512:-1 r300x1000:-1 r300x962:-1 r288x964:-1 r300x966:-1 r288x1002:-1 r288x1004:-1|apart|B|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
-tail_out|ffts_transpose.c|127x130 100x183 64x300 4096x33 $NR_SHORT|apart|B|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];
-column|ffts_transpose.c|127x130 100x183 4096x33 $NR_ODD|apart|B|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];"
+tail_in|ffts_transpose.c|127x130 100x183 64x300 135x150 r511x512:-1 r300x1000:-1 r300x962:-1 r288x964:-1 r300x966:-1 r288x1002:-1 r288x1004:-1|apart|B|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
+tail_out|ffts_transpose.c|127x130 100x183 64x300 4096x33 135x150 $NR_SHORT|apart|B|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];
+column|ffts_transpose.c|127x130 100x183 4096x33 135x150 $NR_ODD|apart|B|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];"
 # defects of the sizes 2^a * 3^b * 5^c, one line of src/ffts_mixed.c each (S8.mixed, every tier), <name>|<the sizes N of
-# the kind mixed whose runs differ from the model, - for none, * if the run says nothing>|<ok or over: the numeric error
-# bound of these runs, *>|<cases:flags of e2e/nd_bufs.c, at all of its 1-D sizes, or ->|<line>|<replacement>, with !! for
-# two bars. The kind bluestein must equal the model with each of them, but for path, which it must stop:
-#   digits   the digits of the sequence number not reversed: every size with two factors or more
-#   order    reversed, but with the factors in the wrong order: every size with factors 3 and 5
+# the kind mixed whose runs differ from the model, a condition as lib.sh mixed_where takes it, * if the run says
+# nothing>|<ok or over: the numeric error bound of these runs, *>|<the 1-D sizes N of e2e/nd_bufs.c that are flagged, a
+# condition, or *>|<their cases:flags, or ->|<line>|<replacement>, with !! for two bars. The kind bluestein must equal the
+# model with each of them, but for path, which it must see. For every a:
+#   digits   the digits of the sequence number not reversed: every size with two passes or more after the first step
+#   order    reversed, but with the factors in the wrong order: every size with passes of 3 and of 5 there
 #   lane     two of the four lanes of the twiddles computed for the other two outputs
 #   pass3    the sign of one product in the butterfly of 3
 #   pass5    the same in that of 5
-#   unfused  both products of a twiddle rounded: no error, so only the model sees it
-#   round    the wrong product of a twiddle sum rounded: the same
-#   column   one word of the last column of the gather taken from the row before: only P = 4 uses this loop
-#   path     the sizes with a = 1 too, whose transforms of 2 points no vector holds
-#   narrow   the sizes with a = 2 left to Bluestein's algorithm: right, but not this method, and with a larger error
+#   unfused  both products of the real part of a twiddle sum rounded: no error, so only the model sees it. 3 and 5 points have
+#            no twiddles, and the two of 6 points, with the real parts 1/2 and -1/2, change no word of these inputs
+#   round    the wrong product of the imaginary part rounded: the same, but it shows at 6 points too
+#   path     the sizes with one factor 7 too, which no pass takes
+#   narrow   the odd sizes left to Bluestein's algorithm: right, but not this method, and with a larger error
+#   ws, buf  a block of the plan 32 bytes short: the harness, without the zones, can do anything. The buffer program gives
+#            a zone its value back, so the last twiddles are lost too. The first step of 3, 5 and 6 points alone leaves room
+#            in ws, and a single transform does not use buf
+# For a >= 2:
+#   column   one word of the last column of the gather taken from the row before: only a = 2 uses this loop
 #   kind     the first pass after those of the parts taken for the first one of all, so it reads the values as interleaved:
 #            the sizes with passes in parts and after them
 #   early    a write to the output before the input is read
-#   ws, buf  a block of the plan 32 bytes short: the harness, without the zones, can do anything. The buffer program gives
-#            a zone its value back, so the last twiddles are lost too
+# For a < 2, the first step:
+#   single   a single transform reads its first value only
+#   s_place  the results of a single one in the order of the transforms inside it
+#   f_twid   the twiddles of the output before
+#   f_one    the output 0 times 1: the same number, but an infinity becomes a NaN. So this one runs with the special values
+#            (-s -z), and where a later pass makes a NaN of the infinity anyway, nothing shows. These sizes are those at
+#            which scaffold/mixed_model.c differs from itself with that product
+#   seq      the last vector begins one transform too early, so the last transform is missing
+#   scatter  the value of one lane written for another one too
+#   pad      the results of the fourth transform, that of zeros, in the place of the first one
+#   pad_room no room for these results
+#   place    the sequence for each place in the plan, not the place for each sequence: the same where the order of the
+#            factors does not matter
+#   early_s  as early. With three transforms the input has been copied by then
+# and the passes after it:
+#   overlap  the last vector begins one output too early, so the last output is missing, in the first step too
+#   table    the twiddles of the last vector not those of its outputs
+#   advance  the twiddles of the next pass looked for where they would be without that overlap
+#   kind_s   as kind
+#   half1    the passes after the parts begin with the first half of the buffer, wrong after an odd number of passes
+#   half2    they begin with the second half, wrong after an even one
+#   part     the passes in parts always on the first part
+#   second   no second half of the buffer for two passes
+#   last     the last one of two passes or more writes to the buffer and not to the output
 # FFTS_MIXED_PART is no defect at any value: it changes the order of the work and no word of the result
-MX_ALL="12 20 24 36 40 48 60 80 96 100 120 160 180 240 300 480 500 900 960 1000 1536 1920 2160 3000 3072 5120 15360 26244"
-MX_PLANTS="digits|36 60 100 120 180 240 300 480 500 900 960 1000 1920 2160 3000 15360 26244|over|-|            seq += rest / size * step;|            seq += rest / size * size;
-order|60 120 180 240 300 480 900 960 1920 2160 3000 15360|over|-|        for (k = passes; k--; ) {|        for (k = 0; k < passes; k++) {
-lane|$MX_ALL|over|-|                    ffts_cexp_32f((i + j) * r, L * R, z);|                    ffts_cexp_32f((i + (j & 1)) * r, L * R, z);
-pass3|12 24 36 48 60 96 120 180 240 300 480 900 960 1536 1920 2160 3000 3072 15360 26244|over|-|    b->re = V4SF_MLS(mr, di, s);|    b->re = V4SF_MLA(mr, di, s);
-pass5|20 40 60 80 100 120 160 180 240 300 480 500 900 960 1000 1920 2160 3000 5120 15360|over|-|            V4SF nr2 = V4SF_MLS(V4SF_MUL(dr1, s2), dr2, s1);|            V4SF nr2 = V4SF_MLA(V4SF_MUL(dr1, s2), dr2, s1);
-unfused|$MX_ALL|ok|-|    z.re = V4SF_MLS(V4SF_MUL(a.re, re), a.im, im);|    z.re = V4SF_SUB(V4SF_MUL(a.re, re), V4SF_MUL(a.im, im));
-round|$MX_ALL|ok|-|    z.im = V4SF_MLA(V4SF_MUL(a.re, im), a.im, re);|    z.im = V4SF_MLA(V4SF_MUL(a.im, re), a.re, im);
-column|12 20 36 60 100 180 300 500 900 26244|over|-|        o[7] = in3[2 * i + 1];|        o[7] = in2[2 * i + 1];
-path|-|ok|-|    if (!N !! N % 4 !! !(N & (N - 1)))|    if (!N !! N % 2 !! !(N & (N - 1)))
-narrow|12 20 36 60 100 180 300 500 900 26244|over|-|    if (!N !! N % 4 !! !(N & (N - 1)))|    if (!N !! N % 8 !! !(N & (N - 1)))
-kind|2160 3000 26244|over|-|            const int kind = 2 * (k == 0) + (k + 1 == passes);|            const int kind = 2 * (k == from) + (k + 1 == passes);
-early|-|ok|inplace up down:B|    ffts_mixed_gather(in, buf, P, N / P);|    out[2] = 0.0f; ffts_mixed_gather(in, buf, P, N / P);
-ws|*|*|apart inplace up down:M B|    p->ws = ffts_aligned_malloc(2 * (N - P) * sizeof(float));|    p->ws = ffts_aligned_malloc(2 * (N - P - 4) * sizeof(float));
-buf|*|*|apart inplace up down:M|    p->buf = ffts_aligned_malloc(2 * room * sizeof(float));|    p->buf = ffts_aligned_malloc(2 * (room - 4) * sizeof(float));"
+MX_PLANTS='digits|T >= 2|over|0|-|            seq += rest / size * step;|            seq += rest / size * size;
+order|U && V|over|0|-|        for (k = passes; k-- > p->i1; ) {|        for (k = p->i1; k < passes; k++) {
+lane|T|over|0|-|            ffts_cexp_32f((i + j * step) * r, L * R, z);|            ffts_cexp_32f((i + (j & 1) * step) * r, L * R, z);
+pass3|B|over|0|-|    b->re = V4SF_MLS(mr, di, s);|    b->re = V4SF_MLA(mr, di, s);
+pass5|C|over|0|-|    V4SF nr2 = V4SF_MLS(V4SF_MUL(dr1, s2), dr2, s1);|    V4SF nr2 = V4SF_MLA(V4SF_MUL(dr1, s2), dr2, s1);
+unfused|N > 6|ok|0|-|    z.re = V4SF_MLS(V4SF_MUL(a.re, re), a.im, im);|    z.re = V4SF_SUB(V4SF_MUL(a.re, re), V4SF_MUL(a.im, im));
+round|N > 5|ok|0|-|    z.im = V4SF_MLA(V4SF_MUL(a.re, im), a.im, re);|    z.im = V4SF_MLA(V4SF_MUL(a.im, re), a.re, im);
+path|0|ok|0|-|    return N == 1;|    return N == 1 !! N == 7;
+narrow|A == 0|over|0|-|    if (!(N & (N - 1)))|    if (!(N & (N - 1)) !! N % 2)
+ws|*|*|T !! F > 6|apart inplace up down:M B|    p->ws = ffts_aligned_malloc(room * sizeof(float));|    p->ws = ffts_aligned_malloc((room - 8) * sizeof(float));
+buf|*|*|S > 1|apart inplace up down:M|    p->buf = ffts_aligned_malloc(2 * room * sizeof(float));|    p->buf = ffts_aligned_malloc(2 * (room - 4) * sizeof(float));
+column|A == 2|over|0|-|        o[7] = in3[2 * i + 1];|        o[7] = in2[2 * i + 1];
+kind|A >= 2 && K && K < T|over|0|-|            const int kind = 2 * (k == 0) + (k + 1 == passes);|            const int kind = 2 * (k == from) + (k + 1 == passes);
+early|0|ok|A >= 2|inplace up down:B|    ffts_mixed_gather(in, buf, P, N / P);|    out[2] = 0.0f; ffts_mixed_gather(in, buf, P, N / P);
+single|A < 2 && S == 1|over|0|-|            z[i] = (S == 1) ? ffts_mixed_load1(in + 2 * i) : ffts_mixed_load(in + 2 * (at + S * i), 0);|            z[i] = (S == 1) ? ffts_mixed_load1(in) : ffts_mixed_load(in + 2 * (at + S * i), 0);
+s_place|S == 1 && F > 5|over|0|-|                    ffts_mixed_store1(buf + 2 * (r * L + i), v[r]);|                    ffts_mixed_store1(buf + 2 * (i * R + r), v[r]);
+f_twid|F > 5|over|0|-|            ffts_mixed_twiddles(w + 8 * (R - 1) * (i - 1), i, 0, L / R, R, sign);|            ffts_mixed_twiddles(w + 8 * (R - 1) * (i - 1), i - 1, 0, L / R, R, sign);
+f_one|=3 5 6 9 10 15 18 27 30 25 45 50 54 75 81 90 125 150 243 270 625|*|0|-|            for (r = 1; r < R && i; r++, w += 8)|            for (r = 1; r < R && !i; r++) { static const FFTS_ALIGN(16) float one[2][8] = { { 1, 1, 1, 1, -0.0f, -0.0f, -0.0f, -0.0f }, { 1, 1, 1, 1 } }; v[r] = ffts_mixed_mul(v[r], one[inv]); } for (r = 1; r < R && i; r++, w += 8)
+seq|A < 2 && S > 3|over|*|*|        const size_t at = (S == 1) ? 0 : FFTS_MIXED_AT(s, S);|        const size_t at = (S == 1) ? 0 : (s + 4 <= S) ? s : S - 5;
+scatter|A < 2 && S > 1|over|0|-|    vst1_f32(p + is[1], vget_high_f32(t.val[0]));|    vst1_f32(p + is[1], vget_low_f32(t.val[0]));
+pad|A < 2 && S == 3|over|0|-|        p->is[i] = 2 * L * i;|        p->is[i] = 0;
+pad_room|*|*|A < 2 && S == 3|apart inplace up down:M|        room = L * places;|        room = L * S;
+place|A < 2 && U && V|over|0|-|            p->is[seq] = 2 * L * i;|            p->is[i] = 2 * L * seq;
+early_s|0|ok|A < 2 && S != 3|inplace up down:B|    switch (first) {|    out[2] = 0.0f; switch (first) {
+overlap|A < 2 && T|over|*|*|#define FFTS_MIXED_AT(i, L) ((i) + 4 <= (L) ? (i) : (L) - 4)|#define FFTS_MIXED_AT(i, L) ((i) + 4 <= (L) ? (i) : (L) - 5)
+table|A < 2 && T|over|0|-|            ffts_mixed_twiddles(w, FFTS_MIXED_AT(i, L), 1, L, R, sign);|            ffts_mixed_twiddles(w, i, 1, L, R, sign);
+advance|A < 2 && T >= 2|over|0|-|        w += FFTS_MIXED_PASS_WS(L, R);|        w += 2 * L * (R - 1);
+kind_s|A < 2 && K < T|over|0|-|            const int kind = 2 * (k == p->i1) + (k + 1 == passes);|            const int kind = 2 * (k == from) + (k + 1 == passes);
+half1|A < 2 && K < T && K % 2|over|0|-|    if ((k - p->i1) % 2) {|    if (0) {
+half2|A < 2 && K < T && K % 2 == 0|over|0|-|    if ((k - p->i1) % 2) {|    if (1) {
+part|A < 2 && K < T|over|*|*|        ffts_mixed_run_steps(p, a + 2 * i, b + 2 * i, out + 2 * i, part, p->i1, k, inv);|        ffts_mixed_run_steps(p, a, b, out + 2 * i, part, p->i1, k, inv);
+second|*|*|A < 2 && T == 2|apart inplace up down:M|        if (p->i1 + 1 < passes)|        if (p->i1 + 2 < passes)
+last|A < 2 && T > 1|over|*|*|            step(a, (kind & 1) ? out : b, w, L, n / (R * L), inv);|            step(a, (kind == 3) ? out : b, w, L, n / (R * L), inv);'
 
 # ==============================================================================================================
 if on H; then
@@ -2213,19 +2272,22 @@ if on S7 && [ "$FULL" = 1 ] && built ndk37; then
         "$WORK/b/ndk37/libffts.a" -lm "$NDB_WRAP" || true
 fi
 if on S8 && built lut; then
-    while IFS='|' read -r p s _ _ _ f1 t1; do
-        plant_ar "$WORK/s8/nd_$p" lut "$KSRC/$s" "$(static_flags "$WORK/b/lut")" "$f1" "$t1"
-        [ "$(cat "$WORK/s8/nd_$p/prep")" != ok ] ||
-            hl "nd_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/s8/nd_$p/libffts.a" -lm -static "$NDB_WRAP" || true
-    done <<< "$NB_PLANTS"
-    # defects of src/ffts_mixed.c: the harness and the buffer program for each
-    while IFS='|' read -r p _ _ _ f1 t1; do
-        plant_ar "$WORK/s8/mx_$p" lut "$KSRC/ffts_mixed.c" "$(static_flags "$WORK/b/lut")" "${f1//!!/||}" "${t1//!!/||}"
-        if [ "$(cat "$WORK/s8/mx_$p/prep")" = ok ]; then
-            hl "mx_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/s8/mx_$p/libffts.a" -lm -static || true
-            hl "nd_mx_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/s8/mx_$p/libffts.a" -lm -static "$NDB_WRAP" || true
+    ndprep() {   # ndprep <name> <source> <line> <replacement>: a defect of NB_PLANTS
+        plant_ar "$WORK/s8/nd_$1" lut "$KSRC/$2" "$(static_flags "$WORK/b/lut")" "$3" "$4"
+        [ "$(cat "$WORK/s8/nd_$1/prep")" != ok ] ||
+            hl "nd_$1" "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/s8/nd_$1/libffts.a" -lm -static "$NDB_WRAP" || true
+    }
+    mxprep() {   # mxprep <name> <line> <replacement>: a defect of src/ffts_mixed.c, with the harness and the buffer program
+        plant_ar "$WORK/s8/mx_$1" lut "$KSRC/ffts_mixed.c" "$(static_flags "$WORK/b/lut")" "$2" "$3"
+        if [ "$(cat "$WORK/s8/mx_$1/prep")" = ok ]; then
+            hl "mx_$1" "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" "$WORK/s8/mx_$1/libffts.a" -lm -static || true
+            hl "nd_mx_$1" "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/s8/mx_$1/libffts.a" -lm -static "$NDB_WRAP" || true
         fi
-    done <<< "$MX_PLANTS"
+    }
+    while IFS='|' read -r p s _ _ _ f1 t1; do ndprep "$p" "$s" "$f1" "$t1" & done <<< "$NB_PLANTS"
+    wait
+    while IFS='|' read -r p _ _ _ _ f1 t1; do mxprep "$p" "${f1//!!/||}" "${t1//!!/||}" & done <<< "$MX_PLANTS"
+    wait
 fi
 if on S8 && built x86mx; then hl nd_x86mx "${CCX[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/b/x86mx/libffts.a" -lm "$NDB_WRAP" || true; fi
 # the A/B harness (AB) against base and cand, the plain library; its self-test libraries: copies of cand's libffts.a whose
@@ -2362,8 +2424,10 @@ fi
     # the controls of the sizes 2^a * 3^b * 5^c
     if on S8; then
         while IFS='|' read -r p _; do
-            echo "mx_$p|q64|h/mx_$p|-e|mixed"; echo "mx_$p|q64|h/mx_$p||bluestein"; echo "X|nd_mx_$p|q64|h/nd_mx_$p|1d"
+            m=-e; [ "$p" != f_one ] || m="-s -z"
+            echo "mx_$p|q64|h/mx_$p|$m|mixed"; echo "mx_$p|q64|h/mx_$p||bluestein"; echo "X|nd_mx_$p|q64|h/nd_mx_$p|1d"
         done <<< "$MX_PLANTS"
+        echo "mx_model|q64|h/model_s|-s -z|mixed"
         echo "X|nd_x86mx|native|h/nd_x86mx|1d"
     fi
     if on S8; then while IFS='|' read -r p _; do echo "X|bufs_$p|q64|h/bufs_$p|"; done <<< "$RB_PLANTS"; fi
@@ -2817,10 +2881,9 @@ if on S2; then
     done
     s1=0; r=$(s2_scan aarch64-linux-gnu-objdump "${gl[@]}") || s1=1; read -r og fg cg _ <<< "$r"
     s2=0; r=$(s2_scan aarch64-linux-gnu-objdump "${nk[@]}") || s2=1; read -r on fn cn xn <<< "$r"
-    fl=$FUSED_LIB       # the fused operations of one library
-    st=0; { [ $s1 = 0 ] && [ $s2 = 0 ] && [ "$og" -gt 0 ] && [ "$on" -gt 0 ] && [ "$fg" = $((${#gl[@]} * fl)) ] &&
-            [ "$fn" = $((${#nk[@]} * fl)) ] && [ $((cg + cn + xn)) = 0 ]; } || st=1
-    verdict S2.neon_scan "$((og + on))" "$st" "the instruction scan of S2 on the $((og + on)) objects of libffts.a and libffts.so of the NEON builds (glibc $og, NDK $on): fused multiply-adds glibc $fg, NDK $fn, $fl in each of the $((${#gl[@]} + ${#nk[@]})) files; FPCR/FPSR accesses glibc $cg, NDK $cn; x18 in the NDK objects $xn"
+    st=0; { [ $s1 = 0 ] && [ $s2 = 0 ] && [ "$og" -gt 0 ] && [ "$on" -gt 0 ] && [ "$fg" = $((${#gl[@]} * FUSED_LIB[g])) ] &&
+            [ "$fn" = $((${#nk[@]} * FUSED_LIB[c])) ] && [ $((cg + cn + xn)) = 0 ]; } || st=1
+    verdict S2.neon_scan "$((og + on))" "$st" "the instruction scan of S2 on the $((og + on)) objects of libffts.a and libffts.so of the NEON builds (glibc $og, NDK $on): fused multiply-adds glibc $fg, ${FUSED_LIB[g]} in each of the ${#gl[@]} files, NDK $fn, ${FUSED_LIB[c]} in each of the ${#nk[@]}; FPCR/FPSR accesses glibc $cg, NDK $cn; x18 in the NDK objects $xn"
     # where they are: the x object, with its exact numbers per function, and the objects of src/ffts_real.c and
     # src/ffts_mixed.c; no other object
     w=$(for f in $FUSED_FN; do echo "${f%:*}:${f#*:}+${f#*:}"; done | tr '\n' ' ' | sed 's/ $//')
@@ -2828,7 +2891,8 @@ if on S2; then
     n=0; d=""
     for b in "${ND[@]}"; do
         a=$(fused_in "$WORK/b/$b/libffts.a"); s=$(fused_in "$WORK/b/$b/libffts.so")
-        { [ "$a" = "$FUSED_OBJ" ] && [[ "$s" =~ ^libffts\.so(\.[0-9.]+)?:$fl$ ]]; } || st=1
+        c=c; [ "$b" != lut ] || c=g
+        { [ "$a" = "${FUSED_OBJ[$c]}" ] && [[ "$s" =~ ^libffts\.so(\.[0-9.]+)?:${FUSED_LIB[$c]}$ ]]; } || st=1
         for f in $a $s; do n=$((n + ${f##*:})); done
         d="$d; $b: ${a:-none}, ${s:-none}"
     done
@@ -3325,13 +3389,13 @@ if on S6; then
     st=0; r=$(plans_eval lut gen) || st=1
     verdict S6.plans "${r%% *}" "$st" "constructors of the real transforms, e2e/plan_args.c on the library under test (lut) and the generic C build (gen): calls with the right answer (a plan exactly for an even 1-D N >= 4 and rank 2 with N1 >= 2 and an even N2 >= 4; else NULL; the small plans compared with a DFT): ${r#* }"
     st=0; r=$(bufs_eval lut) || st=1
-    verdict S6.kern.bufs "${r%% *}" "$st" "real 1-D transforms of the library under test for every relation of their buffers, e2e/real_bufs.c: the powers of two N = 4...2048 and 41 other even sizes up to 2046, both signs, against a DFT, apart at four offsets next to inaccessible pages, in place, the output 1...N + 2 floats after or before the input: the same words, the input kept, the zero imaginary parts: cases without a flag: ${r#* }"
+    verdict S6.kern.bufs "${r%% *}" "$st" "real 1-D transforms of the library under test for every relation of their buffers, e2e/real_bufs.c: the powers of two N = 4...2048 and 44 other even sizes up to 2046, both signs, against a DFT, apart at four offsets next to inaccessible pages, in place, the output 1...N + 2 floats after or before the input: the same words, the input kept, the zero imaginary parts: cases without a flag: ${r#* }"
     st=0; r=$(nd_eval lut) || st=1
-    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex and real 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: eleven complex and nineteen real shapes on both sides of the limits of the batches of columns, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, the input kept, nothing written behind a block of the library; the same for twelve complex 1-D sizes 2^a 3^b 5^c: cases without a flag: ${r#* }"
+    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex and real 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: 14 complex and 21 real shapes on both sides of the limits of the batches of columns, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, the input kept, nothing written behind a block of the library; the same for 33 complex 1-D sizes 2^a 3^b 5^c: cases without a flag: ${r#* }"
     st=0; r=$(nd_eval gen) || st=1
     verdict S6.mixed_bufs "${r%% *}" "$st" "the 1-D part of e2e/nd_bufs.c, the sizes 2^a 3^b 5^c, on the generic C build: cases without a flag: ${r#* }"
     st=0; r=$(bufs_eval gen) || st=1
-    verdict S6.even_bufs "${r%% *}" "$st" "e2e/real_bufs.c even, the real 1-D transforms of the 41 even sizes that are no power of two, on the generic C build: cases without a flag: ${r#* }"
+    verdict S6.even_bufs "${r%% *}" "$st" "e2e/real_bufs.c even, the real 1-D transforms of the 44 even sizes that are no power of two, on the generic C build: cases without a flag: ${r#* }"
     f=$WORK/res/x/mem_b
     st=0; ab_done "$f.txt" plan_mem || st=1
     n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
@@ -4071,11 +4135,13 @@ if on J; then
     JSRC=$WORK/src/b/java
     # the defects of the controls: <name>|<file under java/>|<line>|<replacement>, exact lines that occur once
     # offset: the output offset is ignored; lost: a copy buffer of a plan is never freed; overlap: only equal addresses are
-    # refused; limit: every size above 2^27 that is not a power of two is refused (!! stands for two bars)
+    # refused; limit: every size above 2^27 that is not a power of two is refused; limit4: every one that is not a multiple
+    # of 4 (!! stands for two bars)
     J_PLANTS='offset|jni/ffts_jni.c|            (*env)->SetFloatArrayRegion(env, dst, doff, (jsize) p->out_floats, p->out);|            (*env)->SetFloatArrayRegion(env, dst, 0, (jsize) p->out_floats, p->out);
 lost|jni/ffts_jni.c|    free(p->in);|
 overlap|jni/ffts_jni.c|        if (a < b + out_bytes && b < a + in_bytes) {|        if (a == b) {
-limit|jni/ffts_jni.c|    if (n > MAX_SIZE !! n % 4) {|    if (n > MAX_SIZE !! (n & (n - 1))) {'
+limit|jni/ffts_jni.c|    if (n > MAX_SIZE) {|    if (n > MAX_SIZE !! (n & (n - 1))) {
+limit4|jni/ffts_jni.c|    if (n > MAX_SIZE) {|    if (n > MAX_SIZE !! n % 4) {'
     PLANT_J=
     while IFS='|' read -r p f a b; do
         cp -a "$WORK/src/b" "$WORK/src/j_$p"
@@ -4125,8 +4191,10 @@ limit|jni/ffts_jni.c|    if (n > MAX_SIZE !! n % 4) {|    if (n > MAX_SIZE !! (n
             "$WORK/b/jni/libffts.a" -lm -lpthread "$ALLOC_WRAP" -o "$J/$1/libffts_jni.so" > "$WORK/log/link.j_$1" 2>&1 || true
     }
     jhooks fault "$WORK/src/b"; jhooks fault_lost "$WORK/src/j_lost"; jhooks fault_limit "$WORK/src/j_limit"
+    jhooks fault_limit4 "$WORK/src/j_limit4"
     jtest contract "$WORK/b/jni" & jtest faults "$J/fault" faults & jtest offset "$WORK/b/jni_offset" &
-    jtest overlap "$WORK/b/jni_overlap" & jtest lost "$J/fault_lost" faults & jtest limit "$J/fault_limit" faults & wait
+    jtest overlap "$WORK/b/jni_overlap" & jtest lost "$J/fault_lost" faults & jtest limit "$J/fault_limit" faults &
+    jtest limit4 "$J/fault_limit4" faults & wait
     for r in contract:J.contract:"-Xcheck:jni, results, exceptions, offsets, buffers, threads" faults:J.faults:"the same and every allocation failing in turn"; do
         IFS=: read -r p id d <<< "$r"
         e=$(tail -n 1 "$J/$p.txt" 2> /dev/null); n=$(sed -nE 's/^END FFTSTest checks=([0-9]+)$/\1/p' <<< "$e"); st=0
@@ -4159,13 +4227,14 @@ limit|jni/ffts_jni.c|    if (n > MAX_SIZE !! n % 4) {|    if (n > MAX_SIZE !! (n
     done
     verdict J.subproject "$n" "$st" "a project with add_subdirectory and no other setting than ENABLE_JNI builds libffts_jni.so and a library that links with ffts_static, and not the test program${d}"
     st=0; n=0; d=""
-    [ "$PLANT_J" = 1111 ] || { st=1; d="; replaced lines $PLANT_J, not 1111"; }
-    for r in "offset:offsets: element" "overlap:overlap: null, not IllegalArgumentException" "lost:a block left" "limit:3 * 2^26: java.lang.IllegalArgumentException"; do
+    [ "$PLANT_J" = 11111 ] || { st=1; d="; replaced lines $PLANT_J, not 11111"; }
+    for r in "offset:offsets: element" "overlap:overlap: null, not IllegalArgumentException" "lost:a block left" "limit:3 * 2^26: java.lang.IllegalArgumentException" \
+             "limit4:5^12: java.lang.IllegalArgumentException"; do
         p=${r%%:*}; r=${r#*:}
         if [ "$(cat "$J/$p.rc")" = 1 ] && grep -qF "AssertionError: $r" "$J/$p.txt"; then n=$((n + 1)); else st=1; fi
         d="$d; $p: exit $(cat "$J/$p.rc"), $(grep -m 1 AssertionError "$J/$p.txt" | cut -c1-120 || true)"
     done
-    verdict J.control "$n" "$st" "the test on four libraries with one planted defect each (J_PLANTS) fails where it must${d}"
+    verdict J.control "$n" "$st" "the test on five libraries with one planted defect each (J_PLANTS) fails where it must${d}"
     info "J evaluation: $(since "$t")"
 fi
 
@@ -4217,22 +4286,24 @@ if on S8; then
     n=$(grep -c ' res=bad chk=D$' "$f" 2> /dev/null || true)
     { [ "${n:-0}" -gt 0 ] && [ "$(grep -c ' chk=[^-]' "$f")" = "$n" ] && ! grep -q ' res=ok ' "$f"; } || st=1
     verdict S8.plans_nan "${n:--}" "$st" "e2e/plan_args.c -p (the first output word of every executed plan made a NaN) on the library under test: $(tail -n 1 "$f" 2> /dev/null); every executed plan fails the comparison with the DFT"
-    # the memory check of the plans: three defects of the plan code, each seen as what it is
+    # the memory check of the plans: five defects of the plan code, each seen as what it is
     st=0; n=0; d=""
-    [ "$PLANT_MEM" = 111 ] || { st=1; d="; replaced lines $PLANT_MEM, not 111"; }
+    [ "$PLANT_MEM" = 11111 ] || { st=1; d="; replaced lines $PLANT_MEM, not 11111"; }
     while IFS='|' read -r p _; do
         f=$WORK/res/x/mem_$p; e=$(cat "$f.rc" 2> /dev/null || echo missing)
         r=$(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed -E 's|^SUMMARY: AddressSanitizer: ||; s|/[^ ]*/src/|src/|' || true); ok=0
         case $p in
             leak) [ "$e" != 0 ] && [[ $r =~ ^[0-9]+\ byte\(s\)\ leaked ]] && ok=1 ;;
             overread) [ "$e" != 0 ] && [[ $r =~ ^global-buffer-overflow\ .*\ in\ ffts_generate_table_1d_real_32f$ ]] && ok=1 ;;
+            places) [ "$e" != 0 ] && [[ $r =~ ^heap-buffer-overflow\ .*\ in\ ffts_mixed_init$ ]] && ok=1 ;;
+            pad) [ "$e" != 0 ] && [[ $r =~ ^stack-buffer-overflow\  ]] && grep -q ' in ffts_mixed_transform_short' "$f.err" && ok=1 ;;
             nullplan) a=$(grep -c ' chk=X$' "$f.txt" 2> /dev/null || true); r="$a plans for a size of 1"
                       [ "$e" = 0 ] && [ "$a" -gt 0 ] && [ "$a" = "$(grep -c '^2d .* want=null got=plan chk=X$' "$f.txt")" ] && ok=1 ;;
         esac
         if [ $ok = 1 ]; then n=$((n + 1)); else st=1; fi
         d="$d; $p: exit $e, ${r:-nothing}"
     done <<< "$MEM_PLANTS"
-    verdict S8.mem "$n" "$st" "e2e/plan_mem.c on three copies of the work tree with one defect of the plan code each (MEM_PLANTS), built as in S6.mem: each reported as what it is${d}"
+    verdict S8.mem "$n" "$st" "e2e/plan_mem.c on five copies of the work tree with one defect of the plan code each (MEM_PLANTS), built as in S6.mem: each reported as what it is${d}"
     # the failed allocations: a missing block that is used stops the program, a block that is left is reported
     st=0; n=0; d=""
     [ "$PLANT_ALLOCF" = 11111 ] || { st=1; d="; replaced lines $PLANT_ALLOCF, not 11111"; }
@@ -4286,23 +4357,29 @@ if on S8; then
     verdict S8.nd_bufs "$n" "$st" "e2e/nd_bufs.c on the library under test with one line of src/ffts_nd.c, src/ffts_real_nd.c or src/ffts_transpose.c changed each (NB_PLANTS): flagged at exactly the pinned shapes, cases and flags: $n of $(grep -c . <<< "$NB_PLANTS")${d}"
     # the sizes 2^a * 3^b * 5^c (MX_PLANTS): the runs that differ from the model, the error bound, the cases of the buffers
     st=0; n=0; d=""
-    while IFS='|' read -r p ws bd nd _; do
+    while IFS='|' read -r p ws bd wn nd _; do
         pst=$(cat "$WORK/s8/mx_$p/prep" 2> /dev/null || echo missing); ok=1
-        r="*"; rb="*"
+        r="*"; rb="*"; rn="*"
+        f=$WORK/res/model_s.mixed.txt; [ "$p" != f_one ] || f=$WORK/res/mx_model.mixed.txt      # with the special values
         if [ "$ws" != "*" ]; then
-            r=$(diff_sizes "$WORK/res/model_s.mixed.txt" "$WORK/res/mx_$p.mixed.txt" mixed)
-            rb=over; ! cmph --bound "$WORK/res/mx_$p.mixed.txt" mixed > /dev/null 2>&1 || rb=ok
+            ws=$(awk '/ chk=/ && !($2 in s) { s[$2] = 1; print $2 }' "$f" 2> /dev/null | mixed_where "${ws//!!/||}")
+            r=$(diff_sizes "$f" "$WORK/res/mx_$p.mixed.txt" mixed)
             runs_done "mx_$p" mixed > /dev/null || ok=0
         fi
+        if [ "$bd" != "*" ]; then rb=over; ! cmph --bound "$WORK/res/mx_$p.mixed.txt" mixed > /dev/null 2>&1 || rb=ok; fi
         e=$(cat "$WORK/res/mx_$p.bluestein.rc" 2> /dev/null || echo missing)
+        a=$(diff_sizes "$WORK/res/model_s.bluestein.txt" "$WORK/res/mx_$p.bluestein.txt" bluestein)
         case $p in
-            path) [ "$e" = 139 ] || ok=0 ;;
-            *) [ "$e" = 0 ] && [ "$(diff_sizes "$WORK/res/model_s.bluestein.txt" "$WORK/res/mx_$p.bluestein.txt" bluestein)" = - ] || ok=0 ;;
+            path) { [ "$e" != missing ] && [ "$e $a" != "0 -" ]; } || ok=0 ;;
+            *) [ "$e $a" = "0 -" ] || ok=0 ;;
         esac
-        rn=$(nd_flags "$WORK/res/x/nd_mx_$p.txt" || true)
-        ab_done "$WORK/res/x/nd_mx_$p.txt" nd_bufs > /dev/null || ok=0
-        case $rn in '||') rn=- ;; "12 20 24 40 60 100 180 480 1000 2160 3072 15360|"*) rn=${rn#*|}; rn=${rn/|/:} ;; esac
-        if [ $ok = 1 ] && [ "$pst" = ok ] && [ "$r|$rb|$rn" = "$ws|$bd|$nd" ]; then n=$((n + 1)); else st=1; fi
+        if [ "$wn" != "*" ]; then
+            f=$WORK/res/x/nd_mx_$p.txt
+            wn=$(real_sizes "$f" | mixed_where "${wn//!!/||}"); nd="$wn|${nd/:/|}"; [ -n "$wn" ] || nd="||"
+            rn=$(nd_flags "$f" || true)
+            ab_done "$f" nd_bufs > /dev/null || ok=0
+        fi
+        if [ $ok = 1 ] && [ "$pst" = ok ] && [ "$r!$rb!$rn" = "${ws:--}!$bd!$nd" ]; then n=$((n + 1)); else st=1; fi
         d="$d; $p: preparation $pst, differing N: $r; bound $rb; Bluestein exit $e; buffers $rn"
     done <<< "$MX_PLANTS"
     verdict S8.mixed "$n" "$st" "the library under test with one line of src/ffts_mixed.c changed each (MX_PLANTS): the sizes at which the kind mixed of e2e/ffts_hash.c differs from the model, the numeric error bound, the kind bluestein and the cases that e2e/nd_bufs.c flags, as pinned: $n of $(grep -c . <<< "$MX_PLANTS")${d}"
@@ -5162,12 +5239,12 @@ static scan --form plain on the committed object|$s4|fused.scan.txt|S1 fused op:
         # the library under test (the default configure, NEON) built without CMake's -ffp-contract=off, that is with
         # GCC's default contraction of the C code: the exact counts of S2.neon_fused and the comparisons with the C model
         r=$(s2_scan aarch64-linux-gnu-objdump "$WORK/b/contract/libffts.a" || true); read -r _ nf _ _ <<< "$r"
-        a=$(fused_in "$WORK/b/contract/libffts.a"); fl=$FUSED_LIB
+        a=$(fused_in "$WORK/b/contract/libffts.a"); fl=${FUSED_LIB[g]}
         hash_file contract bluestein r1d
         s1=0; r1=$(cmph "$WORK/res/model_s.txt" "$WORK/res/contract.txt" bluestein 2>&1) || s1=$?
         s2=0; r2=$(cmph "$WORK/res/model_s.txt" "$WORK/res/contract.txt" r1d 2>&1) || s2=$?
         st=0; { [ "$PLANT_CONTRACT" = 1 ] && built contract && [ $s1 = 1 ] && [ $s2 = 1 ] && [ "$nf" -gt $fl ] &&
-                [ "$a" != "$FUSED_OBJ" ] && runs_done contract bluestein r1d > /dev/null; } || st=1
+                [ "$a" != "${FUSED_OBJ[g]}" ] && runs_done contract bluestein r1d > /dev/null; } || st=1
         verdict S8.contract 2 "$st" "library under test without the -ffp-contract=off line of CMakeLists.txt ($PLANT_CONTRACT line removed; $nf fused instructions in libffts.a, $fl are pinned; per object: $a): Bluestein vs the C model exits $s1 (${r1%%;*}), real 1-D vs the C model exits $s2 (${r2%%;*})"
         # the work tree without the aligned_alloc size rounding, built with the NDK (the default configure, NEON):
         # bionic's aligned_alloc (API >= 28) refuses sizes that are not a multiple of the alignment, so plans come back
@@ -5279,8 +5356,14 @@ if on RT; then
         st=0; { built "$b" && [ $nb = 2 ] && grep -q -- '-ffp-contract=off' "$WORK/b/$b/CMakeFiles/ffts_static.dir/flags.make" && [ "$cv $nhn $nko" = "$want" ]; } || st=1
         verdict "RT.${b}_build" 2 "$st" "the work tree with GCC 14 as $bd (the S6 options, -ffp-contract=off in flags.make; ENABLE_NEON $cv, -DHAVE_NEON in $nhn of the 2 flags.make, $nko kernel objects): $nb of libffts.a and libffts.so built"
         no=$(aarch64-linux-gnu-objdump -d "$WORK/b/$b/libffts.a" 2> /dev/null | grep -c ':[[:space:]]*file format' || true)
-        case $b in gcc14) w=$FUSED_OBJ ;; *) w="" ;; esac
-        a=$(fused_in "$WORK/b/$b/libffts.a")
+        a=$(fused_in "$WORK/b/$b/libffts.a"); w=""
+        if [ "$b" = gcc14 ]; then
+            # the pinned numbers, but for the first step of src/ffts_mixed.c: how many of its loops GCC 14 keeps is open, so
+            # there only the most that it can have and at least one butterfly of each of its five sizes in both forms
+            m=$(sed -nE 's/^ffts_mixed\.c\.o:([0-9]+) .*/\1/p' <<< "$a"); m=${m:-0}
+            [ "$m" -ge $((FUSED_PASS + 2 * (6 + 12 + 6 + 6 + 12))) ] && [ "$m" -le $((FUSED_PASS + 2 * FUSED_FIRST)) ] || m="$FUSED_PASS+"
+            w="ffts_mixed.c.o:$m ffts_real.c.o:$FUSED_REAL neon64_static_x.S.o:$FUSED_OPS"
+        fi
         st=0; { [ "$no" -gt 0 ] && [ "$a" = "$w" ]; } || st=1
         verdict "RT.${b}_fused" "$no" "$st" "the fused multiply-add instructions (fmadd fmsub fnmadd fnmsub fmla fmls) in the $no objects of the GCC 14 libffts.a of $bd: ${a:-none}, pinned: ${w:-none} (as S2.neon_fused, S2.fused)"
         hash_file "$b" $KIND_ALL

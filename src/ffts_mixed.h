@@ -12,7 +12,7 @@
 
 #include "ffts.h"
 
-/* whether ffts_mixed_init makes a plan for N: 2^a * 3^b * 5^c with a >= 2 and b + c >= 1 */
+/* whether ffts_mixed_init makes a plan for N: 2^a * 3^b * 5^c with b + c >= 1 */
 int
 ffts_mixed_supports(size_t N);
 

@@ -488,15 +488,24 @@ own; those of the registers of their inline assembly are in S8 (`S8.inline_asm`,
 
 ### The sizes 2^a · 3^b · 5^c
 
-A complex size 2^a · 3^b · 5^c with a ≥ 2 and b + c ≥ 1 goes through `src/ffts_mixed.c`: transforms of 2^a points and
-passes of 5 and 3, one source for all targets, with fused operations in the AArch64 NEON build only. `b22d839` and
-the release that AB compares with take Bluestein's algorithm for these sizes, so their results are no reference.
-`e2e/ffts_hash.c` runs them as kinds of their own, `mixed` (28 sizes), `mixed_2d` (6 shapes) and both in place, and every
-other list of sizes for Bluestein's algorithm has only sizes that stay on it.
+A complex size 2^a · 3^b · 5^c with b + c ≥ 1 goes through `src/ffts_mixed.c`: transforms of 2^a points and passes of 5 and
+3, one source for all targets, with fused operations in the AArch64 NEON build only. The sizes with a < 2, odd or twice an
+odd number, have a path of their own there: a first step with transforms of 3, 5, 6, 9 or 10 points, four at a time, and
+passes from one half of the plan's buffer to the other. `b22d839` and the release that AB compares with take Bluestein's
+algorithm for all these sizes, so their results are no reference. `e2e/ffts_hash.c` runs them as kinds of their own,
+`mixed` (59 sizes, 31 of them with a < 2), `mixed_2d` (6 shapes) and both in place. The lists for Bluestein's algorithm have
+sizes with another prime factor only, from 7 on, and so has a part of every list of real and of 2-D transforms.
+
+The 31 sizes are each first step with one transform, with three, for which it takes a fourth one of zeros, and with more;
+one pass and more after it, up to six, with factors that repeat; and, on both sides of `FFTS_MIXED_PART`, an even and an odd
+number of passes in parts with none, one and two after them. Complex 2-D transforms with such sizes are not in `mixed_2d`,
+because `b22d839` stops on ARM32 at a 2-D size that is no multiple of 8. `r2d_even` has them as numbers of rows and as
+halves of rows, `e2e/c2d_dft.c` up to 24 × 24, and `e2e/nd_bufs.c` compares three shapes with 1-D transforms.
 
 * **The model.** `scaffold/mixed_model.c` is this method in scalar C. It is written from the formulas in its first
-  comment, by recursion, and shares no code with `src/ffts_mixed.c`: it has no gather, no digits, no parts and no vectors.
-  The transforms of 2^a points and the function that gives a twiddle are those of the library it is linked with.
+  comment, by recursion, and shares no code with `src/ffts_mixed.c`: it has no gather, no digits, no parts, no vectors and
+  no first step of its own. The transforms of 2^a points and the function that gives a twiddle are those of the library it
+  is linked with.
 * **The references.** The harnesses of a32, e3, e3z and the x86-64 build of `b22d839` are linked with the model through
   `ld --wrap=ffts_init_1d`. So their hash files, a32's and e3's with their pins in `e2e/ref.sha256`, have these kinds
   too: the power-of-two transforms of `b22d839` with the passes of the model, every product rounded. Every build without
@@ -508,32 +517,50 @@ other list of sizes for Bluestein's algorithm has only sizes that stay on it.
   that function.
 * **Error.** The kinds `mixed` and `mixed_2d` have the bound of the power-of-two transforms, relRMS / 2^-24 ≤
   1 + 0.15 log2 N, against a double-precision DFT. A 2-D shape with a size of Bluestein's algorithm has the other one.
-* **Buffers and memory.** `e2e/nd_bufs.c` runs twelve of the sizes for every relation of the buffers on every target
-  (`S6.kern.nd_bufs`, `S6.mixed_bufs`, `S7.nd_bufs`, `S7.mixed_bufs`, `R.mixed_bufs`); `e2e/alloc_fail.c` lets their
-  allocations fail, and checks that they are accepted up to the largest power of two and not only up to half of it;
-  `e2e/plan_mem.c` runs all of them up to 300 with the sanitizers.
+  The bound is one for the average error, but with few values the error of a single input is mostly chance: over 10 000
+  random inputs of N = 18 the library has 0.69 of the bound, single inputs have 0.68 ± 0.12, and one in 120 is above it,
+  as with the powers of two N = 8 and 16 at times. So `-e` measures a complex transform of fewer than 512 points over
+  several inputs, 512 values or more together, with the same limit. Taken like that, no such size up to 500 came above
+  0.88 in the library and its model or above 0.97 in generic C, in more than 70 000 measurements each. Bluestein's
+  algorithm has 1.1 to 1.6 on average at the sizes with a < 2, so there the bound also sees the wrong method.
+* **Buffers and memory.** `e2e/nd_bufs.c` runs 33 of the sizes, 21 of them with a < 2, for every relation of the buffers on
+  every target (`S6.kern.nd_bufs`, `S6.mixed_bufs`, `S7.nd_bufs`, `S7.mixed_bufs`, `R.mixed_bufs`); `e2e/alloc_fail.c` lets
+  their allocations fail, and checks that they are accepted up to the largest power of two and not only up to half of it;
+  `e2e/plan_mem.c` runs all of them up to 300 and twelve larger ones with the sanitizers.
 * **NaNs.** The passes are C with intrinsics, so the compiler chooses which of two NaNs an operation returns. The
-  comparisons of special values under FPCR = 0 canonicalise the NaNs of these kinds, in generic C too.
+  comparisons of special values under FPCR = 0 canonicalise the NaNs of these kinds, in generic C too. They also see the one
+  rule that no ordinary value shows: in a pass with L < 4 the first output is not multiplied by its twiddle 1, so that an
+  infinity there does not become a NaN.
+* **Fused operations.** `S2.neon_fused` pins their number in the object of `src/ffts_mixed.c` for each compiler, because GCC
+  keeps a loop of the first step that clang unrolls (`FUSED_MIXED` in `run_gate.sh`). For GCC 14 the release tier allows a
+  range there.
 * **Where the compiler may fuse.** The x86-64 `-march=haswell` and ARM32 `-mfpu=neon-vfpv4` builds have the compiler's
   default contraction, and `b22d839` has no such passes to compare with. `R.mixed_bound` holds them to the error bound,
   and `R.fused` counts the fused operations of `ffts_mixed.c.o` apart.
 
 The controls: `S8.mixed` changes one line of `src/ffts_mixed.c` in the library under test (`MX_PLANTS` in `run_gate.sh`
-says what each does): the digits, the order of the factors, the twiddles, each pass, the fused form in two ways, the last
-column of the gather, the choice of the method in both directions, the first pass after the parts, a write before the
-input is read, and two blocks that are too short. Pinned are the sizes N at which the results differ from the model,
-whether the error bound sees it (it does not see the fused form), and the cases of the buffers that are flagged;
-the kind `bluestein` must stay as it is. `S8.mixed_sse` lets the SSE code of x86-64 write a power-of-two transform
-to an output without alignment, which stops it. `FFTS_MIXED_PART`, the size up to which the passes are done part by part,
-changes no result, so no check can pin its value; the sizes of `mixed` lie on both sides of it.
+says what each does). Fourteen defects are in what every size has or in the path for a ≥ 2: the digits, the order of the
+factors, the twiddles, each pass, the fused form in two ways, the last column of the gather, the choice of the method in both
+directions, the first pass after the parts, a write before the input is read, and two blocks that are too short. Nineteen
+are in the path for a < 2: the single transform, its order, the twiddles and the first output of the first step, its last
+vector, a lane of the scatter, the place of the fourth transform and the room for it, the places in the buffer, an early
+write; and in the passes the last vector, its twiddles and their place, the first pass after the parts, the half of the
+buffer after an odd and after an even number of passes, the parts, a missing second half, and a last pass that does not
+write to the output. Pinned are the sizes N at which the results differ from the model, whether the error bound sees it
+(it does not see the fused form), and the sizes and cases of the buffers that are flagged. The sizes are conditions on
+what `lib.sh` (`mixed_where`) derives from N, not lists taken from a run; only the control that needs special values has a
+list, which the model gives. The kind `bluestein` must stay as it is. `S8.mem` has two more, a list of places and a copy
+that are too short for three transforms, which the sanitizers see. `S8.mixed_sse` lets the SSE code of x86-64 write a
+power-of-two transform to an output without alignment, which stops it. `FFTS_MIXED_PART`, the size up to which the passes
+are done part by part, changes no result, so no check can pin its value; the sizes of `mixed` lie on both sides of it.
 
 ### The real transforms of the even sizes that are no power of two
 
 A real 1-D transform takes every even N ≥ 4, and a real 2-D one every such last size. The complex transform inside has
 N/2 values: a power of two, a size with passes of 3 and 5 or one of Bluestein's algorithm, which can be odd. `b22d839` and
 the release that AB compares with have powers of two only. `e2e/ffts_hash.c` runs the other sizes as kinds of their own,
-`r1d_even` (28 sizes, 6…15360), `r2d_even` (6 shapes) and `r1d_even_ip`, and the kinds of the powers of two are as they
-were.
+`r1d_even` (39 sizes, 6…15360), `r2d_even` (10 shapes) and `r1d_even_ip`, and the kinds of the powers of two are as they
+were. Of the 39 halves 18 take Bluestein's algorithm, 7…1023, and 11 are 3^b · 5^c or twice that, 3…2250.
 
 * **The references.** `scaffold/real_model.c` has these transforms in scalar C, written from the formulas in its first
   comment. The harnesses of a32, a32n, e3, e3z and the x86-64 build of `b22d839` are linked with it through
@@ -553,9 +580,9 @@ were.
   the scalar model the compiler chooses which of two NaNs an operation returns. The loop harness of AB compares the NaN
   payloads.
 * **Error.** The two kinds have the relative bound of the other real transforms (S6.bound, S6.kern.bound).
-* **Buffers and memory.** `e2e/real_bufs.c` runs 41 of these sizes for every relation of the buffers, on the library
+* **Buffers and memory.** `e2e/real_bufs.c` runs 44 of these sizes for every relation of the buffers, on the library
   under test with the powers of two, and alone (argument `even`) on the other targets (`S6.even_bufs`, `S7.even_bufs`,
-  `R.even_bufs`). `e2e/nd_bufs.c` has twelve real 2-D shapes with such a last size, `e2e/alloc_fail.c` seven, and
+  `R.even_bufs`). `e2e/nd_bufs.c` has fourteen real 2-D shapes with such a last size, `e2e/alloc_fail.c` ten such sizes, and
   `e2e/plan_mem.c` runs the even sizes up to 300 with the sanitizers. `e2e/plan_args.c` checks that odd sizes are refused.
 * **Where the compiler may fuse.** `R.mixed_bound` holds the x86-64 `-march=haswell` and ARM32 `-mfpu=neon-vfpv4` builds
   to the error bound in these kinds.
@@ -697,7 +724,7 @@ none. The shipped sources have no plant switch.
 
 ## The constructor checks
 
-`e2e/plan_args.c` calls the constructors of the real transforms through the public API with 441 combinations of sizes
+`e2e/plan_args.c` calls the constructors of the real transforms through the public API with 473 combinations of sizes
 and rank in both directions. A plan must exist exactly for an even 1-D N ≥ 4 and for rank 2 with N1 ≥ 2 of any size and
 an even N2 ≥ 4; every other call must return NULL. Each plan of up to 64 × 1024 points runs once and is
 compared with a double-precision DFT. It runs on the library under test and the generic C build (`S6.plans`), on the
@@ -713,7 +740,7 @@ SIMD transposes of ARM32 and x86-64 move whole blocks of 8 × 8, and the shapes 
 generic C build (`S6.c2d`), on ARM32 and x86-64 (`R.c2d`) and on the x86_64 Android build (`S7.x64.c2d`). The control
 `S8.x86_transpose` removes the condition on x86-64: exactly the shapes with a size that is not a multiple of 8 fail.
 
-`e2e/real_bufs.c` runs real 1-D transforms, the powers of two N = 4…2048 and 41 other even sizes up to 2046 in both
+`e2e/real_bufs.c` runs real 1-D transforms, the powers of two N = 4…2048 and 44 other even sizes up to 2046 in both
 directions, for every relation of their two buffers. The
 library under test takes one of two paths by the size and by whether the buffers overlap, and the other harnesses have
 no buffers that overlap in part. The out-of-place result is compared with a double-precision DFT, and every other case
@@ -728,8 +755,8 @@ N = 64, 128 and 256: every other size N/2 has a complex transform that works in 
 
 `e2e/nd_bufs.c` does the same for 2-D transforms, first the complex ones. The AArch64 NEON build takes the columns of a
 large transform in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every
-other transform goes through the whole buffer. Eleven shapes lie on both sides of each condition: square, wide and tall
-ones, sizes that are no power of two, heights that are no multiple of 8, a last batch of one, two, seven and twelve
+other transform goes through the whole buffer. Fourteen shapes lie on both sides of each condition: square, wide and tall
+ones, sizes that are no power of two, heights that are no multiple of 8, a last batch of one, two, six, seven and twelve
 columns, and a tall one whose two parts would not fit. The reference is the definition by 1-D transforms, every row and then every
 column copied together, with 1-D plans of the same library. A 1-D transform gives the same bits at every address, so the
 comparison is word for word, which a DFT would not allow; S6 proves the 1-D transforms on their own. Every shape runs in
@@ -744,12 +771,12 @@ batch size of the real transforms, and three strides of the transpose. The condi
 before the input gives the right words in batches too, so a condition that is one value looser on that side is no
 defect, and the control pins that it raises no flag.
 
-The same program runs real 2-D transforms, nineteen more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
+The same program runs real 2-D transforms, twenty-one more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
 forward transform takes batches of 8 columns if h · m ≥ 2^17 and h ≤ 8 m, and if the buffers, which have different
 lengths, have no byte in common. The last batch has m mod 8 columns: always one if w is a power of two, as in seven of the
 shapes, and every number from one to eight in the others. The inverse transform always goes through the
 whole buffer; its reference is every column and then every row. It runs at the same shapes, and no defect of the batches
-shows there. Eight shapes run at several offsets and shifts, two of them at all; the shapes that are there for a limit
+shows there. Ten shapes run at several offsets and shifts, two of them at all; the shapes that are there for a limit
 or a last batch run once in each direction. The limits cannot show in the results, because both paths give the same words, so changing
 one alone is not a planted defect. What pins them is the list of the shapes at which a missing first row shows (`NR_ALL`
 in `run_gate.sh`): a ratio h / m that changes by one takes a shape out of the list or puts one in, and so does a
@@ -765,18 +792,19 @@ only) take the batches out of place, with full batches only; in place they and a
 have no batches, so `S6.plain.a32` compares the two ways with each other. The shapes of `e2e/c2d_dft.c` are too small
 for the batches.
 
-Last, the program runs complex 1-D transforms of twelve sizes 2^a · 3^b · 5^c, from 12 to 15360 ("The sizes
-2^a · 3^b · 5^c" above). Their power-of-two transforms write to the output while others are still to be read, so a value of
-the input that is not in the plan's buffer by then is lost wherever the buffers overlap. The reference is the transform
-between two buffers aligned to 16 bytes. The other targets run this part alone (argument `1d`), x86-64 among them, whose
+Last, the program runs complex 1-D transforms of 33 sizes 2^a · 3^b · 5^c, from 3 to 15360 ("The sizes
+2^a · 3^b · 5^c" above). For a ≥ 2, twelve of them, the power-of-two transforms write to the output while others are still
+to be read, so a value of the input that is not in the plan's buffer by then is lost wherever the buffers overlap. For
+a < 2 the output is written at the end, but by the first step if that is all, for 3, 5, 6, 9 and 10 points. The reference is
+the transform between two buffers aligned to 16 bytes. The other targets run this part alone (argument `1d`), x86-64 among them, whose
 power-of-two transforms need an aligned output and here get any.
 
 `e2e/alloc_fail.c` is linked with `ld --wrap` on the allocation functions and lets every allocation of every constructor
 fail, one after the other, once with the later ones succeeding and once with all of them failing. The call must return
 NULL and leave no block, or a plan with the same results as any other: the `qsort` of a C library works without its
-buffer. Sizes above the largest one, and sizes whose product does not fit in a `size_t`, must give NULL at once; two sizes
-2^a · 3^b · 5^c just below it, and the real transform of twice such a size, must ask for the memory of a plan. It runs
-on the library under test and the generic C build (`S6.alloc`), on ARM32 and x86-64 (`R.alloc`) and with
+buffer. Sizes above the largest one, and sizes whose product does not fit in a `size_t`, must give NULL at once; four sizes
+2^a · 3^b · 5^c just below it, one odd and one twice an odd number, and the real transform of twice such a size, must ask
+for the memory of a plan. It runs on the library under test and the generic C build (`S6.alloc`), on ARM32 and x86-64 (`R.alloc`) and with
 the C library of Android (`S7.alloc`). The control `S8.alloc` removes three checks, which stops the program, and two
 calls that free a block, which is reported as lost.
 
@@ -786,7 +814,7 @@ exception that the class documents, offsets, direct buffers, threads that share 
 (`J.contract`). It runs again with `java/test/alloc_hooks.c` in the library, which lets every allocation of the library
 and of the JNI layer fail in turn: each must give an `OutOfMemoryError` and leave no block (`J.faults`). The libraries of
 the three Android ABIs are built and inspected, not run (`J.android`). A small project takes the library with
-`add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants four defects.
+`add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants five defects.
 
 The x86_64 Android build is for emulators. It has the SSE code of the x86-64 build. Its static programs run on the gate's
 host (`S7.x64.*`), and its results equal a32 in the complex kinds and the x86-64 build in the real ones. `R.x86` compares
@@ -801,8 +829,8 @@ and a block that `ffts_free` leaves are both reported. `e2e/portable.h` turns th
 remains is the C code that every target shares. `S6.mem_sse` is the same with the SSE code. The ARM kernels and the
 AdvSIMD loops are not in this build: S3 and S4 run them between inaccessible pages, and AB the loops. The program also
 checks that a complex size of 1 has no plan. S7 runs it without sanitizers on the 32-bit ARM Android builds. The control
-`S8.mem` plants three defects, one each in `ffts_real_nd.c`, `ffts_trig.c` and `ffts_nd.c`: a lost plan, a read past the
-end of a table, and a plan with a missing part.
+`S8.mem` plants five defects, one each in `ffts_real_nd.c`, `ffts_trig.c` and `ffts_nd.c`, a lost plan, a read past the
+end of a table, and a plan with a missing part, and two in `ffts_mixed.c`, a list and an array that are too short.
 
 ## Stage H and the deny-list
 

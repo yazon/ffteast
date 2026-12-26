@@ -115,7 +115,8 @@ public final class FFTSTest {
 
     private static void complexResults() {
         int[][] shapes = {{2}, {3}, {4}, {8}, {16}, {32}, {90}, {100}, {512}, {1000}, {1001}, {1920}, {2048}, {2, 2}, {3, 5}, {8, 8},
-            {9, 8}, {16, 32}, {31, 33}, {64, 10}, {20, 45}, {2, 3, 4}, {8, 4, 8}, {3, 5, 12}};
+            {9, 8}, {16, 32}, {31, 33}, {64, 10}, {20, 45}, {2, 3, 4}, {8, 4, 8}, {3, 5, 12}, {7}, {15}, {98}, {2250}, {7, 22},
+            {3, 7, 12}};
         for (int[] shape : shapes) {
             for (int sign = -1; sign <= 1; sign += 2) {
                 FFTS plan = shape.length == 1 ? FFTS.complex(sign, shape[0])
@@ -150,7 +151,8 @@ public final class FFTSTest {
 
     private static void realResults() {
         int[][] shapes = {{1, 4}, {1, 8}, {1, 16}, {1, 64}, {1, 1024}, {2, 4}, {3, 8}, {5, 16}, {8, 8}, {33, 64}, {64, 64},
-            {1, 6}, {1, 12}, {1, 90}, {1, 100}, {1, 502}, {1, 1000}, {1, 1920}, {2, 6}, {3, 10}, {5, 12}, {9, 14}, {12, 96}, {33, 100}};
+            {1, 6}, {1, 12}, {1, 90}, {1, 100}, {1, 502}, {1, 1000}, {1, 1920}, {2, 6}, {3, 10}, {5, 12}, {9, 14}, {12, 96}, {33, 100},
+            {1, 14}, {1, 98}, {7, 22}, {33, 98}};
         for (int[] shape : shapes) {
             int rows = shape[0];
             int n = shape[1];
@@ -339,15 +341,16 @@ public final class FFTSTest {
     }
 
     private static void faults() {
-        for (int kind = 0; kind < 5; kind++) {
+        for (int kind = 0; kind < 6; kind++) {
             long before = liveBlocks();
             for (long k = 0; ; k++) {
                 FFTS plan = null;
                 boolean missing = false;
                 failAfter(k);
                 try {
-                    plan = kind == 0 ? FFTS.complex(-1, 1024) : kind == 1 ? FFTS.complex(1, 90)
-                            : kind == 2 ? FFTS.complex(-1, 16, 32) : kind == 3 ? FFTS.real(1, 8, 64) : FFTS.complex(1, 100);
+                    plan = kind == 0 ? FFTS.complex(-1, 1024) : kind == 1 ? FFTS.complex(1, 98)
+                            : kind == 2 ? FFTS.complex(-1, 16, 32) : kind == 3 ? FFTS.real(1, 8, 64)
+                            : kind == 4 ? FFTS.complex(1, 100) : FFTS.complex(1, 90);
                 } catch (OutOfMemoryError e) {
                     missing = true;
                 } finally {
@@ -364,9 +367,13 @@ public final class FFTSTest {
                 break;
             }
         }
-        /* of the sizes above 2^27 only 2^a * 3^b * 5^c with a >= 2 get as far as the memory */
+        /* of the sizes above 2^27 only 2^a * 3^b * 5^c get as far as the memory */
         failAfter(2);
         expect(OutOfMemoryError.class, "3 * 2^26", () -> FFTS.complex(-1, 3 << 26));
+        failAfter(2);
+        expect(OutOfMemoryError.class, "5^12", () -> FFTS.complex(-1, 244140625));
+        failAfter(2);
+        expect(OutOfMemoryError.class, "2 * 3^17", () -> FFTS.complex(-1, 2 * 129140163));
         failAfter(2);
         expect(IllegalArgumentException.class, "2^27 + 4", () -> FFTS.complex(-1, (1 << 27) + 4));
         failAfter(-1);

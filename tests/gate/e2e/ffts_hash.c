@@ -20,7 +20,7 @@
  *
  * Kinds (one line per run; 7 patterns x 2 signs per shape unless noted):
  *     c1d        complex 1-D, N = 2^5 ... 2^20           c1d_small  complex 1-D, N = 2, 4, 8, 16
- *     bluestein  complex 1-D, 20 sizes 3 ... 10007 that are not of the form 2^a * 3^b * 5^c with a >= 2
+ *     bluestein  complex 1-D, 20 sizes 7 ... 10007 that are not of the form 2^a * 3^b * 5^c
  *     c2d        complex 2-D, 14 shapes; the sizes that are not a power of two are those of Bluestein's algorithm too
  *     c3d        complex 3-D, 4 shapes                    r1d        real 1-D, N = 2^3 ... 2^20
  *     r2d        real 2-D, 6 shapes (faults in b22d839 on x86 and on ARM32: not run there)
@@ -29,23 +29,26 @@
  *                in place (ffts_execute(p, buf, buf)) with the shapes, patterns and inputs of c1d_small, bluestein,
  *                r1d and c2d: the input of each run is seeded from the out-of-place kind's name, so a correct
  *                in-place transform prints the out-of-place hash. The real buffer holds max(in, out) floats.
- *     mixed      complex 1-D, 28 sizes 12 ... 26244 of the form 2^a * 3^b * 5^c, a >= 2, b + c >= 1
- *     mixed_2d   complex 2-D, 6 shapes with such sizes
+ *     mixed      complex 1-D, 59 sizes 3 ... 26244 of the form 2^a * 3^b * 5^c, b + c >= 1: 28 with a >= 2, 31 with
+ *                a < 2, which have a path of their own
+ *     mixed_2d   complex 2-D, 6 shapes with such sizes, a >= 3
  *     mixed_ip, mixed_2d_ip   the same in place
  *                (b22d839 takes Bluestein's algorithm for these sizes, so the gate links the references with
  *                scaffold/mixed_model.c)
- *     r1d_even   real 1-D, 28 even sizes 6 ... 15360 that are no power of two     r1d_even_ip  the same in place
- *     r2d_even   real 2-D, 6 shapes whose last size is such a size (not run where r2d is not)
+ *     r1d_even   real 1-D, 39 even sizes 6 ... 15360 that are no power of two     r1d_even_ip  the same in place
+ *     r2d_even   real 2-D, 10 shapes whose last size is such a size (not run where r2d is not)
  *                (b22d839 has no such transforms: the references have those of scaffold/real_model.c)
  *
  * Options (before the kinds; default: every kind):
  *     -e         error mode: for pattern 0 of every out-of-place run, the error against a double-precision DFT
- *                computed here (radix-2 FFT for powers of two, direct O(N^2) DFT otherwise; above 5000 points per
- *                non-pow2 axis the factors 3 and 5 are split off first, and an axis without them is skipped, as is
- *                the inverse real 2-D transform), appended to the line as
+ *                computed here (radix-2 FFT for powers of two, direct O(N^2) DFT otherwise; above 256 points per
+ *                non-pow2 axis the factors 3 and 5 are split off first, and an axis of more than 5000 points without
+ *                them is skipped, as is the inverse real 2-D transform), appended to the line as
  *                    err=<relRMS> max=<max|err|/peak> f=<formula ratio or -> r=<relative ratio>
  *                relRMS = ||y - Y||_2 / ||Y||_2; max|err|/peak = max_k |y_k - Y_k| / max_k |Y_k| with the complex
- *                modulus for complex outputs and the absolute value for real outputs.
+ *                modulus for complex outputs and the absolute value for real outputs. A complex transform of fewer than
+ *                512 points runs on further inputs of the pattern, 512 values or more in all, and the norms and the
+ *                maxima are those of all of them: with one input of a few values the error is mostly chance.
  *                Numeric error bound: complex transforms whose every dimension is a power of two or a size of the
  *                kind mixed (1-D, 2-D, 3-D; N = the product of the dimensions) are gated by the formula
  *                    f = (relRMS / 2^-24) / (1.0 + 0.15 * log2 N) <= 1;
@@ -87,6 +90,7 @@
 #define GUARD_WORD 0xA5C3E1F7u
 #define EPS24 5.9604644775390625e-08   /* 2^-24 */
 #define REL_BOUND 1e-6
+#define ERR_POINTS 512                 /* the values of a complex transform over which the error is taken, at least */
 
 static uint64_t sm_state;
 static uint64_t sm_next(void)
@@ -186,11 +190,10 @@ static int fp_put(uint64_t v) { (void) v; return -1; }
 
 /* ---------------- double-precision reference (independent of FFTS) ---------------- */
 static int is_pow2(size_t n) { return n && !(n & (n - 1)); }
-/* a power of two or 2^a * 3^b * 5^c with a >= 2: a size without Bluestein's algorithm */
+/* 2^a * 3^b * 5^c: a size without Bluestein's algorithm */
 static int is_direct(size_t n)
 {
-    if (is_pow2(n)) return 1;
-    if (!n || n % 4) return 0;
+    if (!n) return 0;
     while (n % 3 == 0) n /= 3;
     while (n % 5 == 0) n /= 5;
     return is_pow2(n);
@@ -219,12 +222,10 @@ static int dft1(double *x, size_t n, int s)
         }
         return 0;
     }
-    if (n > 5000) {                                /* X[k] = sum over r < q of w^(r*k) * Y[r][k mod m], n = q * m */
+    if (n > 256 && (n % 3 == 0 || n % 5 == 0)) {   /* X[k] = sum over r < q of w^(r*k) * Y[r][k mod m], n = q * m */
         const size_t q = n % 3 == 0 ? 3 : 5;
-        double *y;
-        if (n % q) return -1;
+        double *y = malloc(2 * n * sizeof(double));
         m = n / q;
-        y = malloc(2 * n * sizeof(double));
         for (j = 0; j < q; j++) {
             for (k = 0; k < m; k++) { y[2*(j*m+k)] = x[2*(j+q*k)]; y[2*(j*m+k)+1] = x[2*(j+q*k)+1]; }
             if (dft1(y + 2*j*m, m, s)) { free(y); return -1; }
@@ -240,6 +241,7 @@ static int dft1(double *x, size_t n, int s)
         free(y);
         return 0;
     }
+    if (n > 5000) return -1;                       /* the sum below would take too long */
     {
         double *y = calloc(2 * n, sizeof(double)), *c = malloc(n * sizeof(double)), *sn = malloc(n * sizeof(double));
         for (k = 0; k < n; k++) { double a = s * 2.0 * M_PI * (double) k / (double) n; c[k] = cos(a); sn[k] = sin(a); }
@@ -411,9 +413,20 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
         struct errsum es = { 0, 0, 0, 0 };
         for (d = 0; d < (size_t) rank; d++) formula = formula && is_direct(Ns[d]);
         if (!real) {
-            for (i = 0; i < 2 * ctot; i++) x[i] = in_copy[i];
-            ok = dftnd(x, rank, Ns, sign) == 0;
-            if (ok) for (i = 0; i < ctot; i++) err_add(&es, 1, OUTV(out[2*i]), OUTV(out[2*i+1]), x[2*i], x[2*i+1]);
+            /* the error of a few values is mostly chance: more inputs of the same pattern until there are ERR_POINTS */
+            const size_t inputs = inplace ? 1 : (ctot + ERR_POINTS - 1) / ctot;
+            const float *y = out;
+            size_t j;
+            for (j = 0, ok = 1; ok && j < inputs; j++) {
+                if (j) {
+                    for (i = 0; i < nin; i++) in[i] = gen_value(pat, i, pos);
+                    ffts_execute(p, in, out2);
+                    y = out2;
+                }
+                for (i = 0; i < 2 * ctot; i++) x[i] = j ? in[i] : in_copy[i];
+                ok = dftnd(x, rank, Ns, sign) == 0;
+                if (ok) for (i = 0; i < ctot; i++) err_add(&es, 1, OUTV(y[2*i]), OUTV(y[2*i+1]), x[2*i], x[2*i+1]);
+            }
         } else if (sign < 0) {
             for (i = 0; i < ctot; i++) x[2*i] = in_copy[i];
             ok = dftnd(x, rank, Ns, sign) == 0;
@@ -470,26 +483,34 @@ int main(int argc, char **argv)
 {
     int a = 1, s, pat, i, k;
     size_t Ns[3];
-    /* primes, 3^b, and close to the kind mixed: 2 * 3^b * 5^c, and multiples of 4 with another factor */
-    static const size_t bs[] = { 3, 5, 6, 7, 11, 14, 28, 31, 50, 90, 127, 129, 243, 486, 750, 1023, 1025, 3750, 4097, 10007 };
+    /* primes, and products with a prime factor above 5, odd, even and one multiple of 4 */
+    static const size_t bs[] = { 7, 11, 13, 14, 21, 22, 28, 31, 42, 98, 127, 129, 245, 490, 770, 1023, 1025, 3762, 4097, 10007 };
     static const size_t d2[][2] = { {8,8}, {8,32}, {32,8}, {16,64}, {64,16}, {64,64}, {128,32}, {32,256}, {256,256},
                                     {512,64}, {16,1024}, {56,16}, {16,56}, {88,56} };
     /* one factor 3 or 5 after 4, 8, 16, 32 points and more; 5 then 3; a factor more than once; both sides of 2048 points,
      * the length up to which src/ffts_mixed.c does its passes part by part: all passes in parts (1920, 1536), the last
-     * one not (2160, 3000, 15360), none (3072, 5120 after the transforms of 1024) */
+     * one not (2160, 3000, 15360), none (3072, 5120 after the transforms of 1024).
+     * Then the sizes that are odd or twice an odd number: the first step alone, one transform of 3, 5, 6, 9 or 10 points;
+     * three of them; more, 5, 9, 15, 25 and so on, and one pass or more after it, up to 2048 points (81 = 9 * 3 * 3, 150 =
+     * 10 * 5 * 3, 625 = 5 * 5 * 5 * 5, 2025); larger ones with an even (2187, 5625, 6561) and an odd number of passes in
+     * parts and with one pass after them or two (6561, 6750) */
     static const size_t mx[] = { 12, 20, 24, 36, 40, 48, 60, 80, 96, 100, 120, 160, 180, 240, 300, 480, 500, 900, 960, 1000,
-                                 1536, 1920, 2160, 3000, 3072, 5120, 15360, 26244 };
-    /* the last two shapes: more than 2^14 values, and a size of Bluestein's algorithm */
+                                 1536, 1920, 2160, 3000, 3072, 5120, 15360, 26244,
+                                 3, 5, 6, 9, 10, 15, 18, 27, 30, 25, 45, 50, 54, 75, 81, 90, 125, 150, 243, 270, 486, 625, 750,
+                                 2025, 2187, 2250, 3125, 4374, 5625, 6561, 6750 };
+    /* the last two shapes: more than 2^14 values, and a size of Bluestein's algorithm. b22d839 stops on ARM32 where a size is
+     * no multiple of 8, so the sizes with a < 2 are in 2-D in the kind r2d_even, in c2d_dft.c and in nd_bufs.c */
     static const size_t m2[][2] = { {24,16}, {16,40}, {40,24}, {96,48}, {160,192}, {24,56} };
     static const size_t d3[][3] = { {8,8,8}, {8,16,32}, {32,16,8}, {16,16,64} };
     static const size_t r2[][2] = { {8,8}, {16,32}, {32,16}, {64,64}, {8,256}, {256,64} };
-    /* the complex half has N/2 values: odd (6, 10, 14, 18, 22, 30, 90, 194, 254, 258, 502, 1250, 2046), among them primes
-     * and 3^b * 5^c; even and Bluestein's (12, 20, 28, 36, 100); 2^a * 3^b * 5^c with a >= 2 (24, 40, 48, 96, 480, 960,
-     * 1000, 1920, 3000, 15360). The number of its pairs, (N/2 + 1) / 2, has every remainder modulo 8 up to N = 30. On
-     * AArch64 the transforms up to N = 256 go straight to the output, the others through a buffer */
-    static const size_t re[] = { 6, 10, 12, 14, 18, 20, 22, 24, 28, 30, 36, 40, 48, 90, 96, 100, 194, 254, 258, 480, 502, 960,
-                                 1000, 1250, 1920, 2046, 3000, 15360 };
-    static const size_t e2[][2] = { {5,6}, {3,14}, {16,10}, {9,20}, {24,36}, {64,96} };
+    /* the complex half has N/2 values: 3^b * 5^c or twice that (6, 10, 12, 18, 20, 30, 36, 90, 100, 1250, 4500);
+     * 2^a * 3^b * 5^c with a >= 2 (24, 40, 48, 96, 480, 960, 1000, 1920, 3000, 15360); a size of Bluestein's algorithm, odd
+     * (14, 22, 26, 34, 42, 62, 66, 98, 194, 254, 258, 502, 1246, 2046) or even (28, 44, 56, 92). The number of its pairs,
+     * (N/2 + 1) / 2, has every remainder modulo 8 up to N = 30. On AArch64 the transforms up to N = 256 go straight to the
+     * output, the others through a buffer */
+    static const size_t re[] = { 6, 10, 12, 14, 18, 20, 22, 24, 26, 28, 30, 34, 36, 40, 42, 44, 48, 56, 62, 66, 90, 92, 96, 98,
+                                 100, 194, 254, 258, 480, 502, 960, 1000, 1246, 1250, 1920, 2046, 3000, 4500, 15360 };
+    static const size_t e2[][2] = { {5,6}, {3,14}, {16,10}, {9,20}, {24,36}, {64,96}, {7,6}, {16,22}, {11,28}, {24,42} };
     for (; a < argc && argv[a][0] == '-'; a++) {
         if (!strcmp(argv[a], "-e")) errmode = 1;
         else if (!strcmp(argv[a], "-z")) canon = 1;

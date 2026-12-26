@@ -2,12 +2,17 @@
  * SPDX-License-Identifier: BSD-3-Clause
  * Copyright (c) 2025–2026 Wojciech Czaplejewicz
  */
-/* mixed_model.c -- the complex transforms of N = P * M values, P = 2^a >= 4 and M = 3^b * 5^c > 1, in scalar C: the
+/* mixed_model.c -- the complex transforms of N = P * M values, P = 2^a and M = 3^b * 5^c > 1, in scalar C: the
  * model of src/ffts_mixed.c, written from the formulas and not from its loops. Decimation in time, by recursion: with R
  * the last factor of M (the factors 5 come first, then the factors 3) and L = N / R,
  *     Y[r] = the transform of x[r], x[r + R], x[r + 2*R], ... (L values), r = 0 ... R - 1
  *     X[i + q*L] = sum over r of w^(q*L*r) * (w^(i*r) * Y[r][i]), w = exp(-+2*pi*i/N), i < L, q < R
- * and at the end of the recursion the transforms of P values by the power-of-two code of the library.
+ * and at the end of the recursion the transforms of P values by the power-of-two code of the library; one value is its
+ * own transform.
+ *
+ * The factor of i = 0 is 1. Where L is 1, 2 or 3, which only an N with P < 4 has, z = Y[r][0] then, without a product; for
+ * every larger L the product with 1 + 0*i or 1 - 0*i is done too. A finite value stays the same in both, but the sign of a
+ * zero can change, and an infinity becomes a NaN.
  *
  * Rounding, with z = w^(i*r) * Y[r][i]: in each part of the product the one with Re Y is rounded and the other one is
  * added to it.
@@ -61,6 +66,15 @@ static float mla(float a, float b, float c) { return a + b * c; }
 #endif
 static float mls(float a, float b, float c) { return mla(a, -b, c); }
 
+/* the value at y, as it is and times w */
+static cpx get(const float *y)
+{
+    cpx z;
+    z.re = y[0];
+    z.im = y[1];
+    return z;
+}
+
 static cpx mul(const float *y, const float *w)
 {
     cpx z;
@@ -113,6 +127,10 @@ static void transform(struct model *m, const float *x, size_t step, size_t n, in
     int r, R;
 
     if (k == 0) {
+        if (n == 1) {
+            memcpy(y, x, 2 * sizeof(float));
+            return;
+        }
         for (i = 0; i < n; i++) memcpy(m->in + 2 * i, x + 2 * i * step, 2 * sizeof(float));
         ffts_execute(m->pow2, m->in, m->out);
         memcpy(y, m->out, 2 * n * sizeof(float));
@@ -123,9 +141,11 @@ static void transform(struct model *m, const float *x, size_t step, size_t n, in
     for (r = 0; r < R; r++) transform(m, x + 2 * r * step, step * R, L, k - 1, y + 2 * r * L);
     for (i = 0; i < L; i++) {
         cpx z[5];
-        z[0].re = y[2 * i];
-        z[0].im = y[2 * i + 1];
-        for (r = 1; r < R; r++) z[r] = mul(y + 2 * (r * L + i), m->w[k - 1] + 2 * (i * (R - 1) + r - 1));
+        z[0] = get(y + 2 * i);
+        for (r = 1; r < R; r++) {
+            const float *v = y + 2 * (r * L + i);
+            z[r] = i == 0 && L < 4 ? get(v) : mul(v, m->w[k - 1] + 2 * (i * (R - 1) + r - 1));
+        }
         if (R == 3) sum3(z, y + 2 * i, 2 * L, m->inv); else sum5(z, y + 2 * i, 2 * L, m->inv);
     }
 }
@@ -142,7 +162,7 @@ static void destroy(ffts_plan_t *p)
     struct model *m = (struct model *) p;
     int k;
     for (k = 0; k < m->factors; k++) free(m->w[k]);
-    ffts_free(m->pow2);
+    if (m->pow2) ffts_free(m->pow2);
     ffts_aligned_free(m->copy);
     ffts_aligned_free(m->in);
     ffts_aligned_free(m->out);
@@ -159,7 +179,7 @@ static void *need(void *q)
 static int supports(size_t N)
 {
     int odd = 0;
-    if (N < 4 || N % 4) return 0;
+    if (N < 3) return 0;
     while (N % 2 == 0) N /= 2;
     for (; N % 3 == 0; odd = 1) N /= 3;
     for (; N % 5 == 0; odd = 1) N /= 5;
@@ -180,7 +200,7 @@ static ffts_plan_t *init(size_t N, int sign)
     for (m->P = 1; M % 2 == 0; M /= 2) m->P *= 2;
     for (; M % 5 == 0; M /= 5) m->factor[m->factors++] = 5;
     for (; M % 3 == 0; M /= 3) m->factor[m->factors++] = 3;
-    m->pow2 = need(POW2_PLAN(m->P, sign));
+    if (m->P > 1) m->pow2 = need(POW2_PLAN(m->P, sign));
     m->copy = need(ffts_aligned_malloc(2 * N * sizeof(float)));
     m->in = need(ffts_aligned_malloc(2 * m->P * sizeof(float)));
     m->out = need(ffts_aligned_malloc(2 * m->P * sizeof(float)));

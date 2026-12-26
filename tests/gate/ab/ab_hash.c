@@ -35,7 +35,7 @@
  *                 FPCR = 0, and p0, p5 and s1 under fzdn and rm (default 65536; 0: every pattern at every size). This
  *                 keeps the corpus short under qemu, which emulates the fzdn and rm modes without the host's FPU.
  * Kinds (default: every kind; the shapes of the out-of-place kinds are those of e2e/ffts_hash.c):
- *   c1d        complex 1-D, N = 2^1 ... 2^20         bluestein  complex 1-D, 20 sizes 3 ... 10007
+ *   c1d        complex 1-D, N = 2^1 ... 2^20         bluestein  complex 1-D, 20 sizes 7 ... 10007
  *   c2d        complex 2-D, 14 shapes                c3d        complex 3-D, 4 shapes
  *   r1d        real 1-D, N = 2^3 ... 2^20            r2d        real 2-D, 6 shapes
  *   c1d_small_ip, bluestein_ip, r1d_ip, c2d_ip
@@ -395,8 +395,8 @@ static int parse_size(const char *s, long lo, long hi, long *v)
 
 int main(int argc, char **argv)
 {
-    /* sizes of Bluestein's algorithm: the base has no other one for 2^a * 3^b * 5^c, a >= 2 */
-    static const size_t bs[] = { 3, 5, 6, 7, 11, 14, 28, 31, 50, 90, 127, 129, 243, 486, 750, 1023, 1025, 3750, 4097, 10007 };
+    /* sizes of Bluestein's algorithm: the base takes it for 2^a * 3^b * 5^c too, which have another one now */
+    static const size_t bs[] = { 7, 11, 13, 14, 21, 22, 28, 31, 42, 98, 127, 129, 245, 490, 770, 1023, 1025, 3762, 4097, 10007 };
     static const size_t d2[][2] = { {8,8}, {8,32}, {32,8}, {16,64}, {64,16}, {64,64}, {128,32}, {32,256}, {256,256},
                                     {512,64}, {16,1024}, {56,16}, {16,56}, {88,56} };
     static const size_t d3[][3] = { {8,8,8}, {8,16,32}, {32,16,8}, {16,16,64} };

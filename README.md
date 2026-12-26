@@ -155,7 +155,7 @@ Notes
 * The constructors of the real transforms return NULL for a size or rank that is not supported: 1-D sizes that are odd or
   smaller than 4, a last 2-D size N2 that is, and any rank but 2 in `ffts_init_nd_real`.
 * The AArch64 NEON build uses fused multiply-add in the twiddle products of every pass after the first, in the passes of 3
-  and of 5 for the sizes 2^a · 3^b · 5^c with a ≥ 2, and in the loop that the real transforms add to a complex one. That
+  and of 5 for the other sizes 2^a · 3^b · 5^c, and in the loop that the real transforms add to a complex one. That
   loop also computes two outputs together, which the other builds do not. The results of the build are the same for every
   compiler, core and buffer alignment; only a NaN can have another payload, at those sizes, in a real transform of twice
   such a size and in one of N = 4. The portable C build and the 32-bit ARM NEON build round differently, so their results
@@ -167,7 +167,7 @@ Notes
   `-ffast-math`, `-Ofast`, `-fno-signed-zeros`, `-funsafe-math-optimizations` or `-ffp-contract=fast|on`: with them the
   results are wrong or depend on the compiler. Flags from a parent project are not checked; keep them away from the
   library.
-* A complex dimension of size 2^a, or 2^a · 3^b · 5^c with a ≥ 2, can be as large as 2^28. Every other size uses
+* A complex dimension of size 2^a · 3^b · 5^c, powers of two included, can be as large as 2^28. Every other size uses
   Bluestein's algorithm and can be as large as 2^27. On 32-bit targets the limits are 2^26 and 2^25. A real dimension N is
   allowed if N/2 is within these limits. The constructors return NULL for larger sizes.
 
