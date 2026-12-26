@@ -616,6 +616,28 @@ with signed zeros the imaginary part of output 0 must be a zero and that of outp
 library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`). The control `S8.real_bufs` plants five
 defects of the table, the middle output, the copy and the choice of the path, each seen at its sizes N.
 
+`e2e/nd_bufs.c` does the same for complex 2-D transforms. The AArch64 NEON build takes the columns of a large transform
+in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every other transform
+goes through the whole buffer. Eleven shapes lie on both sides of each condition: square, wide and tall ones, sizes
+that are no power of two, heights that are no multiple of 8, a last batch of one, two, seven and twelve columns, and a
+tall one whose two parts would not fit. The reference is the definition by 1-D transforms, every row and then every
+column copied together, with 1-D plans of the same library. A 1-D transform gives the same bits at every address, so the
+comparison is word for word, which a DFT would not allow; S6 proves the 1-D transforms on their own. Every shape runs in
+both directions with buffers apart, 0, 4 and 8 bytes after or before an inaccessible page, in place, touching on either
+side, and overlapping in part on either side. The blocks that the library allocates have a zone behind them that must
+not change. It runs on the library under test (`S6.kern.nd_bufs`) and on its NDK build at API 37 (`S7.nd_bufs`). Results
+do not name the path, so the control `S8.nd_bufs` does: a defect of the batches shows at exactly the shapes that take
+them, and only where the buffers do not overlap. Nine more defects are pinned to their shapes and cases: the condition
+of the overlap on either side, the short batch, the last column of an odd one, the two parts of the buffer overlapping
+or ending behind it, and three strides of the transpose. The condition of the overlap is stricter than the results need:
+an output that begins one row or more before the input gives the right words in batches too, so a condition that is one
+value looser on that side is no defect, and the control pins that it raises no flag.
+
+Of the shapes of `e2e/ffts_hash.c` and `ab/ab_hash.c`, 16 × 1024 and 256 × 256 take the batches out of place, both with
+full batches only; in place they and all other shapes go through the whole buffer. The generic C and the ARM32 builds
+have no batches, so `S6.plain.a32` compares the two ways with each other. The shapes of `e2e/c2d_dft.c` are too small
+for the batches.
+
 `e2e/alloc_fail.c` is linked with `ld --wrap` on the allocation functions and lets every allocation of every constructor
 fail, one after the other, once with the later ones succeeding and once with all of them failing. The call must return
 NULL and leave no block, or a plan with the same results as any other: the `qsort` of a C library works without its

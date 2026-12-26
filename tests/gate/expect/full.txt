@@ -169,6 +169,7 @@ S6.kern.lutspec 6290848 words of p->ws of the library under test's plans equal t
 S6.kern.g1gen   4     files that g1_gen with ld --wrap writes through the library under test: the three references of S3.kern.refs byte for byte, and the manifest with the calls of the golden one; no footprint violation
 S6.kern.g1e2e   28    transforms of golden_big (24) and golden_huge (4), recorded again, where the library under test equals the last pass
 S6.kern.bufs    390   cases of e2e/real_bufs.c on the library under test: real 1-D, N = 4...2048, equal to a DFT and the same words for buffers apart (four offsets, next to inaccessible pages), in place and overlapping in part, the zero imaginary parts
+S6.kern.nd_bufs 190   cases of e2e/nd_bufs.c on the library under test: complex 2-D, eleven shapes on both sides of the limits of the batches of columns, equal to 1-D transforms of every row and column for buffers apart, in place, touching and overlapping in part
 S6.kern.differs 905 out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
 S6.kern.symmetry 4109520 comparisons of e2e/symmetry.c on the library under test, the six identities that the fused form keeps, none violated
 S6.plain.patch  1     patches/plain.patch (the generic C real loops) applies to the work tree with --fuzz=0
@@ -209,6 +210,7 @@ S7.neon_model21 1036  the same runs of the API 21 default build equal to the C m
 S7.neon_model37 1148  the same runs of the API 37 default build equal to that model
 S7.plans        882   constructor calls of e2e/plan_args.c with the right answer, bionic API 37 default (NEON) build
 S7.bufs         390   cases of e2e/real_bufs.c, as S6.kern.bufs, bionic API 37 default (NEON) build
+S7.nd_bufs      190   cases of e2e/nd_bufs.c, as S6.kern.nd_bufs, bionic API 37 default (NEON) build
 S7.bti_build    6     products of the BTI builds (API 37, the default configure; branch protection on C and ASM; on C only, copied to ASM, linked with -z force-bti)
 S7.bti_note     12    files with the property BTI, PAC (3 kernel objects, libffts.so, ffts_test of each BTI build; the BTI harness; bti_ind)
 S7.bti_pad      20    kernel entries that start with bti c (10 in each BTI build)
@@ -332,6 +334,7 @@ S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
 S8.alloc        3     planted defects of the allocation checks (two unchecked blocks, a lost one), each seen by e2e/alloc_fail.c
 S8.real_bufs    5     planted defects of the real 1-D transforms (the layout of the table, the middle output, a short copy, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
+S8.nd_bufs      11    changes of the complex 2-D transforms in batches of columns: ten planted defects (the choice of the path, a short last batch, the two parts of the buffer, the strides of the transpose), each seen by e2e/nd_bufs.c at exactly its shapes and cases, and an equivalent condition, not flagged
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
