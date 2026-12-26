@@ -50,28 +50,29 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define TSIZE 8
 
 #if defined(HAVE_NEON) && defined(__aarch64__)
-/* The AArch64 AdvSIMD form of the transpose: out[i*h + j] = in[j*w + i] for 0 <= i < w and 0 <= j < h, in 64-bit
- * words (one complex float each), for any w, h >= 1. Only moves: every output word is one load and one store of an
+/* The AArch64 AdvSIMD form of the transpose: out[i*out_stride + j] = in[j*in_stride + i] for 0 <= i < w and
+ * 0 <= j < h, in 64-bit words (one complex float each), for any w, h >= 1, in_stride >= w and out_stride >= h. The
+ * words between the rows are neither read nor written. Only moves: every output word is one load and one store of an
  * input word, so its bits are the input's, whatever the FPCR. No alignment is assumed: ldr q and stp q take any
  * address in normal memory while alignment checking is off, as Linux and Android run user code. in and out must not
  * overlap (no caller passes overlapping buffers).
  * The input rows j ... j + 7 go in blocks of two columns i, i + 1: eight ldr q, one per row, then an add steps p to
  * the next pair (on some cores faster than a post-index load of row 0), zip1 and zip2 .2d pair the lanes of rows 2r
  * and 2r + 1, and two stp q per output row write the words j ... j + 7 of output rows i and i + 1. The output rows
- * are h words apart, so their pointers step by a register. One asm block per block, so every compiler emits the
- * same body; it uses only the caller-saved v0-v7 and v16-v23, all clobbered. The last column of an odd w and the
+ * are out_stride words apart, so their pointers step by a register. One asm block per block, so every compiler emits
+ * the same body; it uses only the caller-saved v0-v7 and v16-v23, all clobbered. The last column of an odd w and the
  * last h mod 8 rows are copied word by word. */
-static void
-ffts_transpose_a64(const uint64_t *in, uint64_t *out, int w, int h)
+void
+ffts_transpose_a64(const uint64_t *in, size_t in_stride, uint64_t *out, size_t out_stride, int w, int h)
 {
-    const size_t r1 = (size_t) w * 8, r2 = 2 * r1, r3 = 3 * r1, r4 = 4 * r1, r5 = 5 * r1, r6 = 6 * r1, r7 = 7 * r1;
-    const size_t os = (size_t) h * 16;      /* two output rows, in bytes */
+    const size_t r1 = in_stride * 8, r2 = 2 * r1, r3 = 3 * r1, r4 = 4 * r1, r5 = 5 * r1, r6 = 6 * r1, r7 = 7 * r1;
+    const size_t os = out_stride * 16;      /* two output rows, in bytes */
     const size_t np = (size_t) (w >> 1);    /* pairs of columns */
     int i, j, k;
 
     for (j = 0; j + 8 <= h; j += 8) {
-        const uint64_t *p = in + (size_t) j * w;
-        uint64_t *o0 = out + j, *o1 = out + h + j;
+        const uint64_t *p = in + j * in_stride;
+        uint64_t *o0 = out + j, *o1 = out + out_stride + j;
         size_t c;
         for (c = np; c; c--) {
             __asm__ __volatile__ (
@@ -105,18 +106,18 @@ ffts_transpose_a64(const uint64_t *in, uint64_t *out, int w, int h)
                   "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23");
         }
         if (w & 1) {
-            /* the last column of an odd w: here p = in + j*w + w - 1 and o0 = out + (w - 1)*h + j */
+            /* the last column of an odd w: here p = in + j*in_stride + w - 1 and o0 = out + (w - 1)*out_stride + j */
             for (k = 0; k < 8; k++) {
-                o0[k] = p[(size_t) k * w];
+                o0[k] = p[k * in_stride];
             }
         }
     }
 
     /* the last h mod 8 input rows, every column */
     for (; j < h; j++) {
-        const uint64_t *row = in + (size_t) j * w;
+        const uint64_t *row = in + j * in_stride;
         for (i = 0; i < w; i++) {
-            out[(size_t) i * h + j] = row[i];
+            out[i * out_stride + j] = row[i];
         }
     }
 }
@@ -219,7 +220,7 @@ ffts_transpose(uint64_t *in, uint64_t *out, int w, int h)
     }
 #endif
 #if defined(HAVE_NEON) && defined(__aarch64__)
-    ffts_transpose_a64(in, out, w, h);
+    ffts_transpose_a64(in, w, out, h, w, h);
 #else
     const int bw = 1;
     const int bh = 8;
