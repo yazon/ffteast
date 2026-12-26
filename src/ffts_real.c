@@ -94,7 +94,8 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
  * Lanes: one group is the pairs k ... k + 3; ld2 splits re and im. The mirrored elements M - k - 3 ... M - k are loaded
  * by one ld2 and reversed by rev64 (the lanes in each 64-bit half) and ext #8 (the halves). Their outputs are reversed
  * the same way before the store. The loop of two groups reads the table with ldp: it is stored split for that loop
- * (ffts_generate_table_real_pairs).
+ * (ffts_generate_table_real_pairs). The pairs that are left after it are a group of 4, one of 2 and a single pair, each
+ * of them if needed, in the same instructions. So the result of a pair does not depend on the group it is in.
  *
  * Aliasing: the outputs k go to lo and the outputs M - k to hi. Each of lo and hi may be x or not overlap it at all. An
  * iteration writes only elements that it has read, and it reads all of them before its first store.
@@ -120,20 +121,42 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
 #define FFTS_REAL_IM2_INV(T, OK, OM, SI) "fadd  " OK "." T ", " OK "." T ", " SI "." T "\n\t"
 #define FFTS_REAL_IM3_INV(T, OK, OM, SI) ""
 
-/* the second half of a reversal: ext #8 swaps the halves of four lanes; for two lanes rev64 was all */
-#define FFTS_REAL_EXT_4s(V) "ext   " V ".16b, " V ".16b, " V ".16b, #8\n\t"
-#define FFTS_REAL_EXT_2s(V) ""
+/* What depends on the number of lanes L, 4, 2 or 1: the arrangement, the bytes of one load or store, and
+ *   LD, ST   re and im of L values. A single pair is in lane 0 of two; ldp clears lane 1, so its operations are 0 +- 0
+ *            and 0 * 0
+ *   REV      the first half of a reversal: rev64 swaps the lanes in each 64-bit half
+ *   EXT      the second half: ext #8 swaps the halves of four lanes; for two lanes rev64 was all */
+#define FFTS_REAL_T_4 "4s"
+#define FFTS_REAL_T_2 "2s"
+#define FFTS_REAL_T_1 "2s"
+#define FFTS_REAL_STEP_4 "32"
+#define FFTS_REAL_STEP_2 "16"
+#define FFTS_REAL_STEP_1 "8"
+#define FFTS_REAL_LD_4(RE, IM) "ld2   {v" RE ".4s, v" IM ".4s}, "
+#define FFTS_REAL_LD_2(RE, IM) "ld2   {v" RE ".2s, v" IM ".2s}, "
+#define FFTS_REAL_LD_1(RE, IM) "ldp   s" RE ", s" IM ", "
+#define FFTS_REAL_ST_4(RE, IM) "st2   {v" RE ".4s, v" IM ".4s}, "
+#define FFTS_REAL_ST_2(RE, IM) "st2   {v" RE ".2s, v" IM ".2s}, "
+#define FFTS_REAL_ST_1(RE, IM) "stp   s" RE ", s" IM ", "
+#define FFTS_REAL_REV_4(V) "rev64 " V ".4s, " V ".4s\n\t"
+#define FFTS_REAL_REV_2(V) "rev64 " V ".2s, " V ".2s\n\t"
+#define FFTS_REAL_REV_1(V) ""
+#define FFTS_REAL_EXT_4(V) "ext   " V ".16b, " V ".16b, " V ".16b, #8\n\t"
+#define FFTS_REAL_EXT_2(V) ""
+#define FFTS_REAL_EXT_1(V) ""
 
-/* One group. TT is the arrangement, 4s or 2s (N = 8), STEP the bytes of one ld2 or st2, DIR the direction, FWD or INV.
- * The ascending pointers step in the post-index form of ld2 and st2, the descending ones by a sub after the access. */
-#define FFTS_REAL_ONE(TT, STEP, DIR) FFTS_REAL_ONE_(#TT, STEP, FFTS_REAL_EXT_##TT, DIR)
-#define FFTS_REAL_ONE_(T, STEP, EXT, DIR) \
-    "ld2   {v2." T ", v3." T "}, [%[xc]]\n\t"               /* c, lanes in ascending order */ \
+/* One group of L lanes. DIR is the direction, FWD or INV. The ascending pointers step in the post-index form of the
+ * loads and stores, the descending ones by a sub after the access. */
+#define FFTS_REAL_ONE(L, DIR) \
+    FFTS_REAL_ONE_(FFTS_REAL_T_##L, FFTS_REAL_STEP_##L, FFTS_REAL_LD_##L, FFTS_REAL_ST_##L, FFTS_REAL_REV_##L, \
+                   FFTS_REAL_EXT_##L, DIR)
+#define FFTS_REAL_ONE_(T, STEP, LD, ST, REV, EXT, DIR) \
+    LD("2", "3") "[%[xc]]\n\t"                              /* c, lanes in ascending order */ \
     "sub   %[xc], %[xc], #" STEP "\n\t" \
-    "ld2   {v0." T ", v1." T "}, [%[xb]], #" STEP "\n\t"    /* b */ \
-    "ld2   {v4." T ", v5." T "}, [%[pt]], #" STEP "\n\t"    /* t */ \
-    "rev64 v2." T ", v2." T "\n\t" \
-    "rev64 v3." T ", v3." T "\n\t" \
+    LD("0", "1") "[%[xb]], #" STEP "\n\t"                   /* b */ \
+    LD("4", "5") "[%[pt]], #" STEP "\n\t"                   /* t */ \
+    REV("v2") \
+    REV("v3") \
     EXT("v2")                                               /* cr */ \
     EXT("v3")                                               /* ci */ \
     "fadd  v6." T ", v0." T ", v2." T "\n\t"                /* sr = br + cr */ \
@@ -149,14 +172,14 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
     "fsub  v18." T ", v6." T ", v3." T "\n\t"               /* re out[M - k] = h*sr - p */ \
     FFTS_REAL_IM1_##DIR(T, "v17", "v19", "v2")              /* im out[k] and im out[M - k] = q +- h*si */ \
     FFTS_REAL_IM2_##DIR(T, "v17", "v19", "v2") \
-    "rev64 v18." T ", v18." T "\n\t" \
+    REV("v18") \
     FFTS_REAL_IM3_##DIR(T, "v17", "v19", "v2") \
-    "st2   {v16." T ", v17." T "}, [%[po]], #" STEP "\n\t"  /* every load of the group is done */ \
-    "rev64 v19." T ", v19." T "\n\t" \
+    ST("16", "17") "[%[po]], #" STEP "\n\t"                 /* every load of the group is done */ \
+    REV("v19") \
     EXT("v18") \
     EXT("v19") \
     "sub   %[n], %[n], #1\n\t" \
-    "st2   {v18." T ", v19." T "}, [%[pm]]\n\t" \
+    ST("18", "19") "[%[pm]]\n\t" \
     "sub   %[pm], %[pm], #" STEP "\n\t"
 
 /* Two groups of four lanes, k ... k + 3 (left) and k + 4 ... k + 7 (right), interleaved: the steps of a group depend on
@@ -209,19 +232,42 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
         : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \
           "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31")
 
-/* lo[0 ... N/2 + 1] and hi[N/2 + 2 ... N + 1] from x[0 ... N + 1] and t[0 ... N/2 - 1]; nothing else is read or
- * written. lo and hi are the output, whole, in one buffer or in two. N is a power of two >= 4, as ffts_init_1d_real
- * requires. The pairs k = 0 ... N/4 - 1 are N/32 times two groups for N >= 32, one group for N = 16, one group of two
- * lanes for N = 8 and scalar C for N = 4, so there is no tail. */
-static void
+/* COUNT > 0 iterations of FFTS_REAL_TWO or FFTS_REAL_ONE from the pair k on; their first group has L lanes */
+#define FFTS_REAL_RUN(COUNT, L, FWD_BODY, INV_BODY) \
+    do { \
+        const float *xb = x + 2 * k, *xc = x + 2 * (M - k - (L) + 1), *pt = t + 2 * k; \
+        float *po = lo + 2 * k, *pm = hi + 2 * (M - k - (L) + 1); \
+        size_t n = (COUNT); \
+        if (!inv) { \
+            FFTS_REAL_ASM(FWD, FWD_BODY); \
+        } else { \
+            FFTS_REAL_ASM(INV, INV_BODY); \
+        } \
+    } while (0)
+
+/* The pairs k = 0 ... FFTS_REAL_PAIR_COUNT(M) - 1, all with k < M - k. The first ones, a multiple of 8, are done by the
+ * loop of two groups. */
+#define FFTS_REAL_PAIR_COUNT(M) (((M) + 1) / 2)
+#define FFTS_REAL_PAIR_SPLIT(M) (FFTS_REAL_PAIR_COUNT(M) & ~(size_t) 7)
+
+/* The elements 0 ... M/2 of lo and M/2 + 1 ... M of hi, M/2 rounded down, from the elements 0 ... M of x and one value of
+ * t for each pair; nothing else is read or written. lo and hi are the output, whole, in one buffer or in two. N is even
+ * and at least 4, as ffts_init_1d_real requires. Inlined, so that each caller has the code of its direction only. */
+static FFTS_ALWAYS_INLINE void
 ffts_real_pairs_a64(float *lo, float *hi, const float *x, const float *t, size_t N, int inv)
 {
-    /* the element k = N/4, its own mirror: conj(x[k]), and twice that in the inverse transform */
-    const float mr = x[N/2 + 0];
-    const float mi = x[N/2 + 1];
+    const size_t M = N/2;
+    const size_t pairs = FFTS_REAL_PAIR_COUNT(M);
+    size_t k = 0;
 
-    lo[N/2 + 0] = inv ?  2.0f * mr :  mr;
-    lo[N/2 + 1] = inv ? -2.0f * mi : -mi;
+    if (M % 2 == 0) {
+        /* the element k = M/2, its own mirror: conj(x[k]), and twice that in the inverse transform */
+        const float mr = x[M + 0];
+        const float mi = x[M + 1];
+
+        lo[M + 0] = inv ?  2.0f * mr :  mr;
+        lo[M + 1] = inv ? -2.0f * mi : -mi;
+    }
 
     if (N == 4) {
         /* the pair k = 0, in the steps of the loop but with no fused operation. The compiler orders the operands here,
@@ -238,54 +284,61 @@ ffts_real_pairs_a64(float *lo, float *hi, const float *x, const float *t, size_t
         lo[1] = q + si;
         hi[4] = sr - p;
         hi[5] = q - si;
-    } else {
-        /* the first group: the elements 0 ... L - 1 and N/2 - L + 1 ... N/2, for L lanes */
-        const size_t last = N - 2 * (N == 8 ? 1 : 3);
-        const float *xb = x, *xc = x + last, *pt = t;
-        float *po = lo, *pm = hi + last;
-        size_t n = N == 8 ? 1 : N / 16;
+        return;
+    }
 
-        if (N == 8) {
-            if (!inv) {
-                FFTS_REAL_ASM(FWD, FFTS_REAL_ONE(2s, "16", FWD));
-            } else {
-                FFTS_REAL_ASM(INV, FFTS_REAL_ONE(2s, "16", INV));
-            }
-        } else if (n > 1) {
-            /* the number of groups is a power of two: only N = 16 has an odd one */
-            n /= 2;
-            if (!inv) {
-                FFTS_REAL_ASM(FWD, FFTS_REAL_TWO(FWD));
-            } else {
-                FFTS_REAL_ASM(INV, FFTS_REAL_TWO(INV));
-            }
-        } else {
-            if (!inv) {
-                FFTS_REAL_ASM(FWD, FFTS_REAL_ONE(4s, "32", FWD));
-            } else {
-                FFTS_REAL_ASM(INV, FFTS_REAL_ONE(4s, "32", INV));
-            }
-        }
+    if (FFTS_REAL_PAIR_SPLIT(M)) {
+        FFTS_REAL_RUN(pairs / 8, 4, FFTS_REAL_TWO(FWD), FFTS_REAL_TWO(INV));
+        k = FFTS_REAL_PAIR_SPLIT(M);
+    }
+
+    /* a power of two N >= 32 ends here */
+    if (pairs % 8 == 0) {
+        return;
+    }
+
+    if (pairs & 4) {
+        FFTS_REAL_RUN(1, 4, FFTS_REAL_ONE(4, FWD), FFTS_REAL_ONE(4, INV));
+        k += 4;
+    }
+
+    if (pairs & 2) {
+        FFTS_REAL_RUN(1, 2, FFTS_REAL_ONE(2, FWD), FFTS_REAL_ONE(2, INV));
+        k += 2;
+    }
+
+    if (pairs & 1) {
+        FFTS_REAL_RUN(1, 1, FFTS_REAL_ONE(1, FWD), FFTS_REAL_ONE(1, INV));
     }
 }
 
-/* The table t of the pair loop, N/4 complex values. With a = 2*pi*k/N value k is
+/* The table t of the pair loop, one complex value for each pair. With a = 2*pi*k/N value k is
  *   forward (sign < 0): 0.5*(-sin(a), -cos(a))      inverse: (-sin(a), cos(a))
- * The cosine and sine table of N/4 entries has the same angles, as (cos(a), -sin(a)). They come from a recurrence in
- * double precision and are rounded once; the factor 0.5 is exact.
+ * For a power of two N the cosine and sine table of N/4 entries has the same angles, as (cos(a), -sin(a)). They come
+ * from a recurrence in double precision and are rounded once; the factor 0.5 is exact. For other N each angle is
+ * computed on its own, also in double precision.
  *
- * For N >= 32 the table is split: of each four values first the four re, then the four im, so that the loop of two
- * groups loads them with ldp. For N <= 16 re and im take turns, for ld2 and the scalar code. */
+ * The part for the loop of two groups is split: of each four values first the four re, then the four im, so that the loop
+ * loads them with ldp. In the rest re and im take turns, for the other groups and the scalar code. */
 static int
 ffts_generate_table_real_pairs(float *t, size_t N, int sign)
 {
+    const size_t pairs = FFTS_REAL_PAIR_COUNT(N/2);
     size_t k;
 
-    if (ffts_generate_cosine_sine_pow2_32f((ffts_cpx_32f*) t, (int) (N / 4))) {
+    if (N & (N - 1)) {
+        for (k = 0; k < pairs; k++) {
+            if (ffts_cexp_32f(k, N, t + 2*k)) {
+                return -1;
+            }
+
+            t[2*k + 1] = -t[2*k + 1];
+        }
+    } else if (ffts_generate_cosine_sine_pow2_32f((ffts_cpx_32f*) t, (int) (N / 4))) {
         return -1;
     }
 
-    for (k = 0; k < N/4; k++) {
+    for (k = 0; k < pairs; k++) {
         const float c  = t[2*k + 0];
         const float ms = t[2*k + 1];
 
@@ -293,7 +346,7 @@ ffts_generate_table_real_pairs(float *t, size_t N, int sign)
         t[2*k + 1] = sign < 0 ? -0.5f * c  : c;
     }
 
-    for (k = 0; N >= 32 && k < N/2; k += 8) {
+    for (k = 0; k < 2 * FFTS_REAL_PAIR_SPLIT(N/2); k += 8) {
         float im[4];
         int j;
 
@@ -366,7 +419,10 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
      * order, and stores from both ends of an output that is not in the caches are slow. */
     ffts_real_pairs_a64(out, z, z, p->A, N, 0);
     if (z != out) {
-        memcpy(out + N/2 + 2, z + N/2 + 2, N/2 * sizeof(float));
+        /* the elements above the middle; N/4 rounds down */
+        const size_t first = 2 * (N/4 + 1);
+
+        memcpy(out + first, z + first, (N + 2 - first) * sizeof(float));
     }
 
     /* a zero for finite input already, but its sign depends on the input */
@@ -382,6 +438,90 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
     p->plans[0]->transform(p->plans[0], p->buf, output);
 }
 #else
+#if !defined(HAVE_NEON) && HAVE_SSE
+/* Two outputs of the loops below, k and k + 1, in the same operations: x has the elements k and k + 1, r the elements
+ * M - k - 1 and M - k for M = N/2, a and b the values k and k + 1 of the tables A and B. */
+static FFTS_INLINE __m128
+ffts_real_two_sse(__m128 x, __m128 r, __m128 a, __m128 b, int inv)
+{
+    const __m128 xs = _mm_shuffle_ps(x, x, _MM_SHUFFLE(2,3,0,1));
+    const __m128 rr = _mm_shuffle_ps(r, r, _MM_SHUFFLE(0,0,2,2));
+    const __m128 ri = _mm_shuffle_ps(r, r, _MM_SHUFFLE(1,1,3,3));
+#if HAVE_SSE3
+    const __m128 s = _mm_addsub_ps(_mm_mul_ps(x, _mm_moveldup_ps(a)), _mm_mul_ps(xs, _mm_movehdup_ps(a)));
+    const __m128 t = _mm_addsub_ps(_mm_mul_ps(ri, _mm_shuffle_ps(b, b, _MM_SHUFFLE(2,3,0,1))), _mm_mul_ps(rr, b));
+
+    return inv ? _mm_sub_ps(s, t) : _mm_add_ps(s, t);
+#else
+    const __m128 c = _mm_load_ps((const float*) (inv ? sign_mask_odd : sign_mask_even));
+    const __m128 s = _mm_add_ps(_mm_mul_ps(x, _mm_shuffle_ps(a, a, _MM_SHUFFLE(2,2,0,0))),
+        _mm_mul_ps(xs, _mm_xor_ps(_mm_shuffle_ps(a, a, _MM_SHUFFLE(3,3,1,1)), c)));
+
+    if (inv) {
+        return _mm_add_ps(_mm_sub_ps(s, _mm_mul_ps(ri, _mm_shuffle_ps(b, b, _MM_SHUFFLE(2,3,0,1)))),
+            _mm_mul_ps(rr, _mm_xor_ps(b, c)));
+    }
+
+    return _mm_add_ps(_mm_add_ps(s, _mm_mul_ps(rr, b)),
+        _mm_mul_ps(ri, _mm_shuffle_ps(_mm_xor_ps(b, c), _mm_xor_ps(b, c), _MM_SHUFFLE(2,3,0,1))));
+#endif
+}
+
+/* The outputs from i/2 on, which the loops of 8 leave if N is not a power of two; x has N/2 + 1 elements. */
+static void
+ffts_real_rest_sse(float *out, const float *x, const float *A, const float *B, int N, int i, int inv)
+{
+    for (; i < N; i += 4) {
+        _mm_storeu_ps(out + i, ffts_real_two_sse(_mm_loadu_ps(x + i), _mm_loadu_ps(x + N - i - 2),
+            _mm_load_ps(A + i), _mm_load_ps(B + i), inv));
+    }
+}
+#endif
+
+/* The tables A and B if N is not a power of two, N/2 + 1 complex values each. ffts_generate_table_1d_real_32f makes them
+ * for powers of two. With a = 2*pi*k/N and h = 1/2 (sign < 0) or 1 value k is
+ *   A: h*(1 - sin(a)), -h*cos(a)     B: h*(1 + sin(a)), h*cos(a)
+ * where invert changes a sign as it does there: that of re B if sign < 0, else that of im A. */
+static int
+ffts_generate_tables_real(float *A, float *B, size_t N, int sign, int invert)
+{
+    const double h = sign < 0 ? 0.5 : 1.0;
+    size_t k;
+
+    /* the values k and N/2 - k: the same sine, the other sign of the cosine */
+    for (k = 0; k <= N/4; k++) {
+        float z[2], a0, a1, b0, b1;
+
+        if (ffts_cexp_32f(k, N, z)) {
+            return -1;
+        }
+
+        a0 = (float) (h * (1.0 - z[1]));
+        b0 = (float) (h * (1.0 + z[1]));
+        b1 = (float) (h * z[0]);
+        a1 = (invert && sign >= 0) ? b1 : -b1;
+
+        if (invert && sign < 0) {
+            b0 = -b0;
+        }
+
+        A[2*k + 0] = a0;
+        A[2*k + 1] = a1;
+        B[2*k + 0] = b0;
+        B[2*k + 1] = b1;
+
+        A[N - 2*k + 0] = a0;
+        A[N - 2*k + 1] = -a1;
+        B[N - 2*k + 0] = b0;
+        B[N - 2*k + 1] = -b1;
+    }
+
+    return 0;
+}
+
+/* The loops of the other builds take N outputs: 2 complex values at a time with NEON, 8 and then 2 with SSE. For odd N/2
+ * the last step makes one more, the element N/2. The tables and p->buf have room for it, and in the forward transform
+ * its place in the output is written again after the loop. */
 static void
 ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
 {
@@ -455,7 +595,7 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
         );
     }
 #elif HAVE_SSE3
-    if (FFTS_UNLIKELY(N <= 8)) {
+    if (FFTS_UNLIKELY(N == 4 || N == 8)) {
         __m128 t0 = _mm_load_ps(buf);
         __m128 t1 = _mm_load_ps(buf + N - 4);
         __m128 t2 = _mm_load_ps(A);
@@ -482,9 +622,11 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
                 _mm_mul_ps(_mm_shuffle_ps(t1, t0, _MM_SHUFFLE(2,2,0,0)), t3))));
         }
     } else {
+        /* the loads below are aligned only if N is a multiple of 4 */
+        const int end = (N & 2) ? 0 : N & ~15;
         __m128 t0 = _mm_load_ps(buf);
 
-        for (i = 0; i < N; i += 16) {
+        for (i = 0; i < end; i += 16) {
             __m128 t1 = _mm_load_ps(buf + i);
             __m128 t2 = _mm_load_ps(buf + N - i - 4);
             __m128 t3 = _mm_load_ps(A + i);
@@ -537,9 +679,15 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
                 _mm_shuffle_ps(t4, t4, _MM_SHUFFLE(2,3,0,1))),
                 _mm_mul_ps(_mm_shuffle_ps(t2, t0, _MM_SHUFFLE(2,2,0,0)), t4))));
         }
+
+        if (i < N) {
+            buf[N + 0] = buf[0];
+            buf[N + 1] = buf[1];
+            ffts_real_rest_sse(out, buf, A, B, N, i, 0);
+        }
     }
 #elif HAVE_SSE
-    if (FFTS_UNLIKELY(N <= 8)) {
+    if (FFTS_UNLIKELY(N == 4 || N == 8)) {
         __m128 c0 = _mm_load_ps((const float*) sign_mask_even);
         __m128 t0 = _mm_load_ps(buf);
         __m128 t1 = _mm_load_ps(buf + N - 4);
@@ -569,10 +717,12 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
                 _MM_SHUFFLE(2,3,0,1)))));
         }
     } else {
+        /* the loads below are aligned only if N is a multiple of 4 */
+        const int end = (N & 2) ? 0 : N & ~15;
         __m128 c0 = _mm_load_ps((const float*) sign_mask_even);
         __m128 t0 = _mm_load_ps(buf);
 
-        for (i = 0; i < N; i += 16) {
+        for (i = 0; i < end; i += 16) {
             __m128 t1 = _mm_load_ps(buf + i);
             __m128 t2 = _mm_load_ps(buf + N - i - 4);
             __m128 t3 = _mm_load_ps(A + i);
@@ -629,6 +779,12 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
                 _mm_shuffle_ps(_mm_xor_ps(t4, c0), _mm_xor_ps(t4, c0),
                 _MM_SHUFFLE(2,3,0,1)))));
         }
+
+        if (i < N) {
+            buf[N + 0] = buf[0];
+            buf[N + 1] = buf[1];
+            ffts_real_rest_sse(out, buf, A, B, N, i, 0);
+        }
     }
 #else
     for (i = 0; i < N/2; i++) {
@@ -638,6 +794,14 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
         out[2*i + 1] =
             buf[    2*i + 1] * A[2*i + 0] + buf[    2*i + 0] * A[2*i + 1] +
             buf[N - 2*i + 0] * B[2*i + 1] - buf[N - 2*i + 1] * B[2*i + 0];
+    }
+#endif
+
+#if !defined(HAVE_NEON) && !HAVE_SSE3
+    /* These loops leave a rounding error here, where finite input should give 0. For powers of two it stays, so that their
+     * results do not change. */
+    if (N & (N - 1)) {
+        out[1] = 0.0f;
     }
 #endif
 
@@ -711,7 +875,7 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
         );
     }
 #elif HAVE_SSE3
-    if (FFTS_UNLIKELY(N <= 8)) {
+    if (FFTS_UNLIKELY(N == 4 || N == 8)) {
         __m128 t0 = _mm_loadl_pi(_mm_setzero_ps(), (const __m64*) &in[N]);
         __m128 t1 = _mm_loadu_ps(in);
         __m128 t2 = _mm_loadu_ps(in + N - 4);
@@ -741,7 +905,7 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
     } else {
         __m128 t0 = _mm_loadl_pi(_mm_setzero_ps(), (const __m64*) &in[N]);
 
-        for (i = 0; i < N; i += 16) {
+        for (i = 0; i + 16 <= N; i += 16) {
             __m128 t1 = _mm_loadu_ps(in + i);
             __m128 t2 = _mm_loadu_ps(in + N - i - 4);
             __m128 t3 = _mm_load_ps(A + i);
@@ -794,9 +958,13 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
                 _mm_shuffle_ps(t4, t4, _MM_SHUFFLE(2,3,0,1))),
                 _mm_mul_ps(_mm_shuffle_ps(t2, t0, _MM_SHUFFLE(2,2,0,0)), t4))));
         }
+
+        if (i < N) {
+            ffts_real_rest_sse(buf, in, A, B, N, i, 1);
+        }
     }
 #elif HAVE_SSE
-    if (FFTS_UNLIKELY(N <= 8)) {
+    if (FFTS_UNLIKELY(N == 4 || N == 8)) {
         __m128 c0 = _mm_load_ps((const float*) sign_mask_odd);
         __m128 t0 = _mm_loadl_pi(_mm_setzero_ps(), (const __m64*) &in[N]);
         __m128 t1 = _mm_loadu_ps(in);
@@ -830,7 +998,7 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
         __m128 c0 = _mm_load_ps((const float*) sign_mask_odd);
         __m128 t0 = _mm_loadl_pi(_mm_setzero_ps(), (const __m64*) &in[N]);
 
-        for (i = 0; i < N; i += 16) {
+        for (i = 0; i + 16 <= N; i += 16) {
             __m128 t1 = _mm_loadu_ps(in + i);
             __m128 t2 = _mm_loadu_ps(in + N - i - 4);
             __m128 t3 = _mm_load_ps(A + i);
@@ -887,6 +1055,10 @@ ffts_execute_1d_real_inv(ffts_plan_t *p, const void *input, void *output)
                 _mm_mul_ps(_mm_shuffle_ps(t2, t0, _MM_SHUFFLE(2,2,0,0)),
                 _mm_xor_ps(t4, c0))));
         }
+
+        if (i < N) {
+            ffts_real_rest_sse(buf, in, A, B, N, i, 1);
+        }
     }
 #else
     for (i = 0; i < N/2; i++) {
@@ -907,10 +1079,15 @@ FFTS_API ffts_plan_t*
 ffts_init_1d_real(size_t N, int sign)
 {
     ffts_plan_t *p;
+#ifndef FFTS_REAL_PAIRS
+    size_t room;
+    int invert = 0;
+#endif
 
-    /* the tables exist for powers of two only, and N/2 must be at least 2 */
-    if (N < 4 || (N & (N - 1))) {
-        LOG("real FFT size must be a power of two, 4 or greater");
+    /* the transform is a complex one of N/2 values, and N/2 must be at least 2; ffts_init_1d refuses a size that is too
+     * large */
+    if (N < 4 || (N & 1)) {
+        LOG("real FFT size must be even, 4 or greater");
         return NULL;
     }
 
@@ -941,27 +1118,33 @@ ffts_init_1d_real(size_t N, int sign)
     }
 
 #ifdef FFTS_REAL_PAIRS
-    /* one table of N/4 complex values; p->B stays NULL */
-    p->A = (float*) ffts_aligned_malloc((N/2) * sizeof(float));
+    /* one table, a complex value for each pair; p->B stays NULL */
+    p->A = (float*) ffts_aligned_malloc(2 * FFTS_REAL_PAIR_COUNT(N/2) * sizeof(float));
     if (!p->A || ffts_generate_table_real_pairs(p->A, N, sign)) {
         goto cleanup;
     }
 #else
-    p->A = (float*) ffts_aligned_malloc(N * sizeof(float));
+    /* two tables of N/2 complex values, and of one more if N is not a power of two */
+    room = (N & (N - 1)) ? N + 2 : N;
+
+    p->A = (float*) ffts_aligned_malloc(room * sizeof(float));
     if (!p->A) {
         goto cleanup;
     }
 
-    p->B = (float*) ffts_aligned_malloc(N * sizeof(float));
+    p->B = (float*) ffts_aligned_malloc(room * sizeof(float));
     if (!p->B) {
         goto cleanup;
     }
 
 #ifdef HAVE_SSE3
-    ffts_generate_table_1d_real_32f(p, sign, 1);
-#else
-    ffts_generate_table_1d_real_32f(p, sign, 0);
+    invert = 1;
 #endif
+
+    if ((N & (N - 1)) ? ffts_generate_tables_real(p->A, p->B, N, sign, invert) :
+                        ffts_generate_table_1d_real_32f(p, sign, invert)) {
+        goto cleanup;
+    }
 #endif
 
     return p;
