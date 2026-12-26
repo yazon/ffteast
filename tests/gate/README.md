@@ -629,9 +629,9 @@ that are no power of two, heights that are no multiple of 8, a last batch of one
 tall one whose two parts would not fit. The reference is the definition by 1-D transforms, every row and then every
 column copied together, with 1-D plans of the same library. A 1-D transform gives the same bits at every address, so the
 comparison is word for word, which a DFT would not allow; S6 proves the 1-D transforms on their own. Every shape runs in
-both directions with buffers apart, 0, 4 and 8 bytes after or before an inaccessible page, in place, touching on either
-side, and overlapping in part on either side. The blocks that the library allocates have a zone behind them that must
-not change. It runs on the library under test (`S6.kern.nd_bufs`) and on its NDK build at API 37 (`S7.nd_bufs`). Results
+both directions with buffers apart, 0, 4 or 8 bytes after or before an inaccessible page, in place, touching on either
+side, and overlapping in part on either side; two shapes run at every offset and shift, the others at a few of them. The
+blocks that the library allocates have a zone behind them that must not change. It runs on the library under test (`S6.kern.nd_bufs`) and on its NDK build at API 37 (`S7.nd_bufs`). Results
 do not name the path, so the control `S8.nd_bufs` does: a defect of the batches shows at exactly the shapes that take
 them, and only where the buffers do not overlap. Nine more defects are pinned to their shapes and cases: the condition
 of the overlap on either side, the short batch, the last column of an odd one, the two parts of the buffer overlapping
