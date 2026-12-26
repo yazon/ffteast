@@ -17,9 +17,8 @@ usage:
       exit 0 only if n > 0 and m = 0.
   cmp_hash.py --bound FILE KIND [KIND ...]
       The numeric error bound of the harness's error mode (-e) on the runs of the kinds that have an error value:
-      complex runs whose every dimension is a power of two or 2^a * 3^b * 5^c with a >= 2 (a size without Bluestein's
-      algorithm) are gated by f = (relRMS / 2^-24) / (1.0 + 0.15 log2 N), all others by
-      r = max(relRMS, max|err|/peak) / 1e-6. The value f is recomputed here from relRMS and the shape
+      complex runs whose every dimension is 2^a * 3^b * 5^c (a size without Bluestein's algorithm) are gated by
+      f = (relRMS / 2^-24) / (1.0 + 0.15 log2 N), all others by r = max(relRMS, max|err|/peak) / 1e-6. The value f is recomputed here from relRMS and the shape
       and must agree with the harness's (to the printed precision), and the harness's ERR-FAIL marker must agree with
       the verdict. Prints "checked=<n> over=<m> inconsistent=<k>; worst: <kind>=<f or r> ...";
       exit 0 only if n > 0, m = 0 and k = 0.
@@ -33,9 +32,7 @@ RELATIVE_KINDS = {'bluestein', 'r1d', 'r2d', 'r1d_even', 'r2d_even'}     # gated
 
 
 def is_direct(n):
-    """whether n is a power of two or 2^a * 3^b * 5^c with a >= 2"""
-    if n & (n - 1) and n % 4:
-        return False
+    """whether n is 2^a * 3^b * 5^c"""
     for q in (3, 5):
         while n % q == 0:
             n //= q

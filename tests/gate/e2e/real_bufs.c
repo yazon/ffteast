@@ -191,9 +191,10 @@ static void run_zero(void)
 
 int main(int argc, char **argv)
 {
-    /* N/2 with passes of 3 and 5 (96, 480, 960, 1000), even and not (100), odd (90, 1250, 2046), and prime (194, 254 and
-     * 502); 254 and 258 are next to the largest size whose forward transform goes straight to the output */
-    static const size_t large[] = { 90, 96, 100, 194, 254, 258, 480, 502, 960, 1000, 1250, 2046 };
+    /* N/2 with passes of 3 and 5, a multiple of 4 (96, 480, 960, 1000), even (100) and odd (90, 1250); without them, even
+     * (92), odd (98, 258, 1246, 2046) and prime (194, 254 and 502). 254 and 258 are next to the largest size whose forward
+     * transform goes straight to the output */
+    static const size_t large[] = { 90, 92, 96, 98, 100, 194, 254, 258, 480, 502, 960, 1000, 1246, 1250, 2046 };
     size_t sizes[64], count = 0, c, i;
     if (argc < 2 || strcmp(argv[1], "even")) for (i = 4; i <= MAXN; i *= 2) sizes[count++] = i;
     for (i = 6; i <= 70; i += 2) if (i & (i - 1)) sizes[count++] = i;

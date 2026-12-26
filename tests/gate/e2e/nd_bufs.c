@@ -14,9 +14,11 @@
  * which transforms a 2-D one consists of, and a 1-D transform gives the same bits at every address, so the outputs must
  * be equal word for word. A DFT would only bound the error; the 1-D transforms themselves are tested elsewhere.
  *
- * Then complex 1-D transforms of N = 2^a * 3^b * 5^c values, a >= 2 (ffts_init_1d), here h x w with w = 2^a: they first
- * write h transforms of w values to the output, for which all of the input must have been read. Their reference is the
- * result with the buffers apart and aligned to 16 bytes, whose words ffts_hash.c compares with a model.
+ * Then complex 1-D transforms of N = 2^a * 3^b * 5^c values (ffts_init_1d), here h x w. For a >= 2, w is 2^a: they first
+ * write h transforms of w values to the output, for which all of the input must have been read. For a < 2, w is the
+ * number of points in the first step, h transforms of w values to the buffer of the plan, or, for h = 1, one to the
+ * output. Their reference is the result with the buffers apart and aligned to 16 bytes, whose words ffts_hash.c compares
+ * with a model.
  *
  * One line per case, with an r before the shape of a real transform:
  *     [r]<h>x<w> or <N> <sign> <case> chk=<flags>
@@ -281,24 +283,30 @@ int main(int argc, char **argv)
      * full one. A forward real one has batches of 8, so m mod 8 is the size of its last one: 1 for a power of two w */
     static const size_t shape[][4] = {
         /* complex, through the whole buffer: small; one column too few for 2^14; a longer h below 2^17; 2^17, but the
-         * two parts do not fit */
-        { 64, 64, 1, 0 }, { 128, 127, 1, 0 }, { 512, 128, 1, 0 }, { 4096, 32, 1, 0 },
+         * two parts do not fit; small, passes of 3 and 5 for odd sizes and twice an odd size */
+        { 64, 64, 1, 0 }, { 128, 127, 1, 0 }, { 512, 128, 1, 0 }, { 4096, 32, 1, 0 }, { 9, 10, 1, 0 }, { 45, 50, 1, 0 },
         /* complex, in batches: 2^14 exactly; two and seven columns left, h mod 8 = 7 and 4; twelve left; wide; 2^17
-         * exactly, longer; longer, one left, the two parts just fit */
+         * exactly, longer; longer, one left, the two parts just fit; passes of 3 and 5 as above, six left, h mod 8 = 7 */
         { 128, 128, 0, 0 }, { 127, 130, 0, 0 }, { 100, 183, 1, 0 }, { 64, 300, 1, 0 }, { 16, 1024, 1, 0 }, { 512, 256, 1, 0 },
-        { 4096, 33, 1, 0 },
+        { 4096, 33, 1, 0 }, { 135, 150, 1, 0 },
         /* real, through the whole buffer: small; one row too few for 2^17; h > 8 * m by one */
         { 64, 64, 1, 1 }, { 255, 1024, 2, 1 }, { 1033, 256, 2, 1 },
         /* real, forward in batches: just 2^17; wide, closer to it; h mod 8 = 7; h = 8 * m */
         { 256, 1024, 0, 1 }, { 16, 16384, 1, 1 }, { 511, 512, 1, 1 }, { 1032, 256, 2, 1 },
-        /* real, w no power of two, through the whole buffer: small, w/2 = 3, 5 and 18; less than 2^17 */
-        { 5, 6, 1, 1 }, { 12, 10, 1, 1 }, { 9, 36, 0, 1 }, { 240, 1000, 2, 1 },
+        /* real, w no power of two, through the whole buffer: small, w/2 = 3, 5 and 18, 7 and 22; less than 2^17 */
+        { 5, 6, 1, 1 }, { 12, 10, 1, 1 }, { 9, 36, 0, 1 }, { 11, 14, 1, 1 }, { 21, 44, 1, 1 }, { 240, 1000, 2, 1 },
         /* the same, forward in batches: 5 columns in the last one, h mod 8 = 4; then 1, 2, 3, 4, 6, 7 and 8 */
         { 300, 1000, 1, 1 }, { 288, 960, 2, 1 }, { 300, 962, 2, 1 }, { 288, 964, 2, 1 }, { 300, 966, 2, 1 }, { 288, 1002, 2, 1 },
         { 288, 1004, 2, 1 }, { 288, 1006, 2, 1 },
         /* 1-D: 12, 20, 24, 40, 60, 100, 180, 480; 1000, 2160, 3072, 15360 */
         { 3, 4, 0, 2 }, { 5, 4, 0, 2 }, { 3, 8, 0, 2 }, { 5, 8, 0, 2 }, { 15, 4, 0, 2 }, { 25, 4, 0, 2 }, { 45, 4, 0, 2 },
-        { 15, 32, 0, 2 }, { 125, 8, 1, 2 }, { 135, 16, 1, 2 }, { 3, 1024, 1, 2 }, { 15, 1024, 1, 2 }
+        { 15, 32, 0, 2 }, { 125, 8, 1, 2 }, { 135, 16, 1, 2 }, { 3, 1024, 1, 2 }, { 15, 1024, 1, 2 },
+        /* 1-D, a < 2, the first step alone: 3, 5, 6, 9, 10; three transforms in it: 15, 18, 27, 30; more: 25, 50, 54, 75, 90,
+         * 150; with passes after those in parts: 2187, 2250, 5625, 6561, 6750, and without: 2025 */
+        { 1, 3, 0, 2 }, { 1, 5, 0, 2 }, { 1, 6, 0, 2 }, { 1, 9, 0, 2 }, { 1, 10, 0, 2 }, { 3, 5, 0, 2 }, { 3, 6, 0, 2 },
+        { 3, 9, 0, 2 }, { 3, 10, 0, 2 }, { 5, 5, 0, 2 }, { 5, 10, 0, 2 }, { 9, 6, 0, 2 }, { 15, 5, 0, 2 }, { 9, 10, 0, 2 },
+        { 15, 10, 0, 2 }, { 243, 9, 1, 2 }, { 225, 10, 1, 2 }, { 1125, 5, 1, 2 }, { 729, 9, 1, 2 }, { 675, 10, 1, 2 },
+        { 405, 5, 1, 2 }
     };
     const int all = argc < 2 || strcmp(argv[1], "1d");
     uint32_t state = 1;
