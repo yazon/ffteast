@@ -127,8 +127,8 @@ ffts_execute_nd(ffts_plan_t *p, const void *in, void *out)
 /* columns in a batch; the last one can have fewer */
 #define FFTS_ND_BATCH 16
 
-/* The two small buffers are parts of p->buf. All distances are in 64-bit words, and even, so that every column keeps
- * the alignment of p->buf to 16 bytes.
+/* The two small buffers are parts of the buffer of the plan. All distances are in 64-bit words, and even, so that every
+ * column keeps the alignment of the first one to 16 bytes.
  *
  * Between two columns of length h: not a power of two, because such columns would share the same sets of the caches. */
 static FFTS_INLINE size_t
@@ -140,17 +140,39 @@ ffts_nd_column_stride(size_t h)
 /* Between the two buffers: the first one, rounded up to 4 KiB, and 2112 bytes, so that a column and its transform do
  * not start in the same sets. */
 static FFTS_INLINE size_t
-ffts_nd_second_buffer(size_t h)
+ffts_nd_second_buffer(size_t h, size_t batch)
 {
-    return ((FFTS_ND_BATCH * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;
+    return ((batch * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;
 }
 
-/* w columns of length h: large enough, and the two small buffers fit into p->buf, which has w * h words */
-static FFTS_INLINE int
-ffts_nd_use_columns(size_t w, size_t h)
+/* w columns of length h: at least min values, and the two small buffers for batch columns fit into w * h words */
+int
+ffts_nd_use_columns(size_t w, size_t h, size_t batch, size_t min)
 {
-    return w * h >= (w >= h ? FFTS_ND_COLUMNS_MIN : 8 * FFTS_ND_COLUMNS_MIN) &&
-        ffts_nd_second_buffer(h) + FFTS_ND_BATCH * ffts_nd_column_stride(h) <= w * h;
+    return w * h >= min &&
+        ffts_nd_second_buffer(h, batch) + batch * ffts_nd_column_stride(h) <= w * h;
+}
+
+/* The columns of data, h rows of w values, go through plan, batch columns at a time. buf1 has w * h words, aligned to
+ * 16 bytes, for the two small buffers. */
+void
+ffts_nd_columns(ffts_plan_t *plan, uint64_t *data, size_t w, size_t h, size_t batch, uint64_t *buf1)
+{
+    const size_t stride = ffts_nd_column_stride(h);
+    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h, batch);
+    size_t i, j;
+
+    for (i = 0; i < w; i += batch) {
+        const size_t n = (w - i < batch) ? w - i : batch;
+
+        ffts_transpose_a64(data + i, w, buf1, stride, n, h);
+
+        for (j = 0; j < n; j++) {
+            plan->transform(plan, buf1 + (j * stride), buf2 + (j * stride));
+        }
+
+        ffts_transpose_a64(buf2, stride, data + i, w, h, n);
+    }
 }
 
 static void
@@ -159,15 +181,12 @@ ffts_execute_2d_columns(ffts_plan_t *p, const void *in, void *out)
     const size_t w = p->Ns[0];
     const size_t h = p->Ms[0];
     const size_t bytes = w * h * sizeof(uint64_t);
-    const size_t stride = ffts_nd_column_stride(h);
 
     const uint64_t *din = (const uint64_t*) in;
     uint64_t *dout = (uint64_t*) out;
-    uint64_t *buf1 = p->buf;
-    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h);
 
     ffts_plan_t *plan;
-    size_t i, j;
+    size_t j;
 
     /* The rows may go to the output only if it has no byte in common with the input. ffts_execute_nd reads all of the
      * input before it writes to the output. */
@@ -184,18 +203,7 @@ ffts_execute_2d_columns(ffts_plan_t *p, const void *in, void *out)
         plan->transform(plan, din + (j * w), dout + (j * w));
     }
 
-    plan = p->plans[1];
-    for (i = 0; i < w; i += FFTS_ND_BATCH) {
-        const size_t n = (w - i < FFTS_ND_BATCH) ? w - i : FFTS_ND_BATCH;
-
-        ffts_transpose_a64(dout + i, w, buf1, stride, n, h);
-
-        for (j = 0; j < n; j++) {
-            plan->transform(plan, buf1 + (j * stride), buf2 + (j * stride));
-        }
-
-        ffts_transpose_a64(buf2, stride, dout + i, w, h, n);
-    }
+    ffts_nd_columns(p->plans[1], dout, w, h, FFTS_ND_BATCH, p->buf);
 }
 #endif
 
@@ -280,7 +288,8 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
     }
 
 #ifdef FFTS_ND_COLUMNS
-    if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0])) {
+    if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0], FFTS_ND_BATCH,
+                                         p->Ns[0] >= p->Ms[0] ? FFTS_ND_COLUMNS_MIN : 8 * FFTS_ND_COLUMNS_MIN)) {
         p->transform = &ffts_execute_2d_columns;
     }
 #endif
