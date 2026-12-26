@@ -551,6 +551,10 @@ model and the library under test:
   The AdvSIMD form moves blocks of 8 input rows × 2 columns and copies the last column of an odd w and the last
   h mod 8 rows word by word; an odd w together with h mod 8 ≠ 0, which only these shapes have (no transform shape of
   `ab_hash.c`), runs both edges.
+* **The transposes with strides** (part `trs`). The complex 2-D transforms in batches of columns call the AdvSIMD form
+  with words between the rows, which `ffts_transpose` never has. The same shapes run with 0, 9 and 1 words between the
+  input rows and 9, 0 and 8 between the output rows, which must keep their value. Base has no such function, so only
+  the definition is the reference (`AB.strides_self`).
 * **Memory.** Every buffer a loop touches lies in a mapping of its own next to a `PROT_NONE` page: the user buffers
   and, for the real loops, the plan's `buf` and copies of its tables, `A` and `B` or `A` alone (the plan's own pointers
   come back before `ffts_free`). Four placements: each user buffer starts 0, 4 or 16 bytes after its page, or ends at
@@ -588,7 +592,9 @@ set to zero after it. Nor is a direct path when only the last two floats of the 
 inner transform does not write. The transposes: the unchanged copy must give the library's `.text`, base's lines and no
 failed definition check (`AB.cplant_tr_null`); the last h mod 8 rows without the last column of an odd w
 (`AB.cplant_tr_col`) and one `stp` of the 8 × 2 block that stores a `zip2` result in the place of a `zip1` result
-(`AB.cplant_tr_zip`) must differ from base and fail the definition check. The shipped sources have no plant switch.
+(`AB.cplant_tr_zip`) must differ from base and fail the definition check. In seven more copies one row stride of the
+transpose is the length of the row (`TS_PLANTS`, `AB.cplant_strides`): the part `trs` must flag each, and the part `tr`
+none. The shipped sources have no plant switch.
 
 ## The constructor checks
 

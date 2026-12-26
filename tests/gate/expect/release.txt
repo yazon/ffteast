@@ -259,6 +259,8 @@ AB.real_path    216   loop harness lines whose inner transform writes straight t
 AB.cplant_exact_fwd 9 lines of AB.model_exact that differ with one sign of the model's forward formulas wrong: forward transforms of every N but 4, no inverse one
 AB.cplant_exact_inv 10 the same for the inverse formulas: inverse transforms of every N, no forward one
 AB.loops_tr_self 25840 transposes of the loop harness equal to their definition, input and surrounding bytes unchanged (6460 lines in each of base, the library under test, and their NDK builds)
+AB.strides_self 38760 transposes of the loop harness with words between the rows of the input and of the output, equal to their definition, those words, the input and the surrounding bytes unchanged (19380 lines in each of the library under test and its NDK build)
+AB.cplant_strides 7   planted defects of the transpose, the length of the row in the place of one row stride, each flagged in the lines with words between the rows and in no other
 AB.cplant_null  1200  loop harness lines of the real loops (FPCR = 0) on the library under test with ffts_real.c.o compiled again from an unchanged copy (the same .text): equal to the C model
 AB.cplant_round 576   loop harness lines of the real loops that differ from the C model, for exactly N >= 32, with the wrong product of one sum rounded in the loop of two groups
 AB.cplant_unfused 450 the same with one product of that loop rounded before it is subtracted; the count of S2.neon_fused sees it too

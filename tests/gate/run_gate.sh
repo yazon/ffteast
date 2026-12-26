@@ -220,7 +220,9 @@
 #       the sign of a NaN changes, and in an fmla, where only NaNs in the table show it, the wrong layout of the table,
 #       the middle output not conjugated, a short copy, and the direct path with buffers that overlap, in general or by
 #       one float) differ from the model at exactly their sizes N; the odd last column skipped in the last h mod 8 rows and a zip2 result stored for a zip1 result differ
-#       in the transposes and fail their definition check
+#       in the transposes and fail their definition check. The transpose of the library under test also runs with words
+#       between the rows of the input and of the output, against its definition; each of its strides replaced by the length
+#       of the row (TS_PLANTS) fails there and only there
 #   R   regression and ARM32: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t
 #       fix; on x86-64 its run-time code, the default there) run by run in every kind but real 2-D, with as many fused
 #       multiply-adds; the .text of the ARM32 config A
@@ -1060,6 +1062,15 @@ edge|ffts_real.c|real|4 8 16 32 64 128 256|    const uintptr_t in_begin  = (uint
 tr_null|ffts_transpose.c|tr|-
 tr_col|ffts_transpose.c|tr|-|        for (i = 0; i < w; i++) {|        for (i = 0; i < (w & ~1); i++) {
 tr_zip|ffts_transpose.c|tr|-|                "stp  q16, q17, [%[o0]]\n\t"|                "stp  q20, q17, [%[o0]]\n\t"'
+# the controls of AB.strides_self (AB.cplant_strides): one row stride of the transpose with strides replaced by the length
+# of the row, <name>|<line>|<replacement>. The part tr, whose rows are next to each other, must not see any of them
+TS_PLANTS='in|    const size_t r1 = in_stride * 8, r2 = 2 * r1, r3 = 3 * r1, r4 = 4 * r1, r5 = 5 * r1, r6 = 6 * r1, r7 = 7 * r1;|    const size_t r1 = (size_t) w * 8, r2 = 2 * r1, r3 = 3 * r1, r4 = 4 * r1, r5 = 5 * r1, r6 = 6 * r1, r7 = 7 * r1;
+out|    const size_t os = out_stride * 16;      /* two output rows, in bytes */|    const size_t os = (size_t) h * 16;
+block|        const uint64_t *p = in + j * in_stride;|        const uint64_t *p = in + j * w;
+second|        uint64_t *o0 = out + j, *o1 = out + out_stride + j;|        uint64_t *o0 = out + j, *o1 = out + h + j;
+column|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];
+tail_in|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
+tail_out|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];'
 # the controls of AB.model_exact and AB.real_exact: one line of the formulas of the model (patches/model.patch) replaced,
 # <name>|<sign of the transforms that must differ, then the sizes N that must not>|<what is wrong>|<line>|<replacement>
 ABX_PLANTS='exact_fwd|-1 4|si/2 subtracted in the imaginary part of output k, forward (N = 4 has the pair 0 only, where si is 0)|    yk[1] = model_fma(q, si, 0.5f, N);|    yk[1] = model_fma(q, -si, 0.5f, N);
@@ -2066,6 +2077,7 @@ if on AB; then
         [ -z "$f2" ] || E+=("$f2" "$t2")
         abl_lib "$p" lut "$KSRC/$s" "$FC" "${E[@]}"
     done <<< "$ABL_PLANTS"
+    while IFS='|' read -r p f1 t1; do abl_lib "ts_$p" lut "$KSRC/ffts_transpose.c" "$FC" "$f1" "$t1"; done <<< "$TS_PLANTS"
     # the model with one line of its formulas wrong (ABX_PLANTS)
     while IFS='|' read -r p _ _ f1 t1; do
         abl_lib "$p" nmodel "$WORK/src/model/src/ffts_real.c" "$(static_flags "$WORK/b/nmodel")" "$f1" "$t1"
@@ -2089,7 +2101,9 @@ fi
         for l in nbase nplain nkern; do echo "X|abl_${l}_0|q64|h/abl_$l|-f 0 real"; done
         for l in kern model nkern; do echo "X|abl_${l}_tab|q64|h/abl_$l|-f 0 tab"; done
         for l in base kern nbase nkern; do echo "X|abl_${l}_tr|q64|h/abl_$l|-f 0 tr"; done
+        for l in kern nkern; do echo "X|abl_${l}_trs|q64|h/abl_$l|-f 0 trs"; done
         while IFS='|' read -r p _ q _; do echo "X|abl_c$p|q64|h/abl_c$p|-f 0 $q"; done <<< "$ABL_PLANTS"
+        while IFS='|' read -r p _; do echo "X|abl_cts_$p|q64|h/abl_cts_$p|-f 0 tr trs"; done <<< "$TS_PLANTS"
         for l in plain model kern nplain nkern; do echo "X|abl_${l}_dya|q64|h/abl_$l|-f 0 dya"; done
         while IFS='|' read -r p _; do echo "X|abl_c${p}_dya|q64|h/abl_c$p|-f 0 dya"; done <<< "$ABX_PLANTS"
     fi
@@ -3503,6 +3517,31 @@ if on AB; then
         n=$((n + ng)); d="$d, $l $ng of $nl"
     done
     verdict AB.loops_tr_self "$n" "$st" "loop harness ab/ab_loops.c, the transposes (w, h = 1...40 and 15 larger shapes, four placements of in and out): lines with every output word equal to its definition, the input and the bytes around both buffers unchanged and the FPCR kept${d}"
+    # the transpose with row strides of its own, which only the library under test has, and its controls (TS_PLANTS)
+    st=0; n=0; d=""
+    for l in kern nkern; do
+        f=$WORK/res/x/abl_${l}_trs.txt
+        ab_done "$f" ab_loops || st=1
+        nl=$(grep -c ' chk=' "$f" 2> /dev/null || true); ng=$(grep -c '^trs .* bad=0 chk=-$' "$f" 2> /dev/null || true)
+        nl=${nl:-0}; ng=${ng:-0}
+        [ "$nl" -gt 0 ] && [ "$ng" = "$nl" ] || st=1
+        n=$((n + ng)); d="$d, $l $ng of $nl"
+    done
+    verdict AB.strides_self "$n" "$st" "loop harness ab/ab_loops.c, the transposes of the library under test with 0 to 9 words between the rows of the input and of the output (the same shapes and placements): lines with every output word equal to its definition, the input, the words between the output rows and the bytes around both buffers unchanged and the FPCR kept${d}"
+    st=0; n=0; d=""
+    while IFS='|' read -r p _; do
+        f=$WORK/res/x/abl_cts_$p.txt
+        pst=$(cat "$WORK/ab/cts_$p/prep" 2> /dev/null || echo missing)
+        nl=$(grep -c '^tr .* bad=0 chk=-$' "$f" 2> /dev/null || true); nb=$(grep -c '^trs .* chk=[^-]' "$f" 2> /dev/null || true)
+        nr=$(grep -c '^tr ' "$f" 2> /dev/null || true)
+        if [ "$pst" = ok ] && ab_done "$f" ab_loops > /dev/null && [ "${nl:-0}" -gt 0 ] && [ "$nl" = "$nr" ] && [ "${nb:-0}" -gt 0 ]; then
+            n=$((n + 1))
+        else
+            st=1
+        fi
+        d="$d; $p: preparation $pst, ${nb:-0} lines flagged, without strides $((${nr:-0} - ${nl:-0})) of ${nr:-0}"
+    done <<< "$TS_PLANTS"
+    verdict AB.cplant_strides "$n" "$st" "planted in the transpose: the length of the row in the place of one row stride (TS_PLANTS): the lines with strides are flagged, those without see nothing: $n of $(grep -c . <<< "$TS_PLANTS")${d}"
     # the self-test of the loop harness: each planted library on its part of the harness under FPCR = 0; the real loops
     # against the model's lines, which must differ for exactly the sizes N of ABL_PLANTS (ns; nq: differing lines without
     # a NaN, or with another number of -0 or NaN words), the transposes against base's lines and against their definition
