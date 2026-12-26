@@ -115,17 +115,20 @@ The AArch64 NEON build against the 32-bit ARM NEON code of FFTS (`b22d839`), bot
 figure is how many times more transforms per second the AArch64 build computes (above 1: faster), against the faster
 of the two 32-bit builds: the static NEON code and the default build, which generates its code at run time. Ranges
 over the sizes shown, out of place: the real 1-D and the power-of-two complex 1-D transforms in both directions, the
-2-D and Bluestein ones forward only.
+others forward only.
 
 | Transform | Cortex-A76 (Raspberry Pi 5) | Neoverse-N1 |
 |---|---|---|
-| real 1-D, N = 64 … 65536 | 1.48–1.82 | 1.45–1.82 |
-| complex 1-D, N = 1000 and 4093 (Bluestein) | 1.44–1.51 | 1.43–1.50 |
-| complex 2-D, 32 × 32 … 512 × 512 | 1.11–1.45 | 1.08–1.22 |
-| complex 1-D, N = 128 … 131072 | 1.10–1.29 | 1.14–1.22 |
-| complex 1-D, N = 32 and 64 | 1.02–1.08 | 1.03–1.09 |
-| complex 1-D, N = 262144 … 1048576 | 0.83–0.97 | 1.06–1.15 |
+| complex 1-D, N = 96, 480, 960, 1000 and 1536 | 5.45–8.39 | 5.46–8.42 |
+| real 1-D, N = 64 … 65536 | 1.59–2.13 | 1.61–2.14 |
+| complex 1-D, N = 1009 and 4093 (Bluestein) | 1.46–1.52 | 1.44–1.51 |
+| complex 2-D, 32 × 32 … 512 × 512 | 1.08–1.88 | 1.07–1.34 |
+| complex 1-D, N = 128 … 131072 | 1.11–1.24 | 1.12–1.22 |
+| complex 1-D, N = 32 and 64 | 1.03–1.08 | 1.02–1.10 |
+| complex 1-D, N = 262144 … 1048576 | 0.87–0.99 | 1.05–1.15 |
 
+The first row is a change of method: FFTS uses Bluestein's algorithm for every size that is not a power of two, ffteast
+only for sizes with a prime factor above 5. Real transforms of such sizes are not in the table, because FFTS has none.
 From 2^18 complex points on, the data no longer fit in the caches of the Cortex-A76, and there the 32-bit code is
 faster.
 
@@ -134,14 +137,17 @@ build is this many times faster than the portable C build of the same library (`
 
 | Transform | Cortex-A520 | Cortex-A725 | Cortex-X4 |
 |---|---|---|---|
-| complex 1-D, N = 32 … 1048576 | 4.6–8.2 | 4.4–8.3 | 4.1–8.1 |
-| real 1-D, N = 64 … 65536 | 3.4–6.1 | 3.2–6.5 | 3.0–6.1 |
-| complex 2-D, 32 × 32 … 512 × 512 | 3.9–5.6 | 4.1–6.5 | 3.8–5.9 |
-| complex 1-D, N = 1000 and 4093 (Bluestein) | 5.5–5.8 | 6.7–7.0 | 6.2–6.5 |
+| complex 1-D, N = 32 … 1048576 | 4.5–8.1 | 4.3–8.3 | 4.1–8.1 |
+| real 1-D, N = 64 … 65536 | 3.6–6.6 | 3.5–7.3 | 3.1–6.8 |
+| complex 1-D, N = 1009 and 4093 (Bluestein) | 5.6–5.8 | 6.1–7.0 | 6.0–6.5 |
+| complex 2-D, 32 × 32 … 512 × 512 | 3.9–5.8 | 4.1–6.6 | 3.8–6.5 |
+| real 2-D, 64 × 64 and 512 × 512, both directions | 3.7–5.3 | 4.0–5.5 | 3.6–5.5 |
+| complex 1-D, N = 96, 480, 960, 1000 and 1536 | 2.3–5.4 | 3.5–6.3 | 3.1–5.6 |
+| real 1-D, N = 96, 480, 960 and 1000, forward | 2.0–3.3 | 2.4–3.8 | 2.2–3.2 |
 
-Method: one thread pinned to one core, single precision, the median of five rounds; static libraries in Release mode.
-Against 32-bit ARM: GCC 13 (32-bit: `-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm`). On Android: NDK r30 clang,
-API level 37.
+Method: one thread pinned to one core, single precision, medians of three to five rounds; static libraries in Release
+mode. Against 32-bit ARM: GCC 13 (32-bit: `-march=armv7-a -mfpu=neon -mfloat-abi=hard -marm`). On Android: NDK r30
+clang, API level 37.
 
 
 Notes
