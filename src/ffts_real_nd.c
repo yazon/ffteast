@@ -155,6 +155,58 @@ ffts_execute_nd_real_inv(ffts_plan_t *p, const void *in, void *out)
     }
 }
 
+#if defined(HAVE_NEON) && defined(__aarch64__)
+/* The forward transform with the columns in batches, as in ffts_execute_2d_columns of src/ffts_nd.c. The 1-D transforms
+ * are the same and get the same inputs, so the results are the same bits. h rows of w real values have m = w/2 + 1
+ * complex columns. The real output of the inverse transform has no room for its columns, so it is not done this way. */
+#define FFTS_REAL_ND_COLUMNS
+
+/* the smallest h * m that is done this way */
+#ifndef FFTS_REAL_ND_COLUMNS_MIN
+#define FFTS_REAL_ND_COLUMNS_MIN ((size_t) 1 << 17)
+#endif
+
+/* the largest h / m that is done this way: long columns make large batches */
+#ifndef FFTS_REAL_ND_COLUMNS_RATIO
+#define FFTS_REAL_ND_COLUMNS_RATIO 8
+#endif
+
+/* columns in a batch; the last one has one column, as m is a power of two and one */
+#define FFTS_REAL_ND_BATCH 8
+
+/* The rows go straight to the output, and its columns through two small parts of p->buf. */
+static void
+ffts_execute_2d_real_columns(ffts_plan_t *p, const void *in, void *out)
+{
+    const size_t w = p->Ms[0];
+    const size_t h = p->Ns[0];
+    const size_t m = p->Ns[1];
+
+    const float *din = (const float*) in;
+    uint64_t *dout = (uint64_t*) out;
+
+    ffts_plan_t *plan;
+    size_t j;
+
+    /* The rows may go to the output only if it has no byte in common with the input. ffts_execute_nd_real reads all of
+     * the input before it writes to the output. */
+    const uintptr_t in_begin  = (uintptr_t) in;
+    const uintptr_t out_begin = (uintptr_t) out;
+
+    if (in_begin + h * w * sizeof(float) > out_begin && out_begin + h * m * sizeof(uint64_t) > in_begin) {
+        ffts_execute_nd_real(p, in, out);
+        return;
+    }
+
+    plan = p->plans[0];
+    for (j = 0; j < h; j++) {
+        plan->transform(plan, din + (j * w), dout + (j * m));
+    }
+
+    ffts_nd_columns(p->plans[1], dout, m, h, FFTS_REAL_ND_BATCH, p->buf);
+}
+#endif
+
 FFTS_API ffts_plan_t*
 ffts_init_nd_real(int rank, size_t *Ns, int sign)
 {
@@ -264,6 +316,13 @@ ffts_init_nd_real(int rank, size_t *Ns, int sign)
             goto cleanup;
         }
     }
+
+#ifdef FFTS_REAL_ND_COLUMNS
+    if (sign < 0 && Ns[0] <= FFTS_REAL_ND_COLUMNS_RATIO * (Ns[1] / 2 + 1) &&
+        ffts_nd_use_columns(Ns[1] / 2 + 1, Ns[0], FFTS_REAL_ND_BATCH, FFTS_REAL_ND_COLUMNS_MIN)) {
+        p->transform = &ffts_execute_2d_real_columns;
+    }
+#endif
 
     return p;
 

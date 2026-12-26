@@ -622,25 +622,41 @@ with signed zeros the imaginary part of output 0 must be a zero and that of outp
 library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`). The control `S8.real_bufs` plants five
 defects of the table, the middle output, the copy and the choice of the path, each seen at its sizes N.
 
-`e2e/nd_bufs.c` does the same for complex 2-D transforms. The AArch64 NEON build takes the columns of a large transform
-in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every other transform
-goes through the whole buffer. Eleven shapes lie on both sides of each condition: square, wide and tall ones, sizes
-that are no power of two, heights that are no multiple of 8, a last batch of one, two, seven and twelve columns, and a
-tall one whose two parts would not fit. The reference is the definition by 1-D transforms, every row and then every
+`e2e/nd_bufs.c` does the same for 2-D transforms, first the complex ones. The AArch64 NEON build takes the columns of a
+large transform in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every
+other transform goes through the whole buffer. Eleven shapes lie on both sides of each condition: square, wide and tall
+ones, sizes that are no power of two, heights that are no multiple of 8, a last batch of one, two, seven and twelve
+columns, and a tall one whose two parts would not fit. The reference is the definition by 1-D transforms, every row and then every
 column copied together, with 1-D plans of the same library. A 1-D transform gives the same bits at every address, so the
 comparison is word for word, which a DFT would not allow; S6 proves the 1-D transforms on their own. Every shape runs in
 both directions with buffers apart, 0, 4 or 8 bytes after or before an inaccessible page, in place, touching on either
 side, and overlapping in part on either side; two shapes run at every offset and shift, the others at a few of them. The
-blocks that the library allocates have a zone behind them that must not change. It runs on the library under test (`S6.kern.nd_bufs`) and on its NDK build at API 37 (`S7.nd_bufs`). Results
-do not name the path, so the control `S8.nd_bufs` does: a defect of the batches shows at exactly the shapes that take
-them, and only where the buffers do not overlap. Nine more defects are pinned to their shapes and cases: the condition
-of the overlap on either side, the short batch, the last column of an odd one, the two parts of the buffer overlapping
-or ending behind it, and three strides of the transpose. The condition of the overlap is stricter than the results need:
-an output that begins one row or more before the input gives the right words in batches too, so a condition that is one
-value looser on that side is no defect, and the control pins that it raises no flag.
+blocks that the library allocates have a zone behind them that must not change. It runs on the library under test
+(`S6.kern.nd_bufs`) and on its NDK build at API 37 (`S7.nd_bufs`). Results do not name the path, so the control
+`S8.nd_bufs` does: a defect of the batches shows at exactly the shapes that take them, and only where the buffers do not
+overlap. Eleven more defects are pinned to their shapes and cases: the condition of the overlap on either side, the short
+batch, the last column of an odd one, the two parts of the buffer overlapping or ending behind it, the same two with the
+batch size of the real transforms, and three strides of the transpose. The condition of the overlap is stricter than the results need: an output that begins one row or more
+before the input gives the right words in batches too, so a condition that is one value looser on that side is no
+defect, and the control pins that it raises no flag.
 
-Of the shapes of `e2e/ffts_hash.c` and `ab/ab_hash.c`, 16 × 1024 and 256 × 256 take the batches out of place, both with
-full batches only; in place they and all other shapes go through the whole buffer. The generic C and the ARM32 builds
+The same program runs real 2-D transforms, seven more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
+forward transform takes batches of 8 columns if h · m ≥ 2^17 and h ≤ 8 m, and if the buffers, which have different
+lengths, have no byte in common. The last batch always has one column. The inverse transform always goes through the
+whole buffer; its reference is every column and then every row. It runs at the same shapes, and no defect of the batches
+shows there. Four shapes run at several offsets and shifts, one of them at all; the shapes that are there for a limit
+run once in each direction. The limits cannot show in the results, because both paths give the same words, so changing
+one alone is not a planted defect. What pins them is the list of the shapes at which a missing first row shows (`NR_ALL`
+in `run_gate.sh`): a ratio h / m that changes by one takes a shape out of the list or puts one in, and so does a
+smallest size that differs by a row of 1024 values. A limit that is changed on purpose needs other shapes in
+`e2e/nd_bufs.c` and another list. The limits leave out every shape whose two parts would not fit, so only a complex
+shape shows a defect of that condition. For the same reason batches of 16 columns in the real transform would give the
+right words. Two more defects are the condition of the overlap on either side. Exchanging the two lengths in it is no
+defect, for the same reason as the looser condition above, and the control pins that too.
+
+The real 2-D shapes of all other tests have at most 256 × 64 values and go through the whole buffer. Of the complex
+shapes of `e2e/ffts_hash.c` and `ab/ab_hash.c`, 16 × 1024 and 256 × 256 take the batches out of place, both with full
+batches only; in place they and all other shapes go through the whole buffer. The generic C and the ARM32 builds
 have no batches, so `S6.plain.a32` compares the two ways with each other. The shapes of `e2e/c2d_dft.c` are too small
 for the batches.
 

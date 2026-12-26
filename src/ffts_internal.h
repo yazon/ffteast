@@ -247,6 +247,13 @@ void ffts_aligned_free(void *p)
 /* the transpose of src/ffts_transpose.c with separate row strides, in 64-bit words */
 void
 ffts_transpose_a64(const uint64_t *in, size_t in_stride, uint64_t *out, size_t out_stride, int w, int h);
+
+/* the columns of a 2-D transform in batches, src/ffts_nd.c: whether to do them this way, and the transforms */
+int
+ffts_nd_use_columns(size_t w, size_t h, size_t batch, size_t min);
+
+void
+ffts_nd_columns(struct _ffts_plan_t *plan, uint64_t *data, size_t w, size_t h, size_t batch, uint64_t *buf1);
 #endif
 
 #if GCC_VERSION_AT_LEAST(3,3)

@@ -119,7 +119,7 @@ S6.kern.shared  1812  runs of the library under test's shared-library harness, b
 S6.kern.bound   156   pattern-0 out-of-place runs of the library under test within the numeric error bound
 S6.kern.ip      784   in-place runs of the library under test equal to out of place (the four kinds)
 S6.kern.bufs    390   cases of e2e/real_bufs.c on the library under test: real 1-D, N = 4...2048, equal to a DFT and the same words for buffers apart (four offsets, next to inaccessible pages), in place and overlapping in part, the zero imaginary parts
-S6.kern.nd_bufs 190   cases of e2e/nd_bufs.c on the library under test: complex 2-D, eleven shapes on both sides of the limits of the batches of columns, equal to 1-D transforms of every row and column for buffers apart, in place, touching and overlapping in part
+S6.kern.nd_bufs 270   cases of e2e/nd_bufs.c on the library under test: complex 2-D (190) and real 2-D (80), eleven and seven shapes on both sides of the limits of the batches of columns, equal to 1-D transforms of every row and column for buffers apart, in place, touching and overlapping in part
 S6.kern.differs 905 out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
 S6.kern.symmetry 4109520 comparisons of e2e/symmetry.c on the library under test, the six identities that the fused form keeps, none violated
 S6.plain.patch  1     patches/plain.patch (the generic C real loops) applies to the work tree with --fuzz=0
@@ -211,7 +211,7 @@ S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
 S8.alloc        3     planted defects of the allocation checks (two unchecked blocks, a lost one), each seen by e2e/alloc_fail.c
 S8.real_bufs    5     planted defects of the real 1-D transforms (the layout of the table, the middle output, a short copy, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
-S8.nd_bufs      11    changes of the complex 2-D transforms in batches of columns: ten planted defects (the choice of the path, a short last batch, the two parts of the buffer, the strides of the transpose), each seen by e2e/nd_bufs.c at exactly its shapes and cases, and an equivalent condition, not flagged
+S8.nd_bufs      17    changes of the complex and real 2-D transforms in batches of columns: fifteen planted defects (the choice of the path, a short last batch, the two parts of the buffer, the batch size, the strides of the transpose), each seen by e2e/nd_bufs.c at exactly its shapes and cases, and two equivalent conditions, not flagged
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
