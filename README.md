@@ -10,8 +10,7 @@ ffteast is a C library for fast Fourier transforms in single precision. It conti
 Transform in the South, from commit `b22d839`, and ports its NEON code to AArch64.
 
 * Complex transforms of any size N ≥ 2, in one, two or more dimensions.
-* Real transforms in one dimension, of a power-of-two size N ≥ 4, and in two, N1 × N2 with any N1 ≥ 2 and a power of
-  two N2 ≥ 4.
+* Real transforms in one dimension, of any even size N ≥ 4, and in two, N1 × N2 with any N1 ≥ 2 and any even N2 ≥ 4.
 * SIMD code for x86 (SSE), 32-bit ARM (NEON, Linux and Android) and AArch64 (NEON, Armv8.0-A, Linux and Android);
   portable C code elsewhere. No build generates code at run time.
 * A Java class with its native library, for Android and for a Linux JVM.
@@ -153,14 +152,14 @@ Notes
 * In place, `ffts_execute(p, buf, buf)` gives the out-of-place result for complex 1-D, real 1-D (`buf` holds N + 2
   floats) and complex 2-D transforms, except complex 1-D of a power-of-two N ≥ 32, which gives wrong results. Other
   transforms are not tested in place.
-* The constructors of the real transforms return NULL for a size or rank that is not supported: 1-D sizes that are not
-  a power of two N ≥ 4, a last 2-D size N2 that is not, and any rank but 2 in `ffts_init_nd_real`.
+* The constructors of the real transforms return NULL for a size or rank that is not supported: 1-D sizes that are odd or
+  smaller than 4, a last 2-D size N2 that is, and any rank but 2 in `ffts_init_nd_real`.
 * The AArch64 NEON build uses fused multiply-add in the twiddle products of every pass after the first, in the passes of 3
   and of 5 for the sizes 2^a · 3^b · 5^c with a ≥ 2, and in the loop that the real transforms add to a complex one. That
   loop also computes two outputs together, which the other builds do not. The results of the build are the same for every
-  compiler, core and buffer alignment; only a NaN can have another payload, at those sizes and in a real transform of
-  N = 4. The portable C build and the 32-bit ARM NEON build round differently, so their results differ from these in the
-  last bits.
+  compiler, core and buffer alignment; only a NaN can have another payload, at those sizes, in a real transform of twice
+  such a size and in one of N = 4. The portable C build and the 32-bit ARM NEON build round differently, so their results
+  differ from these in the last bits.
 * On AArch64 the library runs under the caller's FPCR and never changes it. In the default IEEE mode subnormals are
   kept, whereas the 32-bit ARM NEON code always flushes them to zero. A program linked by GCC with `-ffast-math` or
   `-Ofast` starts with flush-to-zero on.
@@ -169,8 +168,8 @@ Notes
   results are wrong or depend on the compiler. Flags from a parent project are not checked; keep them away from the
   library.
 * A complex dimension of size 2^a, or 2^a · 3^b · 5^c with a ≥ 2, can be as large as 2^28. Every other size uses
-  Bluestein's algorithm and can be as large as 2^27. On 32-bit targets the limits are 2^26 and 2^25. A real dimension can
-  be twice as large. The constructors return NULL for larger sizes.
+  Bluestein's algorithm and can be as large as 2^27. On 32-bit targets the limits are 2^26 and 2^25. A real dimension N is
+  allowed if N/2 is within these limits. The constructors return NULL for larger sizes.
 
 
 Testing

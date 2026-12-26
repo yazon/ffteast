@@ -47,8 +47,8 @@ import java.nio.FloatBuffer;
  * is normalised: a forward and a backward one give the input times the product of the sizes.
  *
  * <p>A complex size of one dimension can be as large as 2^28 if it is 2^a, or 2^a * 3^b * 5^c with a of at least 2, and as
- * large as 2^27 if it is not; in a 32-bit process the limits are 2^26 and 2^25. The last size of a real transform can be
- * twice as large.
+ * large as 2^27 if it is not; in a 32-bit process the limits are 2^26 and 2^25. The last size of a real transform must be
+ * even and can be twice as large as a complex size can be: half of it must be within the limits.
  *
  * <p>A plan holds memory outside the Java heap until {@link #close()} or {@link #free()}; the garbage collector does not
  * release it.
@@ -104,7 +104,7 @@ public final class FFTS implements AutoCloseable {
     }
 
     /**
-     * A real transform of N points; N a power of two of at least 4. Forward: N floats to N + 2; backward: N + 2 to N.
+     * A real transform of N points; any even N of at least 4. Forward: N floats to N + 2; backward: N + 2 to N.
      *
      * @param sign {@link #FORWARD} or {@link #BACKWARD}
      * @param N the size
@@ -117,7 +117,7 @@ public final class FFTS implements AutoCloseable {
     }
 
     /**
-     * A real transform of N1 rows of N2 points; any N1 of at least 2 and N2 a power of two of at least 4. The real side has
+     * A real transform of N1 rows of N2 points; any N1 of at least 2 and any even N2 of at least 4. The real side has
      * N1 * N2 floats, the complex side N1 * (N2 + 2). See {@link #real(int, int)}.
      */
     public static FFTS real(int sign, int N1, int N2) {
@@ -135,8 +135,8 @@ public final class FFTS implements AutoCloseable {
         }
         int last = sizes[sizes.length - 1];
         int rows = sizes.length == 2 ? sizes[0] : 1;
-        if (last < 4 || (last & (last - 1)) != 0) {
-            throw new IllegalArgumentException("The last size of a real transform must be a power of two, 4 or greater: " + last);
+        if (last < 4 || last % 2 != 0) {
+            throw new IllegalArgumentException("The last size of a real transform must be even, 4 or greater: " + last);
         }
         if (sizes.length == 2 && rows < 2) {
             throw new IllegalArgumentException("A size must be at least 2: " + rows);
