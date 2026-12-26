@@ -340,9 +340,11 @@ S8.halfrun      28    runs printed by a harness that stops cleanly after half of
 S8.plans        198   plans that b22d839, without the constructor checks, makes for even sizes and ranks it computes wrongly, each seen by e2e/plan_args.c
 S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison with a DFT when one output word is a NaN
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
-S8.alloc        3     planted defects of the allocation checks (two unchecked blocks, a lost one), each seen by e2e/alloc_fail.c
+S8.alloc        5     planted defects of the allocation checks (three unchecked blocks, two lost ones), each seen by e2e/alloc_fail.c
 S8.real_bufs    5     planted defects of the real 1-D transforms (the layout of the table, the middle output, a short copy, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
 S8.nd_bufs      17    changes of the complex and real 2-D transforms in batches of columns: fifteen planted defects (the choice of the path, a short last batch, the two parts of the buffer, the batch size, the strides of the transpose), each seen by e2e/nd_bufs.c at exactly its shapes and cases, and two equivalent conditions, not flagged
+S8.mixed        14    planted defects of src/ffts_mixed.c, each seen at exactly its sizes N by the comparison with the model or by e2e/nd_bufs.c, one by the kind bluestein
+S8.mixed_sse    1     x86-64 with a power-of-two transform of these sizes straight to an output without alignment, which e2e/nd_bufs.c does not survive
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list

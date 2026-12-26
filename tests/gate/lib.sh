@@ -476,6 +476,16 @@ c2d_eval() { lines_eval c2d c2d_dft "$@"; }
 alloc_eval() { lines_eval alloc alloc_fail "$@"; }
 # bufs_eval <build...>: the real 1-D transforms for every relation of their buffers, e2e/real_bufs.c
 bufs_eval() { lines_eval bufs real_bufs "$@"; }
+# diff_sizes <reference> <output> <kind>: the shapes of that kind with a run whose hash, counts or flags differ in two
+# outputs of e2e/ffts_hash.c, in the order of the first, space-separated; "-" for none, "incomplete" if a run is missing
+diff_sizes() {
+    awk -v kd="$3" '$1 != kd || NF < 8 { next }
+         { k = $2 " " $3 " " $4; v = $5 " " $6 " " $7 " " $8 }
+         NR == FNR { r[k] = v; n++; if (!($2 in s)) { s[$2] = 0; w[++c] = $2 } next }
+         { m++; if (!(k in r)) miss = 1; else if (r[k] != v) s[$2] = 1 }
+         END { for (i = 1; i <= c; i++) if (s[w[i]]) o = o (o == "" ? "" : " ") w[i]
+               print (!n || n != m || miss) ? "incomplete" : (o == "" ? "-" : o) }' "$1" "$2" 2> /dev/null || echo incomplete
+}
 # nd_eval <build...>: the complex and real 2-D transforms for every relation of their buffers, e2e/nd_bufs.c. nd_flags
 # <output>: "<shapes>|<cases>|<flags>" of its flagged lines: the shapes with both signs flagged ([r]<h>x<w>:<sign> with
 # one), the kinds of case (apart: s.., after and before; inplace: i..; up; down) and the letters

@@ -716,8 +716,8 @@ NULL and leave no block, or a plan with the same results as any other: the `qsor
 buffer. Sizes above the largest one, and sizes whose product does not fit in a `size_t`, must give NULL at once; two sizes
 2^a · 3^b · 5^c just below it must ask for the memory of a plan. It runs
 on the library under test and the generic C build (`S6.alloc`), on ARM32 and x86-64 (`R.alloc`) and with
-the C library of Android (`S7.alloc`). The control `S8.alloc` removes two checks, which stops the program, and one
-`ffts_aligned_free`, which is reported as a lost block.
+the C library of Android (`S7.alloc`). The control `S8.alloc` removes three checks, which stops the program, and two
+calls that free a block, which is reported as lost.
 
 Stage J tests the Java class of `java/src` and its native side in `java/jni`. `java/test/FFTSTest.java` runs on the JVM of
 the host with `-Xcheck:jni`: complex and real transforms of one and more dimensions against a double-precision DFT, every
