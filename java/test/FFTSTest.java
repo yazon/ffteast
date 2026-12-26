@@ -114,8 +114,8 @@ public final class FFTSTest {
     }
 
     private static void complexResults() {
-        int[][] shapes = {{2}, {3}, {4}, {8}, {16}, {32}, {100}, {512}, {1000}, {2048}, {2, 2}, {3, 5}, {8, 8}, {9, 8}, {16, 32},
-            {31, 33}, {64, 10}, {2, 3, 4}, {8, 4, 8}};
+        int[][] shapes = {{2}, {3}, {4}, {8}, {16}, {32}, {90}, {100}, {512}, {1000}, {1001}, {1920}, {2048}, {2, 2}, {3, 5}, {8, 8},
+            {9, 8}, {16, 32}, {31, 33}, {64, 10}, {20, 45}, {2, 3, 4}, {8, 4, 8}, {3, 5, 12}};
         for (int[] shape : shapes) {
             for (int sign = -1; sign <= 1; sign += 2) {
                 FFTS plan = shape.length == 1 ? FFTS.complex(sign, shape[0])
@@ -338,15 +338,15 @@ public final class FFTSTest {
     }
 
     private static void faults() {
-        for (int kind = 0; kind < 4; kind++) {
+        for (int kind = 0; kind < 5; kind++) {
             long before = liveBlocks();
             for (long k = 0; ; k++) {
                 FFTS plan = null;
                 boolean missing = false;
                 failAfter(k);
                 try {
-                    plan = kind == 0 ? FFTS.complex(-1, 1024) : kind == 1 ? FFTS.complex(1, 100)
-                            : kind == 2 ? FFTS.complex(-1, 16, 32) : FFTS.real(1, 8, 64);
+                    plan = kind == 0 ? FFTS.complex(-1, 1024) : kind == 1 ? FFTS.complex(1, 90)
+                            : kind == 2 ? FFTS.complex(-1, 16, 32) : kind == 3 ? FFTS.real(1, 8, 64) : FFTS.complex(1, 100);
                 } catch (OutOfMemoryError e) {
                     missing = true;
                 } finally {
@@ -363,6 +363,12 @@ public final class FFTSTest {
                 break;
             }
         }
+        /* of the sizes above 2^27 only 2^a * 3^b * 5^c with a >= 2 get as far as the memory */
+        failAfter(2);
+        expect(OutOfMemoryError.class, "3 * 2^26", () -> FFTS.complex(-1, 3 << 26));
+        failAfter(2);
+        expect(IllegalArgumentException.class, "2^27 + 4", () -> FFTS.complex(-1, (1 << 27) + 4));
+        failAfter(-1);
     }
 
     public static void main(String[] args) throws Exception {

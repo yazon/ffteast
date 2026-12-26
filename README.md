@@ -155,11 +155,12 @@ Notes
   transforms are not tested in place.
 * The constructors of the real transforms return NULL for a size or rank that is not supported: 1-D sizes that are not
   a power of two N ≥ 4, a last 2-D size N2 that is not, and any rank but 2 in `ffts_init_nd_real`.
-* The AArch64 NEON build uses fused multiply-add in the twiddle products of every pass after the first and in the loop
-  that the real transforms add to a complex one. That loop also computes two outputs together, which the other builds do
-  not. The results of the build are the same for every compiler, core and buffer alignment; only a NaN can have another
-  payload, in a real transform of N = 4. The portable C build and the 32-bit ARM NEON build round differently, so their
-  results differ from these in the last bits.
+* The AArch64 NEON build uses fused multiply-add in the twiddle products of every pass after the first, in the passes of 3
+  and of 5 for the sizes 2^a · 3^b · 5^c with a ≥ 2, and in the loop that the real transforms add to a complex one. That
+  loop also computes two outputs together, which the other builds do not. The results of the build are the same for every
+  compiler, core and buffer alignment; only a NaN can have another payload, at those sizes and in a real transform of
+  N = 4. The portable C build and the 32-bit ARM NEON build round differently, so their results differ from these in the
+  last bits.
 * On AArch64 the library runs under the caller's FPCR and never changes it. In the default IEEE mode subnormals are
   kept, whereas the 32-bit ARM NEON code always flushes them to zero. A program linked by GCC with `-ffast-math` or
   `-Ofast` starts with flush-to-zero on.
@@ -167,8 +168,9 @@ Notes
   `-ffast-math`, `-Ofast`, `-fno-signed-zeros`, `-funsafe-math-optimizations` or `-ffp-contract=fast|on`: with them the
   results are wrong or depend on the compiler. Flags from a parent project are not checked; keep them away from the
   library.
-* The largest size of one complex dimension is 2^28, and 2^27 if it is not a power of two; on 32-bit targets it is 2^26 and
-  2^25. A real dimension can be twice as large. The constructors return NULL for larger sizes.
+* A complex dimension of size 2^a, or 2^a · 3^b · 5^c with a ≥ 2, can be as large as 2^28. Every other size uses
+  Bluestein's algorithm and can be as large as 2^27. On 32-bit targets the limits are 2^26 and 2^25. A real dimension can
+  be twice as large. The constructors return NULL for larger sizes.
 
 
 Testing

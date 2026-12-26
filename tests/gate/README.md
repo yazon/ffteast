@@ -178,11 +178,12 @@ four of them on glibc:
   exclusions keep the default off). S8 swaps the defaults in a copy of `CMakeLists.txt`: the default AArch64 build
   of the copy must fail the check of S2, and its four default configures of R the check of R. Another copy without the
   Apple and Windows exclusions must fail R's check in its Apple and Windows configures;
-* plain (every tier): the committed e and o kernels with the plain x source, and the generic C real 1-D loops
-  (`patches/plain.patch`). No operation of this library is fused, and it equals the ARM32 references;
+* plain (every tier): the committed e and o kernels with the plain x source, the generic C real 1-D loops and the passes
+  of 3 and 5 with every product rounded (`patches/plain.patch`). No operation of this library is fused, and it equals the
+  ARM32 references;
 * model (every tier): `scaffold/ref_kernels.c` and `oracle/ref.c` built with `-DREF_FUSED`, C stand-ins with the
-  kernels' signatures, and the real 1-D loops of the library under test in plain C with `fmaf` (`patches/model.patch`,
-  on top of `plain.patch`). It is the reference of kern;
+  kernels' signatures, the real 1-D loops of the library under test in plain C with `fmaf` (`patches/model.patch`,
+  on top of `plain.patch`), and `scaffold/mixed_model.c` in the place of `src/ffts_mixed.c`. It is the reference of kern;
 * scaf (full tier): the stand-ins with `oracle/ref.c` as it is, on the sources of plain. They test everything around the
   kernels on its own: the CMake wiring, the driver schedule of `src/ffts_static.c`, the plan, the twiddle-table layout A
   and the allocator.
@@ -205,7 +206,8 @@ S2 checks the kern builds (glibc with GCC, the NDK with clang): `nm` finds the t
 of `ref.c`; the kernel scans of `tools/neon64/` and the `.text` pins of S1 hold for the objects CMake built; the
 instruction scan and the warning sets as for the generic C build (clang has its own pinned set for the NEON build,
 `WARN_CLANG_NEON` in `lib.sh`), with the exact number of fused operations of each object: `FUSED_OPS` in the x object,
-`FUSED_REAL` in that of `src/ffts_real.c`, none in any other (`S2.neon_fused`); every shared library exports exactly
+`FUSED_REAL` in that of `src/ffts_real.c`, `FUSED_MIXED` in that of `src/ffts_mixed.c`, none in any other
+(`S2.neon_fused`); every shared library exports exactly
 the API, and every linked file has a non-executable stack. `elf/inline_asm.py` checks the inline assembly of the library
 (`S2.inline_asm`), which the scans of the kernel objects do not reach. It reads each asm statement of the C sources from
 the output of the compiler's preprocessor and takes the registers that every instruction reads and writes from a closed
@@ -345,7 +347,8 @@ real 2-D, where `b22d839` stops on ARM32 with an alignment fault.
   instructions too: disassembled, the
   eleven functions as GNU as and as clang assemble them must equal those of a32's objects but for the hints
   (`R.a32_kernels`, `S7.v7a.asm`), be hidden functions in ARM state, and have no hint left. `R.a32_text` allows only
-  these objects, `ffts_transpose.c` and the six that inline the allocator to differ from `b22d839`'s.
+  these objects, `ffts_transpose.c`, the new `ffts_mixed.c` and the six that inline the allocator to differ from
+  `b22d839`'s.
 * **Linux, config A** (`-DENABLE_NEON=ON`, NEON flags by hand): every kind but real 2-D equals a32 (`R.a32`). The
   inline assembly of `src/ffts_real.c` sums a real 1-D transform in another order than the C loops, so real 2-D is
   compared bit for bit in a copy of the work tree with that assembly off (`R.a32n`, `R.r2d`), and in config A itself with
@@ -382,17 +385,17 @@ rule for the process ids (`S8.v7a_pid`).
 ### Plain, model and the library under test
 
 The library under test fuses the twiddle products of the x kernels (x4, x8, x8_t; `tools/neon64/README.md`, "The fused
-form of the x kernels", has the rule) and products of the real 1-D loops (`src/ffts_real.c`, whose comment has
-theirs). The real loops also compute the outputs k and N/2 − k together, from one table, and so add in another order
+form of the x kernels", has the rule), products of the real 1-D loops (`src/ffts_real.c`, whose comment has
+theirs) and products of the passes of 3 and 5 ("The sizes 2^a · 3^b · 5^c" below). The real loops also compute the outputs k and N/2 − k together, from one table, and so add in another order
 than the generic C loops. The results therefore differ from those of the ARM32 assembly in the last bits, and no ARM32
 output can be compared with them. Three links prove it, and the names of the criteria say which one a criterion belongs
 to:
 
 1. **plain = ARM32.** The plain form has every product rounded. `gen_x48.py --form plain` writes its x source into the
    work directory; its sha256 is pinned (`PLAIN_SHA`) and it is never committed. The x kernels were committed in this
-   form before they were fused. With the committed e and o kernels and the generic C real loops with their two tables
-   (`patches/plain.patch` turns off the one condition that selects the AdvSIMD loops) it gives the ARM32
-   results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
+   form before they were fused. With the committed e and o kernels, the generic C real loops with their two tables and
+   the passes of 3 and 5 without fused operations (`patches/plain.patch` turns off the condition that selects the
+   AdvSIMD loops and the one that selects the fused operations) it gives the ARM32 results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
 2. **The rule.** The committed x kernels compute the expressions of the ARM32 source, each twiddle sum fused at its
    place and in the way that the rule says. `check_x48.py --form fused` proves it symbolically; it derives the fused
    expressions itself (S1). `S8.fused.*` are the mutants and controls of this form.
@@ -439,8 +442,8 @@ Everything that is not a fused sum is tied to ARM32 in the third link too:
   require some in each of the three kernels;
 * S6 requires that kern differs from plain in the pinned number of runs, and in none of complex 1-D N ≤ 16, which calls
   no x kernel (`S6.kern.differs`; some inputs give the same words in both forms);
-* AB requires that plain and kern differ in the code of `src/ffts_real.c` and of the x kernels only (`AB.objects`), so
-  what plain proves about every other object holds for kern.
+* AB requires that plain and kern differ in the code of `src/ffts_real.c`, of `src/ffts_mixed.c` and of the x kernels
+  only (`AB.objects`), so what plain proves about every other object holds for kern.
 
 The model gives the NaN results of the kernels' instructions only up to the payload, so the comparisons under FPCR = 0
 canonicalise NaNs; the loop harness of AB compares the real loops with their NaN payloads, which `model.patch` computes.
@@ -482,6 +485,47 @@ symbolic checker sees the exchanged operands, which can change nothing but a NaN
 The defects of the fused real loops that change a result are in AB, with the loop harness that sees each block on its
 own; those of the registers of their inline assembly are in S8 (`S8.inline_asm`, "The NEON builds" above).
 
+### The sizes 2^a · 3^b · 5^c
+
+A complex size 2^a · 3^b · 5^c with a ≥ 2 and b + c ≥ 1 goes through `src/ffts_mixed.c`: transforms of 2^a points and
+passes of 5 and 3, one source for all targets, with fused operations in the AArch64 NEON build only. `b22d839` and
+the release that AB compares with take Bluestein's algorithm for these sizes, so their results are no reference.
+`e2e/ffts_hash.c` runs them as kinds of their own, `mixed` (28 sizes), `mixed_2d` (6 shapes) and both in place, and every
+other list of sizes for Bluestein's algorithm has only sizes that stay on it.
+
+* **The model.** `scaffold/mixed_model.c` is this method in scalar C. It is written from the formulas in its first
+  comment, by recursion, and shares no code with `src/ffts_mixed.c`: it has no gather, no digits, no parts and no vectors.
+  The transforms of 2^a points and the function that gives a twiddle are those of the library it is linked with.
+* **The references.** The harnesses of a32, e3, e3z and the x86-64 build of `b22d839` are linked with the model through
+  `ld --wrap=ffts_init_1d`. So their hash files, a32's and e3's with their pins in `e2e/ref.sha256`, have these kinds
+  too: the power-of-two transforms of `b22d839` with the passes of the model, every product rounded. Every build without
+  fused operations must equal them wherever it is compared with these references: generic C and plain (S5, S6), ARM32 and
+  x86-64 Linux (R), the Android builds (S7).
+* **The fused form.** With `-DREF_FUSED` the model calls `fmaf` where the comment says that a product is added, and takes
+  the place of `src/ffts_mixed.c` in the model library, which kern must equal bit for bit, with GCC and with the
+  NDK's clang, in S5, S6 and S7. `S2.model.fused` pins the fused operations of its object to the one scalar `fmadd` of
+  that function.
+* **Error.** The kinds `mixed` and `mixed_2d` have the bound of the power-of-two transforms, relRMS / 2^-24 ≤
+  1 + 0.15 log2 N, against a double-precision DFT. A 2-D shape with a size of Bluestein's algorithm has the other one.
+* **Buffers and memory.** `e2e/nd_bufs.c` runs twelve of the sizes for every relation of the buffers on every target
+  (`S6.kern.nd_bufs`, `S6.mixed_bufs`, `S7.nd_bufs`, `S7.mixed_bufs`, `R.mixed_bufs`); `e2e/alloc_fail.c` lets their
+  allocations fail, and checks that they are accepted up to the largest power of two and not only up to half of it;
+  `e2e/plan_mem.c` runs all of them up to 300 with the sanitizers.
+* **NaNs.** The passes are C with intrinsics, so the compiler chooses which of two NaNs an operation returns. The
+  comparisons of special values under FPCR = 0 canonicalise the NaNs of these kinds, in generic C too.
+* **Where the compiler may fuse.** The x86-64 `-march=haswell` and ARM32 `-mfpu=neon-vfpv4` builds have the compiler's
+  default contraction, and `b22d839` has no such passes to compare with. `R.mixed_bound` holds them to the error bound,
+  and `R.fused` counts the fused operations of `ffts_mixed.c.o` apart.
+
+The controls: `S8.mixed` changes one line of `src/ffts_mixed.c` in the library under test (`MX_PLANTS` in `run_gate.sh`
+says what each does): the digits, the order of the factors, the twiddles, each pass, the fused form in two ways, the last
+column of the gather, the choice of the method in both directions, the first pass after the parts, a write before the
+input is read, and two blocks that are too short. Pinned are the sizes N at which the results differ from the model,
+whether the error bound sees it (it does not see the fused form), and the cases of the buffers that are flagged;
+the kind `bluestein` must stay as it is. `S8.mixed_sse` lets the SSE code of x86-64 write a power-of-two transform
+to an output without alignment, which stops it. `FFTS_MIXED_PART`, the size up to which the passes are done part by part,
+changes no result, so no check can pin its value; the sizes of `mixed` lie on both sides of it.
+
 ### The A/B identity stage (AB)
 
 Stage AB (full and release tiers) checks that the plain library computes bit-identical results to an earlier release,
@@ -497,7 +541,7 @@ bit patterns of one execution's output, so zero signs and NaN payloads count. Th
 own (`cc -O2 -ffp-contract=off -I<ffts>/include ab_hash.c libffts.a -lm`), so the same corpus can run natively.
 
 The corpus: complex 1-D N = 2…2^20 and 20 Bluestein sizes, real 1-D N = 2^3…2^20, the complex 2-D and 3-D and the real
-2-D shapes of `ffts_hash`, both directions; in place for N ≤ 16, Bluestein, real 1-D and complex 2-D; in and out 16 and
+2-D shapes of `ffts_hash` (not its kinds `mixed…`, which the base computes otherwise), both directions; in place for N ≤ 16, Bluestein, real 1-D and complex 2-D; in and out 16 and
 4 bytes after a 64-byte boundary; under FPCR = 0, FZ|DN and RMode = RM, which the harness sets around plan creation and
 execution (the library never sets the FPCR). The patterns are the seven ordinary and seven special-value patterns of
 `ffts_hash`, all words NaNs with their own payloads, and a sparse NaN pattern. Shapes of 2^16 points or more run six
@@ -655,18 +699,25 @@ right words. Two more defects are the condition of the overlap on either side. E
 defect, for the same reason as the looser condition above, and the control pins that too.
 
 The real 2-D shapes of all other tests have at most 256 × 64 values and go through the whole buffer. Of the complex
-shapes of `e2e/ffts_hash.c` and `ab/ab_hash.c`, 16 × 1024 and 256 × 256 take the batches out of place, both with full
-batches only; in place they and all other shapes go through the whole buffer. The generic C and the ARM32 builds
+shapes of `e2e/ffts_hash.c` and `ab/ab_hash.c`, 16 × 1024, 256 × 256 and 160 × 192 (the last one in `e2e/ffts_hash.c`
+only) take the batches out of place, with full batches only; in place they and all other shapes go through the whole buffer. The generic C and the ARM32 builds
 have no batches, so `S6.plain.a32` compares the two ways with each other. The shapes of `e2e/c2d_dft.c` are too small
 for the batches.
+
+Last, the program runs complex 1-D transforms of twelve sizes 2^a · 3^b · 5^c, from 12 to 15360 ("The sizes
+2^a · 3^b · 5^c" above). Their power-of-two transforms write to the output while others are still to be read, so a value of
+the input that is not in the plan's buffer by then is lost wherever the buffers overlap. The reference is the transform
+between two buffers aligned to 16 bytes. The other targets run this part alone (argument `1d`), x86-64 among them, whose
+power-of-two transforms need an aligned output and here get any.
 
 `e2e/alloc_fail.c` is linked with `ld --wrap` on the allocation functions and lets every allocation of every constructor
 fail, one after the other, once with the later ones succeeding and once with all of them failing. The call must return
 NULL and leave no block, or a plan with the same results as any other: the `qsort` of a C library works without its
-buffer. Sizes above the largest one, and sizes whose product does not fit in a `size_t`, must give NULL at once. It runs
+buffer. Sizes above the largest one, and sizes whose product does not fit in a `size_t`, must give NULL at once; two sizes
+2^a · 3^b · 5^c just below it must ask for the memory of a plan. It runs
 on the library under test and the generic C build (`S6.alloc`), on ARM32 and x86-64 (`R.alloc`) and with
-the C library of Android (`S7.alloc`). The control `S8.alloc` removes two checks, which stops the program, and one
-`ffts_aligned_free`, which is reported as a lost block.
+the C library of Android (`S7.alloc`). The control `S8.alloc` removes three checks, which stops the program, and two
+calls that free a block, which is reported as lost.
 
 Stage J tests the Java class of `java/src` and its native side in `java/jni`. `java/test/FFTSTest.java` runs on the JVM of
 the host with `-Xcheck:jni`: complex and real transforms of one and more dimensions against a double-precision DFT, every
@@ -674,7 +725,7 @@ exception that the class documents, offsets, direct buffers, threads that share 
 (`J.contract`). It runs again with `java/test/alloc_hooks.c` in the library, which lets every allocation of the library
 and of the JNI layer fail in turn: each must give an `OutOfMemoryError` and leave no block (`J.faults`). The libraries of
 the three Android ABIs are built and inspected, not run (`J.android`). A small project takes the library with
-`add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants three defects.
+`add_subdirectory`, for the host and for each ABI (`J.subproject`). `J.control` plants four defects.
 
 The x86_64 Android build is for emulators. It has the SSE code of the x86-64 build. Its static programs run on the gate's
 host (`S7.x64.*`), and its results equal a32 in the complex kinds and the x86-64 build in the real ones. `R.x86` compares

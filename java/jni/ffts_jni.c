@@ -52,8 +52,7 @@
 
 #define MAX_RANK 32
 
-/* the largest size of one dimension that is a power of two (FFTS_MAX_N of src/ffts_internal.h). Another size needs a
- * transform of up to four times its size, so that it can be half as large. */
+/* the largest size of one dimension (FFTS_MAX_N of src/ffts_internal.h) */
 #define MAX_SIZE ((jlong) 1 << (sizeof(size_t) > 4 ? 28 : 26))
 
 struct plan {
@@ -100,10 +99,32 @@ destroy(struct plan *p)
     free(p);
 }
 
+/* Bluestein's algorithm needs a transform of up to four times the size, so that a size which uses it can be half as large.
+ * The others are 2^a and 2^a * 3^b * 5^c with a >= 2 (ffts_mixed_supports of src/ffts_mixed.c). */
 static int
 too_large(jlong n)
 {
-    return n > (n & (n - 1) ? MAX_SIZE / 2 : MAX_SIZE);
+    if (n <= MAX_SIZE / 2) {
+        return 0;
+    }
+
+    if (n > MAX_SIZE || n % 4) {
+        return 1;
+    }
+
+    while (n % 2 == 0) {
+        n /= 2;
+    }
+
+    while (n % 3 == 0) {
+        n /= 3;
+    }
+
+    while (n % 5 == 0) {
+        n /= 5;
+    }
+
+    return n != 1;
 }
 
 static float*

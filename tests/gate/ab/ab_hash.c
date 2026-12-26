@@ -394,9 +394,10 @@ static int parse_size(const char *s, long lo, long hi, long *v)
 
 int main(int argc, char **argv)
 {
-    static const size_t bs[] = { 3, 5, 6, 7, 11, 12, 24, 31, 48, 100, 127, 129, 243, 500, 1000, 1023, 1025, 3000, 4097, 10007 };
+    /* sizes of Bluestein's algorithm: the base has no other one for 2^a * 3^b * 5^c, a >= 2 */
+    static const size_t bs[] = { 3, 5, 6, 7, 11, 14, 28, 31, 50, 90, 127, 129, 243, 486, 750, 1023, 1025, 3750, 4097, 10007 };
     static const size_t d2[][2] = { {8,8}, {8,32}, {32,8}, {16,64}, {64,16}, {64,64}, {128,32}, {32,256}, {256,256},
-                                    {512,64}, {16,1024}, {24,16}, {16,40}, {40,24} };
+                                    {512,64}, {16,1024}, {56,16}, {16,56}, {88,56} };
     static const size_t d3[][3] = { {8,8,8}, {8,16,32}, {32,16,8}, {16,16,64} };
     static const size_t r2[][2] = { {8,8}, {16,32}, {32,16}, {64,64}, {8,256}, {256,64} };
     int a, i, k, m, s, want[NKINDS], any = 0;

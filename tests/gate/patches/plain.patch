@@ -3,9 +3,21 @@
 #
 # Test-only patch for the plain library of the gate (applied to a copy of the work tree, patch -p1 --fuzz=0): the
 # condition of the AArch64 real transforms of src/ffts_real.c turned off, so that the library runs the generic C loops
-# with their two tables, as the builds without SIMD code do. With the plain form of the x kernels, which
+# with their two tables, as the builds without SIMD code do, and that of the fused operations in the passes of 3 and 5 of
+# src/ffts_mixed.c, which then multiply and add as in every other build. With the plain form of the x kernels, which
 # tools/neon64/regen.sh --plain writes, the library then has no fused multiply-add and gives the results of the ARM32
 # NEON build bit for bit.
+--- a/src/ffts_mixed.c
++++ b/src/ffts_mixed.c
+@@ -38,7 +38,7 @@
+ #endif
+
+ /* a + b * c and a - b * c: fused on AArch64, named here so that no result depends on the compiler */
+-#if defined(HAVE_NEON) && defined(__aarch64__)
++#if 0
+ #define V4SF_MLA(a, b, c) vfmaq_f32(a, b, c)
+ #define V4SF_MLS(a, b, c) vfmsq_f32(a, b, c)
+ #else
 --- a/src/ffts_real.c
 +++ b/src/ffts_real.c
 @@ -64,7 +64,7 @@
