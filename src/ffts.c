@@ -340,7 +340,7 @@ ffts_init_1d(size_t N, int sign)
         return NULL;
     }
 
-    /* 2^a * 3^b * 5^c with a >= 2 */
+    /* 2^a * 3^b * 5^c, but not a power of two */
     if (ffts_mixed_supports(N)) {
         return ffts_mixed_init(N, sign);
     }
