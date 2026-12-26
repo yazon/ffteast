@@ -27,16 +27,19 @@
  *         the output rows, which must keep their value. Only a library that has this function runs it, no other one
  *         prints a line.
  *
- * Two kinds of plans. The generic C loops have two tables, A and B, of N/2 complex values each. The loops that compute
- * the outputs k and N/2 - k together have one, A, of the N/4 values t[k], and B is NULL. The library under test splits
- * it for some N, four re and then four im; the harness reads that off the values of the plan's own table.
+ * Two kinds of plans. The generic C loops have two tables, A and B, of N/2 complex values each, and one more if N is no
+ * power of two. The loops that compute the outputs k and N/2 - k together have one, A, of the values t[k] of their
+ * P = (N/2 + 1)/2 pairs (rounded down), and B is NULL. The library under test splits it for P >= 8, in the first P & ~7
+ * values, four re and then four im; the harness reads that off the values of the plan's own table.
  *
  * Build: the plan structure depends on the library's definitions, so compile with the C defines, include directories
  * (the library's include/ and src/) and C flags with which CMake compiles the library (in a CMake build:
  * CMakeFiles/ffts_static.dir/flags.make):
  *     cc -O2 -ffp-contract=off <C_DEFINES> <C_INCLUDES> <C_FLAGS> ab_loops.c <libffts.a> -lm -static -o ab_loops
  *
- * Usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [dya] [tr] [trs]     (default: every mode, every part)
+ * Usage: ab_loops [-e] [-f 0|fzdn|rm]... [real] [tab] [dya] [tr] [trs]     (default: every mode, every part)
+ *   -e  the parts real, tab and dya with the even sizes below in the place of the powers of two; not for base, whose
+ *       tables are right for powers of two only
  *   -f  the FPCR modes, in the order given, as in ab_hash.c: 0 = IEEE, fzdn = flush-to-zero and default NaN, rm =
  *       RMode round towards minus infinity. The harness sets the mode before ffts_init_1d_real and before each
  *       ffts_execute or ffts_transpose and puts FPCR = 0 back after them. The library never sets the FPCR.
@@ -72,10 +75,13 @@
  * The line "PATH <lines> <N>..." on stderr counts the lines of the parts real, tab and dya whose inner transform wrote
  * straight to the user output of a forward transform (the real_ov lines left out), and names their sizes.
  *
- * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 512, 1024 and 4096. In the library under test N = 4 is scalar code,
- * N = 8 one group of two lanes, N = 16 one of four and the others N/32 times two groups of four; up to N = 256 its
- * forward transform goes straight to an output that does not overlap the input. The generic C loops are the same for
- * every N. Both signs, the four placements, out of place and in place (one buffer of
+ * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 512, 1024 and 4096, with -e the even N = 6 ... 70 that are no power of
+ * two, 254, 258, 480, 502, 1000 and 2046. In the library under test N = 4 is scalar code. The other sizes take P/8 times
+ * two groups of four pairs, and then a group of four, one of two and a single pair, as the last three bits of P say: a
+ * power of two has one of these alone (N = 8 the group of two, 16 that of four, the others P/8 = N/32 times two groups).
+ * The sizes of -e have every P mod 8, below and above 8, and both odd and even N/2: only an even N/2 has a middle output.
+ * Up to N = 256 its forward transform goes straight to an output that does not overlap the input. The generic C loops
+ * are the same for every N. Both signs, the four placements, out of place and in place (one buffer of
  * N + 2 floats; a forward input leaves its last two words +0), with the input patterns
  *   uni     uniform [-1, 1)
  *   exact   {+-0, +-0.5, +-1, +-1.5, +-2} (exact cancellations, zero signs)
@@ -91,18 +97,18 @@
  *             uniform background. Under FPCR.DN = 0 an addition of two NaNs, fused or not, returns one of them by
  *             operand position, so every addition of every output word meets two different NaNs in some execution,
  *             and a swap of its operands changes the output.
- *   allpairs  (N <= 64, out of place) every pair of input words a pair of quiet NaNs, one execution each.
+ *   allpairs  (N <= 64, with -e N <= 34, out of place) every pair of input words a pair of quiet NaNs, one execution each.
  * The tab corpus: the same N and signs, out of place at placement 0, one line each, hashing 32 executions:
  *   tables    every real or every imaginary word of the table, in every value or in every other one, a NaN, and the
- *             real or the imaginary words of the input in x[0 ... N/2 - 1] or in x[N/2 + 2 ... N + 1], all quiet or all
- *             signalling, on a uniform background. So
+ *             real or the imaginary words of the input in the first P complex values or in the last P of N/2 + 1, all
+ *             quiet or all signalling, on a uniform background. So
  *             each product meets, in some execution, two NaN factors between which its instruction chooses by operand
  *             position, and an exchange of the factors changes the output under FPCR.DN = 0.
  * The dya corpus: the same N and signs, out of place at placement 0, one line each, hashing 32 executions:
- *   dyadic    t[k] random multiples of 1/8 in [-1, 1] for k = 1 ... N/4 - 1 and t[0] its true value, the input random
+ *   dyadic    t[k] random multiples of 1/8 in [-1, 1] for k = 1 ... P - 1 and t[0] its true value, the input random
  *             multiples of 1/8 in [-8, 8]. Of the generic C loops A[k] = 1/2 + t[k] and B[k] = 1/2 - t[k] in the
- *             forward transform, 1 + conj(t[k]) and 1 - conj(t[k]) in the inverse one, with t[N/2 - k] = conj(t[k]) and
- *             t[N/4] = -1/2 or -1: what the formulas of the two loops say about their tables.
+ *             forward transform, 1 + conj(t[k]) and 1 - conj(t[k]) in the inverse one, with t[N/2 - k] = conj(t[k]) and,
+ *             for an even N/2, t[N/4] = -1/2 or -1: what the formulas of the two loops say about their tables.
  * The tr corpus: w, h = 1 ... 40 and 15 larger shapes, the four placements, the input words distinct tags.
  * The trs corpus: the same with (a, b) = (0, 9), (9, 0) and (1, 8), the words between the input rows tags too.
  *
@@ -310,18 +316,21 @@ struct real {
     struct region rin, rout, rbuf, ra, rb;
     float *x, *y, *A0, *B0;                 /* x, y: the user input and output buffers; A0, B0: the plan's tables */
     float *tA, *tB;                         /* what the loops see in A and B: A0 and B0, or the harness's own values */
-    int pairs, split;                       /* one table (B0 is NULL); its layout is four re, four im */
+    int np;                                 /* the pairs k < N/2 - k */
+    int pairs;                              /* one table (B0 is NULL) */
+    size_t split;                           /* so many of its values have the layout four re, four im */
     size_t nt;                              /* floats of a table */
     int direct;                             /* the inner transform wrote to the user output in every execution */
 };
 
-/* the lines whose inner transform wrote straight to the user output, by log2 N */
-static long direct_lines[32];
+/* the lines whose inner transform wrote straight to the user output, by N */
+#define MAXN 4096
+static long direct_lines[MAXN + 1];
 
 /* the word of the real (w = 0) or imaginary part (w = 1) of t[k] in the table of a pair loop */
 static size_t t_word(const struct real *r, size_t k, int w)
 {
-    return r->split ? k / 4 * 8 + (size_t) w * 4 + k % 4 : 2 * k + (size_t) w;
+    return k < r->split ? k / 4 * 8 + (size_t) w * 4 + k % 4 : 2 * k + (size_t) w;
 }
 
 static void real_map(struct real *r)
@@ -397,9 +406,9 @@ static void real_dyadic(struct real *r)
         float t[2];
         t[0] = eighths(8); t[1] = eighths(8);
         if (!k) { t[0] = 0.0f; t[1] = r->sign < 0 ? -0.5f : 1.0f; }
-        if (k == M / 2) { t[0] = -one; t[1] = 0.0f; }
+        if (2 * k == M) { t[0] = -one; t[1] = 0.0f; }
         if (r->pairs) {
-            for (w = 0; w < 2 && k < M / 2; w++) r->tA[t_word(r, k, (int) w)] = t[w];
+            for (w = 0; w < 2 && 2 * k < M; w++) r->tA[t_word(r, k, (int) w)] = t[w];
         } else {
             float im = r->sign < 0 ? t[1] : -t[1];
             r->tA[2 * k] = one + t[0]; r->tA[2 * k + 1] = im;
@@ -449,10 +458,10 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
             seed("real-tables", (uint64_t) r->N, (uint64_t) (r->sign + 2), (uint64_t) k);
             for (i = 0; i < r->nin; i++) input[i] = uni();
             for (j = 0; 2 * (size_t) j < r->nin; j++)
-                if (half ? j > r->N / 4 : j < r->N / 4)
+                if (half ? j > r->N / 2 - r->np : j < r->np)
                     input[2 * j + xw] = nan_tag(0x40000u + (uint32_t) j, quiet, j & 1);
             memcpy(r->tA, r->A0, r->nt * 4);
-            for (j = 0; j < r->N / 4; j += step)
+            for (j = 0; j < r->np; j += step)
                 r->tA[t_word(r, (size_t) j, tw)] = nan_tag(0x50000u + (uint32_t) j, quiet, ~j & 1);
         } else if (value) {
             seed("real-dyadic", (uint64_t) r->N, (uint64_t) (r->sign + 2), (uint64_t) k);
@@ -470,7 +479,7 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
         real_exec(r, input, value, &h, &flags);
     }
     real_unmap(r);
-    if (r->direct) for (k = 2; k < 32; k++) if (r->N == 1 << k) direct_lines[k]++;
+    if (r->direct) direct_lines[r->N]++;
     snprintf(tail, sizeof tail, "nz=%zu nan=%zu", h.nz, h.nn);
     print_line(head, &h, tail, flags);
 }
@@ -519,13 +528,18 @@ static void real_shift(struct real *r, int up, float *input)
     print_line(head, &h, tail, flags);
 }
 
-/* part: the pattern of the part tab or dya, NULL for the part real */
-static void real_all(int mx, const char *part)
+/* part: the pattern of the part tab or dya, NULL for the part real; even: the even sizes that are no power of two */
+static void real_all(int mx, const char *part, int even)
 {
-    static const int Ns[] = { 4, 8, 16, 32, 64, 128, 256, 512, 1024, 4096 };
-    size_t a;
+    static const int pow2[] = { 4, 8, 16, 32, 64, 128, 256, 512, 1024, MAXN }, large[] = { 254, 258, 480, 502, 1000, 2046 };
+    int Ns[64];
+    size_t a, count = 0;
     int s;
-    for (a = 0; a < sizeof Ns / sizeof Ns[0]; a++) for (s = -1; s <= 1; s += 2) {
+    if (even) {
+        for (s = 6; s <= 70; s += 2) if (s & (s - 1)) Ns[count++] = s;
+        for (a = 0; a < sizeof large / sizeof large[0]; a++) Ns[count++] = large[a];
+    } else for (a = 0; a < sizeof pow2 / sizeof pow2[0]; a++) Ns[count++] = pow2[a];
+    for (a = 0; a < count; a++) for (s = -1; s <= 1; s += 2) {
         struct real r;
         ffts_plan_t *inner;
         transform_func_t inner_transform;
@@ -551,9 +565,10 @@ static void real_all(int mx, const char *part)
         inner = r.p->plans[0]; inner_transform = inner->transform; buf0 = r.p->buf;
         r.A0 = r.p->A; r.B0 = r.p->B;
         r.pairs = !r.B0;
-        r.nt = (size_t) (r.pairs ? r.N / 2 : r.N);
+        r.np = (r.N / 2 + 1) / 2;
+        r.nt = (size_t) (r.pairs ? 2 * r.np : even ? r.N + 2 : r.N);
         /* the second word is im t[0] = -1/2 or 1, or, where the table is split, re t[1] = -sin(2 pi/N) or half of it */
-        r.split = r.pairs && r.A0[1] != (s < 0 ? -0.5f : 1.0f);
+        r.split = r.pairs && r.A0[1] != (s < 0 ? -0.5f : 1.0f) ? (size_t) r.np & ~(size_t) 7 : 0;
         inner->transform = stub_copy;
         stub_floats = (size_t) r.N;
         input = malloc(r.nbuf * 4);
@@ -563,7 +578,7 @@ static void real_all(int mx, const char *part)
         else for (r.pl = 0; r.pl < NPLACE; r.pl++) for (r.ip = 0; r.ip <= 1; r.ip++) {
             for (px = 0; px < NPAT; px++) real_line(&r, pat_names[px], 1, input);
             real_line(&r, "groups", 18, input);
-            if (r.N <= 64 && !r.ip) real_line(&r, "allpairs", (int) (r.nin * (r.nin - 1) / 2), input);
+            if (r.N <= (even ? 34 : 64) && !r.ip) real_line(&r, "allpairs", (int) (r.nin * (r.nin - 1) / 2), input);
         }
         if (!part) { real_shift(&r, 1, input); real_shift(&r, 0, input); }
         fflush(stdout);
@@ -652,13 +667,13 @@ static void trs_all(int mx)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [dya] [tr] [trs]\n");
+    fprintf(stderr, "usage: ab_loops [-e] [-f 0|fzdn|rm]... [real] [tab] [dya] [tr] [trs]\n");
     return 2;
 }
 
 int main(int argc, char **argv)
 {
-    int a, m, nmodes = 0, mode_list[8], want_real = 0, want_tab = 0, want_dya = 0, want_tr = 0, want_trs = 0;
+    int a, m, even = 0, nmodes = 0, mode_list[8], want_real = 0, want_tab = 0, want_dya = 0, want_tr = 0, want_trs = 0;
     long nd = 0;
     struct sigaction sa;
     for (a = 1; a < argc; a++) {
@@ -668,7 +683,8 @@ int main(int argc, char **argv)
             if (m == 3 || nmodes == 8) return usage();
             mode_list[nmodes++] = m;
             a++;
-        } else if (!strcmp(argv[a], "real")) want_real = 1;
+        } else if (!strcmp(argv[a], "-e")) even = 1;
+        else if (!strcmp(argv[a], "real")) want_real = 1;
         else if (!strcmp(argv[a], "tab")) want_tab = 1;
         else if (!strcmp(argv[a], "dya")) want_dya = 1;
         else if (!strcmp(argv[a], "tr")) want_tr = 1;
@@ -685,16 +701,16 @@ int main(int argc, char **argv)
     sigaction(SIGBUS, &sa, NULL);
     fpcr_put(0);
     for (m = 0; m < nmodes; m++) {
-        if (want_real) real_all(mode_list[m], NULL);
-        if (want_tab) real_all(mode_list[m], "tables");
-        if (want_dya) real_all(mode_list[m], "dyadic");
+        if (want_real) real_all(mode_list[m], NULL, even);
+        if (want_tab) real_all(mode_list[m], "tables", even);
+        if (want_dya) real_all(mode_list[m], "dyadic", even);
         if (want_tr) tr_all(mode_list[m], NULL);
         if (want_trs && HAVE_STRIDES) trs_all(mode_list[m]);
     }
     if (want_real || want_tab || want_dya) {
-        for (a = 0; a < 32; a++) nd += direct_lines[a];
+        for (a = 0; a <= MAXN; a++) nd += direct_lines[a];
         fprintf(stderr, "PATH %ld", nd);
-        for (a = 0; a < 32; a++) if (direct_lines[a]) fprintf(stderr, " %d", 1 << a);
+        for (a = 0; a <= MAXN; a++) if (direct_lines[a]) fprintf(stderr, " %d", a);
         fprintf(stderr, "\n");
     }
     printf("END ab_loops lines=%ld flagged=%ld\n", nlines, nflagged);

@@ -4,22 +4,24 @@
 # Test-only patch for the model library of the gate (applied after plain.patch, patch -p1 --fuzz=0): the real transforms
 # of the NEON build in plain C, one pair of outputs at a time, with fmaf in the places where the NEON build fuses. It is
 # written from the formulas in its first comment, not from the assembly of src/ffts_real.c, and takes its table from the
-# two tables of the generic C loops. With oracle/ref.c built with -DREF_FUSED as the kernels, the library is the C model
-# that the library under test must equal bit for bit. On data without a rounding error its loops must equal the generic
-# C ones (AB.model_exact), which ties their products, signs and indices to those.
+# two tables of the generic C loops, or, for a size that is no power of two, from the angles. With oracle/ref.c built with
+# -DREF_FUSED as the kernels, the library is the C model that the library under test must equal bit for bit. On data
+# without a rounding error its loops must equal the generic C ones (AB.model_exact), which ties their products, signs and
+# indices to those. Two lines of context, so that it applies without plain.patch too (S8.model.real_c).
 --- a/src/ffts_real.c
 +++ b/src/ffts_real.c
-@@ -310,6 +310,133 @@
- }
+@@ -364,4 +364,141 @@
  #endif
- 
+
 +#include <math.h>
 +
-+/* The rule of the NEON build's real transforms in C. x[0 ... N/2] are complex values, x[k] = b, x[N/2 - k] = c, and for
-+ * k = 0 ... N/4 - 1, with t[k] = -(i/2) * w^k (forward) or i * conj(w^k) (inverse), w = exp(-2*pi*i/N):
++/* The rule of the NEON build's real transforms in C, for any even N >= 4. x[0 ... N/2] are complex values, x[k] = b,
++ * x[N/2 - k] = c, and for every k < N/2 - k, with t[k] = -(i/2) * w^k (forward) or i * conj(w^k) (inverse),
++ * w = exp(-2*pi*i/N):
 + *   d = b - conj(c), s = b + conj(c)
-+ *   forward: y[k] = s/2 + t[k]*d    y[N/2 - k] = conj(s/2 - t[k]*d)    y[N/4] = conj(x[N/4])
-+ *   inverse: y[k] = s + t[k]*d      y[N/2 - k] = conj(s - t[k]*d)      y[N/4] = 2*conj(x[N/4])
++ *   forward: y[k] = s/2 + t[k]*d    y[N/2 - k] = conj(s/2 - t[k]*d)
++ *   inverse: y[k] = s + t[k]*d      y[N/2 - k] = conj(s - t[k]*d)
++ * If N/2 is even, the element N/4 is its own mirror: y[N/4] = conj(x[N/4]) (forward) or 2*conj(x[N/4]) (inverse).
 + * Rounding: s and d are rounded sums. In each part of t*d the product with the real part of t is rounded and the other
 + * one fused to it. s/2 is a rounded product in the real part and a fused one in the imaginary part. Every other
 + * operation is a rounded sum. N = 4 has no fused operation.
@@ -121,30 +123,36 @@
 +    ym[1] = model_sub(q, si);
 +}
 +
-+/* The table: t[k] = (-sin(a), -cos(a))/2 (forward) or (-sin(a), cos(a)) (inverse), a = 2*pi*k/N, from the tables of the
-+ * generic C loops, where A[k] has the imaginary part -cos(a)/2 or -cos(a). sin(a) is the cosine of element N/4 - k. The
-+ * table takes the place of A, B goes. */
++/* The table: t[k] = (-sin(a), -cos(a))/2 (forward) or (-sin(a), cos(a)) (inverse), a = 2*pi*k/N, for each pair. For a
++ * power of two it comes from the tables of the generic C loops, where A[k] has the imaginary part -cos(a)/2 or -cos(a);
++ * sin(a) is the cosine of element N/4 - k. For other sizes each angle goes to the function of the library that gives
++ * cos(a) and sin(a) as floats. The table takes the place of A, B goes. */
 +static void
 +model_table(ffts_plan_t *p, int sign)
 +{
 +    float *A = (float*) p->A, *t = (float*) p->buf;
-+    const size_t N = p->N;
++    const size_t N = p->N, pairs = (N/2 + 1)/2;
 +    size_t k;
 +
-+    for (k = 0; k < N/4; k++) {
-+        t[2*k + 0] = k ? A[2*(N/4 - k) + 1] : -0.0f;
-+        t[2*k + 1] = sign < 0 ? A[2*k + 1] : -A[2*k + 1];
++    for (k = 0; k < pairs; k++) {
++        if (N & (N - 1)) {
++            float z[2];
++            ffts_cexp_32f(k, N, z);
++            t[2*k + 0] = sign < 0 ? -0.5f * z[1] : -z[1];
++            t[2*k + 1] = sign < 0 ? -0.5f * z[0] : z[0];
++        } else {
++            t[2*k + 0] = k ? A[2*(N/4 - k) + 1] : -0.0f;
++            t[2*k + 1] = sign < 0 ? A[2*k + 1] : -A[2*k + 1];
++        }
 +    }
-+    memcpy(A, t, N/2 * sizeof(float));
++    memcpy(A, t, 2*pairs * sizeof(float));
 +    ffts_aligned_free(p->B);
 +    p->B = NULL;
 +}
 +
  static void
  ffts_free_1d_real(ffts_plan_t *p)
- {
-@@ -631,17 +758,14 @@
-         }
+@@ -788,12 +925,5 @@
      }
  #else
 -    for (i = 0; i < N/2; i++) {
@@ -154,20 +162,25 @@
 -        out[2*i + 1] =
 -            buf[    2*i + 1] * A[2*i + 0] + buf[    2*i + 0] * A[2*i + 1] +
 -            buf[N - 2*i + 0] * B[2*i + 1] - buf[N - 2*i + 1] * B[2*i + 0];
+-    }
 +    (void) B;
-+    for (i = 0; i < N/4; i++) {
-+        model_forward(out + 2*i, out + N - 2*i, buf + 2*i, buf + N - 2*i, A + 2*i, N);
-     }
-+    out[N/2 + 0] =  buf[N/2 + 0];
-+    out[N/2 + 1] = -buf[N/2 + 1];
  #endif
- 
+
+@@ -806,5 +936,12 @@
+ #endif
+
 -    out[N + 0] = buf[0] - buf[1];
++    /* every output, those written above too */
++    for (i = 0; i < (N/2 + 1)/2; i++) {
++        model_forward(out + 2*i, out + N - 2*i, buf + 2*i, buf + N - 2*i, A + 2*i, N);
++    }
++    if (N % 4 == 0) {
++        out[N/2 + 0] =  buf[N/2 + 0];
++        out[N/2 + 1] = -buf[N/2 + 1];
++    }
      out[N + 1] = 0.0f;
  }
- 
-@@ -889,14 +1013,12 @@
-         }
+@@ -1062,11 +1199,11 @@
      }
  #else
 -    for (i = 0; i < N/2; i++) {
@@ -178,19 +191,17 @@
 -            in[    2*i + 1] * A[2*i + 0] - in[    2*i + 0] * A[2*i + 1] -
 -            in[N - 2*i + 0] * B[2*i + 1] - in[N - 2*i + 1] * B[2*i + 0];
 +    (void) B;
-+    for (i = 0; i < N/4; i++) {
++    for (i = 0; i < (N/2 + 1)/2; i++) {
 +        model_inverse(buf + 2*i, buf + N - 2*i, in + 2*i, in + N - 2*i, A + 2*i, N);
++    }
++    if (N % 4 == 0) {
++        buf[N/2 + 0] = model_mul( 2.0f, in[N/2 + 0]);
++        buf[N/2 + 1] = model_mul(-2.0f, in[N/2 + 1]);
      }
-+    buf[N/2 + 0] = model_mul( 2.0f, in[N/2 + 0]);
-+    buf[N/2 + 1] = model_mul(-2.0f, in[N/2 + 1]);
  #endif
- 
-     p->plans[0]->transform(p->plans[0], buf, output);
-@@ -962,6 +1084,7 @@
- #else
-     ffts_generate_table_1d_real_32f(p, sign, 0);
- #endif
+@@ -1146,4 +1283,5 @@
+         goto cleanup;
+     }
 +    model_table(p, sign);
  #endif
- 
-     return p;
+

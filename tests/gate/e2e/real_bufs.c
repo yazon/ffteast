@@ -7,7 +7,10 @@
  * overlap, every other one goes through the buffer of the plan. A wrong choice, or a wrong copy,
  * shows only in some of these cases.
  *
- * N = 4, 8, ..., 2048, both signs. The input holds N or N + 2 floats, the output N + 2 or N. One line per case:
+ * N = 4, 8, ..., 2048, then the even sizes that are no power of two up to 70 and some larger ones, both signs. The loop
+ * of the library takes the outputs in (N/2 + 1)/2 pairs, first eight at a time and then what is left: with the sizes up
+ * to 70 the number of pairs has every remainder modulo 8, below and above 8, for odd and for even N/2.
+ * The input holds N or N + 2 floats, the output N + 2 or N. One line per case:
  *     <N> <sign> <case> chk=<flags>
  *   dft       out of place, against a double-precision DFT: D the relative RMS error or the largest error relative to
  *             the largest output is not below 1e-6. The output is the reference of the other cases, word for word
@@ -20,6 +23,8 @@
  *             output 0 is a zero (but for the last input), that of output N/2 is +0, bit for bit, for each of them
  * Flags: B an output word differs from the reference, I the input changed (only where the buffers are apart), G a byte
  * outside both buffers changed, D and Z the checks of dft and zero, P no plan, "-" none.
+ *
+ * usage: real_bufs [even]     even: without the powers of two, for the builds of the other targets
  *
  * The last line is "END real_bufs lines=<n> flagged=<n>"; the exit status is 0 whenever the program reaches it. An
  * access outside a buffer that reaches an inaccessible page stops it.
@@ -184,11 +189,18 @@ static void run_zero(void)
     line("zero", chk);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    size_t i;
+    /* N/2 with passes of 3 and 5 (96, 480, 960, 1000), even and not (100), odd (90, 1250, 2046), and prime (194, 254 and
+     * 502); 254 and 258 are next to the largest size whose forward transform goes straight to the output */
+    static const size_t large[] = { 90, 96, 100, 194, 254, 258, 480, 502, 960, 1000, 1250, 2046 };
+    size_t sizes[64], count = 0, c, i;
+    if (argc < 2 || strcmp(argv[1], "even")) for (i = 4; i <= MAXN; i *= 2) sizes[count++] = i;
+    for (i = 6; i <= 70; i += 2) if (i & (i - 1)) sizes[count++] = i;
+    for (i = 0; i < sizeof large / sizeof *large; i++) sizes[count++] = large[i];
     page = (size_t) sysconf(_SC_PAGESIZE);
-    for (N = 4; N <= MAXN; N *= 2) {
+    for (c = 0; c < count; c++) {
+        N = sizes[c];
         for (sign = -1; sign <= 1; sign += 2) {
             nin = sign < 0 ? N : N + 2;
             nout = sign < 0 ? N + 2 : N;

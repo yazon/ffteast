@@ -486,6 +486,30 @@ diff_sizes() {
          END { for (i = 1; i <= c; i++) if (s[w[i]]) o = o (o == "" ? "" : " ") w[i]
                print (!n || n != m || miss) ? "incomplete" : (o == "" ? "-" : o) }' "$1" "$2" 2> /dev/null || echo incomplete
 }
+# sizes_where <condition>: those of the numbers N on its input for which the condition holds, space-separated: an integer
+# expression of N, M = N/2 and P = (M + 1)/2, the number of pairs in the loop of src/ffts_real.c; "=<list>" gives the list
+sizes_where() {
+    local N M P o=""
+    if [ "${1#=}" != "$1" ]; then cat > /dev/null; echo "${1#=}"; return; fi
+    while read -r N; do
+        M=$((N / 2)); P=$(((M + 1) / 2))
+        if (($1)); then o="$o $N"; fi
+    done
+    echo "${o# }"
+}
+# real_flags <output of e2e/real_bufs.c>: "<number of flagged cases> <kind> <sizes N>": dft, zero (the case zero alone),
+# buffers or both. real_sizes <output>...: the sizes N of its lines (field 1; 2 in outputs of ab/ab_loops.c with -2)
+real_flags() {
+    awk '/ chk=[^-]/ { c = $3 == "dft" || $3 == "zero" ? $3 : "buffers"; k[c] = 1; if (!($1 in s)) o = o " " $1; s[$1] = 1; m++ }
+         END { if ("zero" in k && length(k) > 1) { delete k["zero"]; k["buffers"] = 1 }
+               c = "none"; for (o1 in k) c = o1; if (length(k) > 1) c = "both"
+               printf "%d %s%s\n", m, c, o }' "$1" 2> /dev/null
+}
+real_sizes() {
+    local f=1
+    if [ "$1" = -2 ]; then f=2; shift; fi
+    awk -v f="$f" '/ chk=/ && !($f in s) { s[$f] = 1; print $f }' "$@" 2> /dev/null || true
+}
 # nd_eval <build...>: the complex and real 2-D transforms for every relation of their buffers, e2e/nd_bufs.c. nd_flags
 # <output>: "<shapes>|<cases>|<flags>" of its flagged lines: the shapes with both signs flagged ([r]<h>x<w>:<sign> with
 # one), the kinds of case (apart: s.., after and before; inplace: i..; up; down) and the letters

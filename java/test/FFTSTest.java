@@ -149,7 +149,8 @@ public final class FFTSTest {
     }
 
     private static void realResults() {
-        int[][] shapes = {{1, 4}, {1, 8}, {1, 16}, {1, 64}, {1, 1024}, {2, 4}, {3, 8}, {5, 16}, {8, 8}, {33, 64}, {64, 64}};
+        int[][] shapes = {{1, 4}, {1, 8}, {1, 16}, {1, 64}, {1, 1024}, {2, 4}, {3, 8}, {5, 16}, {8, 8}, {33, 64}, {64, 64},
+            {1, 6}, {1, 12}, {1, 90}, {1, 100}, {1, 502}, {1, 1000}, {1, 1920}, {2, 6}, {3, 10}, {5, 12}, {9, 14}, {12, 96}, {33, 100}};
         for (int[] shape : shapes) {
             int rows = shape[0];
             int n = shape[1];
@@ -191,7 +192,7 @@ public final class FFTSTest {
             expect(IllegalArgumentException.class, "real " + n, () -> FFTS.real(-1, n));
             expect(IllegalArgumentException.class, "real " + n + "x8", () -> FFTS.real(-1, n, 8));
         }
-        for (int n : new int[] {2, 3, 6, 12, 1000}) {
+        for (int n : new int[] {2, 3, 5, 9, 1001}) {
             expect(IllegalArgumentException.class, "real " + n, () -> FFTS.real(-1, n));
             expect(IllegalArgumentException.class, "real 8x" + n, () -> FFTS.real(1, 8, n));
         }

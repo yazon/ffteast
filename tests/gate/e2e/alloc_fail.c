@@ -11,8 +11,8 @@
  * was made without a failure, and must leave no block when it is freed.
  *
  * Then it asks for sizes for which the amount of memory would wrap around, or that are larger than the library supports:
- * the constructor must return NULL and leave no block, and ask for no memory but its plan (mode "large"). For two sizes
- * just below the largest one it must ask for more, which it does not get (mode "limit").
+ * the constructor must return NULL and leave no block, and ask for no memory but its plan (mode "large"). For three
+ * sizes just below the largest one it must ask for more, which it does not get (mode "limit").
  *
  * One line per constructor, sizes, sign and mode: <constructor> <sizes> <sign> <once|on|large|limit> failures=<k> chk=<flags>
  * chk: P a plan with other results, or none without a failure, L a block left, N no allocation was seen, S a size that is
@@ -65,7 +65,8 @@ static const size_t size[][4] = {
     { C1, 2 }, { C1, 16 }, { C1, 32 }, { C1, 64 }, { C1, 1024 }, { C1, 32768 }, { C1, 3 }, { C1, 90 }, { C1, 1001 },
     { C1, 12 }, { C1, 60 }, { C1, 960 }, { C1, 3000 }, { C2, 48, 90 }, { R2, 12, 16 },      /* passes of 3 and 5 */
     { C2, 8, 8 }, { C2, 32, 64 }, { C2, 64, 32 }, { C2, 9, 15 }, { C2, 5, 32 }, { C3, 4, 8, 32 }, { C3, 8, 8, 8 },
-    { R1, 4 }, { R1, 64 }, { R1, 1024 }, { R1, 32768 }, { R2, 8, 8 }, { R2, 5, 16 }, { R2, 33, 64 }, { R2, 64, 64 }
+    { R1, 4 }, { R1, 64 }, { R1, 1024 }, { R1, 32768 }, { R2, 8, 8 }, { R2, 5, 16 }, { R2, 33, 64 }, { R2, 64, 64 },
+    { R1, 6 }, { R1, 96 }, { R1, 502 }, { R1, 1000 }, { R1, 3000 }, { R2, 9, 14 }, { R2, 48, 96 }    /* no power of two */
 };
 
 static ffts_plan_t *make(const size_t *s, int sign)
@@ -131,16 +132,17 @@ int main(void)
             }
         }
     }
-    for (c = 0; c < 15; c++) {
+    for (c = 0; c < 18; c++) {
         /* the largest size, half of the bits of a size and all of them */
         const size_t m = (size_t) 1 << (sizeof m > 4 ? 28 : 26), h = (size_t) 1 << (sizeof h * 4), all = (size_t) -1;
-        /* the last two are not too large, although Bluestein's algorithm could not do them */
-        const size_t large[15][4] = {
+        /* a real transform has the limits of the complex one of half its size. The last three are not too large, although
+         * Bluestein's algorithm could not do them */
+        const size_t large[18][4] = {
             { C1, 2 * m }, { C1, m + 1 }, { C1, m / 2 + 1 }, { C1, all / 2 + 1 }, { C1, all }, { C2, h, h }, { C2, all / 2 + 1, 2 },
             { C3, h, h, 2 }, { R1, 4 * m }, { R2, h, h }, { R2, all / 1024, 1024 }, { C1, m / 4 * 5 }, { C1, m / 2 + 4 },
-            { C1, m / 4 * 3 }, { C1, m / 16 * 15 }
+            { R1, 2 * m + 2 }, { R1, all - 1 }, { C1, m / 4 * 3 }, { C1, m / 16 * 15 }, { R1, m / 2 * 3 }
         };
-        const int limit = c >= 13;
+        const int limit = c >= 15;
         for (sign = -1; sign <= 1; sign += 2) {
             ffts_plan_t *p;
             int never;

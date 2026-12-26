@@ -9,7 +9,7 @@
  * choice, or a wrong batch, shows only in some of these cases.
  *
  * The shapes h x w (h rows of w values, ffts_init_2d(h, w, sign) or ffts_init_2d_real(h, w, sign)) lie on both sides of
- * each condition, both signs. The reference is the definition with 1-D plans of the library: every row, then every
+ * each condition, both signs; w is any size in a complex shape and even in a real one, a power of two or not. The reference is the definition with 1-D plans of the library: every row, then every
  * column, copied together, through ffts_init_1d; for the inverse real transform the columns, then the rows. It says
  * which transforms a 2-D one consists of, and a 1-D transform gives the same bits at every address, so the outputs must
  * be equal word for word. A DFT would only bound the error; the 1-D transforms themselves are tested elsewhere.
@@ -278,7 +278,7 @@ int main(int argc, char **argv)
     /* The complex path with batches needs 2^14 points if w >= h, else 2^17, and a buffer of the plan that takes its two
      * parts. The forward real one needs h * m >= 2^17, with m = w/2 + 1, and h <= 8 * m; the two parts then always fit.
      * The comments name what a shape is there for; w mod 16 is the size of the last batch of a complex transform, 0 a
-     * full one. A forward real one has batches of 8 and m = 2^k + 1, so its last batch has one column */
+     * full one. A forward real one has batches of 8, so m mod 8 is the size of its last one: 1 for a power of two w */
     static const size_t shape[][4] = {
         /* complex, through the whole buffer: small; one column too few for 2^14; a longer h below 2^17; 2^17, but the
          * two parts do not fit */
@@ -291,6 +291,11 @@ int main(int argc, char **argv)
         { 64, 64, 1, 1 }, { 255, 1024, 2, 1 }, { 1033, 256, 2, 1 },
         /* real, forward in batches: just 2^17; wide, closer to it; h mod 8 = 7; h = 8 * m */
         { 256, 1024, 0, 1 }, { 16, 16384, 1, 1 }, { 511, 512, 1, 1 }, { 1032, 256, 2, 1 },
+        /* real, w no power of two, through the whole buffer: small, w/2 = 3, 5 and 18; less than 2^17 */
+        { 5, 6, 1, 1 }, { 12, 10, 1, 1 }, { 9, 36, 0, 1 }, { 240, 1000, 2, 1 },
+        /* the same, forward in batches: 5 columns in the last one, h mod 8 = 4; then 1, 2, 3, 4, 6, 7 and 8 */
+        { 300, 1000, 1, 1 }, { 288, 960, 2, 1 }, { 300, 962, 2, 1 }, { 288, 964, 2, 1 }, { 300, 966, 2, 1 }, { 288, 1002, 2, 1 },
+        { 288, 1004, 2, 1 }, { 288, 1006, 2, 1 },
         /* 1-D: 12, 20, 24, 40, 60, 100, 180, 480; 1000, 2160, 3072, 15360 */
         { 3, 4, 0, 2 }, { 5, 4, 0, 2 }, { 3, 8, 0, 2 }, { 5, 8, 0, 2 }, { 15, 4, 0, 2 }, { 25, 4, 0, 2 }, { 45, 4, 0, 2 },
         { 15, 32, 0, 2 }, { 125, 8, 1, 2 }, { 135, 16, 1, 2 }, { 3, 1024, 1, 2 }, { 15, 1024, 1, 2 }
