@@ -100,7 +100,7 @@ destroy(struct plan *p)
 }
 
 /* Bluestein's algorithm needs a transform of up to four times the size, so that a size which uses it can be half as large.
- * The others are 2^a and 2^a * 3^b * 5^c with a >= 2 (ffts_mixed_supports of src/ffts_mixed.c). */
+ * The others are 2^a * 3^b * 5^c (ffts_mixed_supports of src/ffts_mixed.c). */
 static int
 too_large(jlong n)
 {
@@ -108,7 +108,7 @@ too_large(jlong n)
         return 0;
     }
 
-    if (n > MAX_SIZE || n % 4) {
+    if (n > MAX_SIZE) {
         return 1;
     }
 
