@@ -46,8 +46,9 @@ import java.nio.FloatBuffer;
  * the complex side; {@link #inputLength()} and {@link #outputLength()} give the lengths of a plan in floats. No transform
  * is normalised: a forward and a backward one give the input times the product of the sizes.
  *
- * <p>The largest complex size of one dimension is 2^28, and 2^27 if it is not a power of two; in a 32-bit process it is 2^26
- * and 2^25. The last size of a real transform can be twice as large.
+ * <p>A complex size of one dimension can be as large as 2^28 if it is 2^a, or 2^a * 3^b * 5^c with a of at least 2, and as
+ * large as 2^27 if it is not; in a 32-bit process the limits are 2^26 and 2^25. The last size of a real transform can be
+ * twice as large.
  *
  * <p>A plan holds memory outside the Java heap until {@link #close()} or {@link #free()}; the garbage collector does not
  * release it.

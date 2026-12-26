@@ -121,7 +121,7 @@ check_expect() {
 # moved to tools/upstream/. Everything else (in particular src/macros-sse.h, src/macros-neon.h, src/patterns.h,
 # include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
 ALLOWED_MODIFY="src/ffts.c src/ffts_chirp_z.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_nd.c src/ffts_real.c src/ffts_real_nd.c src/macros.h src/neon.h src/ffts_trig.c tests/test.c"
-ALLOWED_ADD="src/ffts_asm_offsets.h src/macros-generic.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
+ALLOWED_ADD="src/ffts_asm_offsets.h src/ffts_mixed.c src/ffts_mixed.h src/macros-generic.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
 ALLOWED_DELETE="src/Makefile.am src/Makefile.in src/codegen.c src/codegen.h src/codegen_arm.h src/codegen_sse.h src/sequitur.h src/vfp.h src/vfp.s src/macros-alpha.h src/macros-altivec.h src/neon.s src/neon_static.s"
 allowed_diff() {
     awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" -v de="$ALLOWED_DELETE" '
@@ -476,6 +476,16 @@ c2d_eval() { lines_eval c2d c2d_dft "$@"; }
 alloc_eval() { lines_eval alloc alloc_fail "$@"; }
 # bufs_eval <build...>: the real 1-D transforms for every relation of their buffers, e2e/real_bufs.c
 bufs_eval() { lines_eval bufs real_bufs "$@"; }
+# diff_sizes <reference> <output> <kind>: the shapes of that kind with a run whose hash, counts or flags differ in two
+# outputs of e2e/ffts_hash.c, in the order of the first, space-separated; "-" for none, "incomplete" if a run is missing
+diff_sizes() {
+    awk -v kd="$3" '$1 != kd || NF < 8 { next }
+         { k = $2 " " $3 " " $4; v = $5 " " $6 " " $7 " " $8 }
+         NR == FNR { r[k] = v; n++; if (!($2 in s)) { s[$2] = 0; w[++c] = $2 } next }
+         { m++; if (!(k in r)) miss = 1; else if (r[k] != v) s[$2] = 1 }
+         END { for (i = 1; i <= c; i++) if (s[w[i]]) o = o (o == "" ? "" : " ") w[i]
+               print (!n || n != m || miss) ? "incomplete" : (o == "" ? "-" : o) }' "$1" "$2" 2> /dev/null || echo incomplete
+}
 # nd_eval <build...>: the complex and real 2-D transforms for every relation of their buffers, e2e/nd_bufs.c. nd_flags
 # <output>: "<shapes>|<cases>|<flags>" of its flagged lines: the shapes with both signs flagged ([r]<h>x<w>:<sign> with
 # one), the kinds of case (apart: s.., after and before; inplace: i..; up; down) and the letters

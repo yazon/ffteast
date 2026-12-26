@@ -40,6 +40,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "ffts_internal.h"
 #include "ffts_chirp_z.h"
+#include "ffts_mixed.h"
 #include "ffts_static.h"
 #include "ffts_trig.h"
 #include "macros.h"
@@ -333,10 +334,15 @@ ffts_init_1d(size_t N, int sign)
         return NULL;
     }
 
-    /* a size that is not a power of two needs a transform of up to four times its size, which this limits too */
+    /* ffts_chirp_z_init needs a transform of up to four times the size, which this limits too */
     if (N > FFTS_MAX_N) {
         LOG("FFT size is too large");
         return NULL;
+    }
+
+    /* 2^a * 3^b * 5^c with a >= 2 */
+    if (ffts_mixed_supports(N)) {
+        return ffts_mixed_init(N, sign);
     }
 
     /* check if size is not a power of two */

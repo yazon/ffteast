@@ -502,6 +502,8 @@ set(FFTS_SOURCES
   src/ffts_chirp_z.c
   src/ffts_chirp_z.h
   src/ffts_internal.h
+  src/ffts_mixed.c
+  src/ffts_mixed.h
   src/ffts_nd.c
   src/ffts_nd.h
   src/ffts_real.h

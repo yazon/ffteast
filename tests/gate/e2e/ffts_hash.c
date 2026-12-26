@@ -20,7 +20,8 @@
  *
  * Kinds (one line per run; 7 patterns x 2 signs per shape unless noted):
  *     c1d        complex 1-D, N = 2^5 ... 2^20           c1d_small  complex 1-D, N = 2, 4, 8, 16
- *     bluestein  complex 1-D, 20 sizes 3 ... 10007        c2d        complex 2-D, 14 shapes
+ *     bluestein  complex 1-D, 20 sizes 3 ... 10007 that are not of the form 2^a * 3^b * 5^c with a >= 2
+ *     c2d        complex 2-D, 14 shapes; the sizes that are not a power of two are those of Bluestein's algorithm too
  *     c3d        complex 3-D, 4 shapes                    r1d        real 1-D, N = 2^3 ... 2^20
  *     r2d        real 2-D, 6 shapes (faults in b22d839 on x86 and on ARM32: not run there)
  *     c1d_ip     complex 1-D in place, N = 2^5 ... 2^12, patterns 0-2 only (unsupported upstream: wrong results)
@@ -28,18 +29,24 @@
  *                in place (ffts_execute(p, buf, buf)) with the shapes, patterns and inputs of c1d_small, bluestein,
  *                r1d and c2d: the input of each run is seeded from the out-of-place kind's name, so a correct
  *                in-place transform prints the out-of-place hash. The real buffer holds max(in, out) floats.
+ *     mixed      complex 1-D, 28 sizes 12 ... 26244 of the form 2^a * 3^b * 5^c, a >= 2, b + c >= 1
+ *     mixed_2d   complex 2-D, 6 shapes with such sizes
+ *     mixed_ip, mixed_2d_ip   the same in place
+ *                (b22d839 takes Bluestein's algorithm for these sizes, so the gate links the references with
+ *                scaffold/mixed_model.c)
  *
  * Options (before the kinds; default: every kind):
  *     -e         error mode: for pattern 0 of every out-of-place run, the error against a double-precision DFT
- *                computed here (radix-2 FFT for powers of two, direct O(N^2) DFT otherwise, skipped above 5000
- *                points per non-pow2 axis, and for the inverse real 2-D transform), appended to the line as
+ *                computed here (radix-2 FFT for powers of two, direct O(N^2) DFT otherwise; above 5000 points per
+ *                non-pow2 axis the factors 3 and 5 are split off first, and an axis without them is skipped, as is
+ *                the inverse real 2-D transform), appended to the line as
  *                    err=<relRMS> max=<max|err|/peak> f=<formula ratio or -> r=<relative ratio>
  *                relRMS = ||y - Y||_2 / ||Y||_2; max|err|/peak = max_k |y_k - Y_k| / max_k |Y_k| with the complex
  *                modulus for complex outputs and the absolute value for real outputs.
- *                Numeric error bound: complex transforms whose every dimension is a power of two (1-D, 2-D, 3-D;
- *                N = the product of the dimensions) are gated by the formula
+ *                Numeric error bound: complex transforms whose every dimension is a power of two or a size of the
+ *                kind mixed (1-D, 2-D, 3-D; N = the product of the dimensions) are gated by the formula
  *                    f = (relRMS / 2^-24) / (1.0 + 0.15 * log2 N) <= 1;
- *                all other runs with a reference (Bluestein, real 1-D and 2-D, N-D with a non-pow2 dimension) by
+ *                all other runs with a reference (Bluestein, also in one dimension only, real 1-D and 2-D) by
  *                both relative metrics, r = max(relRMS, max|err|/peak) / 1e-6 <= 1. A run over its bound is marked
  *                ERR-FAIL and counts as a defect. c1d_ip is reported only ("(in-place, info)"); the other in-place
  *                kinds are not measured (they are gated by hash equality with their out-of-place kind).
@@ -176,6 +183,15 @@ static int fp_put(uint64_t v) { (void) v; return -1; }
 
 /* ---------------- double-precision reference (independent of FFTS) ---------------- */
 static int is_pow2(size_t n) { return n && !(n & (n - 1)); }
+/* a power of two or 2^a * 3^b * 5^c with a >= 2: a size without Bluestein's algorithm */
+static int is_direct(size_t n)
+{
+    if (is_pow2(n)) return 1;
+    if (!n || n % 4) return 0;
+    while (n % 3 == 0) n /= 3;
+    while (n % 5 == 0) n /= 5;
+    return is_pow2(n);
+}
 /* in-place complex transform of x[0..n) with stride 1, sign s, unnormalised */
 static int dft1(double *x, size_t n, int s)
 {
@@ -200,7 +216,27 @@ static int dft1(double *x, size_t n, int s)
         }
         return 0;
     }
-    if (n > 5000) return -1;
+    if (n > 5000) {                                /* X[k] = sum over r < q of w^(r*k) * Y[r][k mod m], n = q * m */
+        const size_t q = n % 3 == 0 ? 3 : 5;
+        double *y;
+        if (n % q) return -1;
+        m = n / q;
+        y = malloc(2 * n * sizeof(double));
+        for (j = 0; j < q; j++) {
+            for (k = 0; k < m; k++) { y[2*(j*m+k)] = x[2*(j+q*k)]; y[2*(j*m+k)+1] = x[2*(j+q*k)+1]; }
+            if (dft1(y + 2*j*m, m, s)) { free(y); return -1; }
+        }
+        for (k = 0; k < n; k++) {
+            double re = 0, im = 0;
+            for (j = 0; j < q; j++) {
+                const double a = s * 2.0 * M_PI * (double) (j * k % n) / (double) n, *v = y + 2 * (j*m + k % m);
+                re += v[0] * cos(a) - v[1] * sin(a); im += v[0] * sin(a) + v[1] * cos(a);
+            }
+            x[2*k] = re; x[2*k+1] = im;
+        }
+        free(y);
+        return 0;
+    }
     {
         double *y = calloc(2 * n, sizeof(double)), *c = malloc(n * sizeof(double)), *sn = malloc(n * sizeof(double));
         for (k = 0; k < n; k++) { double a = s * 2.0 * M_PI * (double) k / (double) n; c[k] = cos(a); sn[k] = sin(a); }
@@ -258,11 +294,15 @@ static void err_add(struct errsum *s, int per_word, double yr, double yi, double
 }
 
 /* ---------------- one run ---------------- */
-#define NKINDS 12
+#define NKINDS 16
 static const char *kinds[NKINDS] = { "c1d", "c1d_small", "bluestein", "c2d", "c3d", "r1d", "r2d", "c1d_ip",
-                                     "c1d_small_ip", "bluestein_ip", "r1d_ip", "c2d_ip" };
-/* the out-of-place kind whose shapes, inputs and semantics an in-place kind repeats (itself for kinds 0-7) */
-static const int base_kind[NKINDS] = { 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 5, 3 };
+                                     "c1d_small_ip", "bluestein_ip", "r1d_ip", "c2d_ip",
+                                     "mixed", "mixed_2d", "mixed_ip", "mixed_2d_ip" };
+/* the out-of-place kind whose shapes, inputs and semantics an in-place kind repeats (itself for the others) */
+static const int base_kind[NKINDS] = { 0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 5, 3, 12, 13, 12, 13 };
+static const int in_place[NKINDS] = { 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1 };
+/* the kinds that the error mode measures: those out of place, and c1d_ip for information */
+static int measured(int kx) { return !in_place[kx] || base_kind[kx] == kx; }
 static int errmode = 0, special = 0, canon = 0, nfail = 0;
 static size_t offset = 0, max_points = 0;
 static long nruns = 0;
@@ -290,9 +330,9 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
 {
     const char *kind = kinds[kx];
     int bk = base_kind[kx];
-    int real = (bk == 5 || bk == 6), inplace = (kx >= 7);
+    int real = (bk == 5 || bk == 6), inplace = in_place[kx];
     /* c1d_ip keeps its own seed (its hashes predate the other in-place kinds); those repeat their base kind's input */
-    const char *seed_name = kx >= 8 ? kinds[bk] : kind;
+    const char *seed_name = kinds[bk];
     size_t total = 1, half_last, nin, nout, i, d, gstart, lead = GUARD_FLOATS + offset / 4;
     char shape[64], patname[8]; int sl = 0;
     static ffts_plan_t *p;                     /* the plan of the last run, used again for the same shape and sign */
@@ -360,13 +400,13 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
     printf("%s %s %+d %s %016llx nz=%zu nan=%zu chk=%s", kind, shape, sign, patname, (unsigned long long) h, nz, nn, chk);
     if (chk[0] != '-') nfail++;
 
-    if (errmode && !special && pat == 0 && kx <= 7) {
+    if (errmode && !special && pat == 0 && measured(kx)) {
         /* double reference on the same input */
         size_t ctot = total;
         double *x = calloc(2 * ctot, sizeof(double));
-        int ok = 0, pow2 = !real;
+        int ok = 0, formula = !real;
         struct errsum es = { 0, 0, 0, 0 };
-        for (d = 0; d < (size_t) rank; d++) pow2 = pow2 && is_pow2(Ns[d]);
+        for (d = 0; d < (size_t) rank; d++) formula = formula && is_direct(Ns[d]);
         if (!real) {
             for (i = 0; i < 2 * ctot; i++) x[i] = in_copy[i];
             ok = dftnd(x, rank, Ns, sign) == 0;
@@ -387,13 +427,13 @@ static void run(int kx, int rank, size_t *Ns, int sign, int pat)
         if (ok && es.den > 0) {
             double rel = sqrt(es.num / es.den), mx = sqrt(es.emax2 / es.pmax2);
             double r = (mx > rel || mx != mx ? mx : rel) / REL_BOUND, f = -1.0, gate;
-            if (pow2) f = rel / EPS24 / (1.0 + 0.15 * log2((double) total));
-            gate = pow2 ? f : r;
+            if (formula) f = rel / EPS24 / (1.0 + 0.15 * log2((double) total));
+            gate = formula ? f : r;
             worst(&worst_err[kx], rel); worst(&worst_max[kx], mx); worst(&worst_r[kx], r);
-            if (pow2) worst(&worst_f[kx], f);
+            if (formula) worst(&worst_f[kx], f);
             int bad = !(gate <= 1.0);             /* a NaN error counts as a failure */
             printf(" err=%.3e max=%.3e", rel, mx);
-            if (pow2) printf(" f=%.3f", f); else printf(" f=-");
+            if (formula) printf(" f=%.3f", f); else printf(" f=-");
             printf(" r=%.3f", r);
             if (bad) printf(inplace ? " (in-place, info)" : " ERR-FAIL");
             if (bad && !inplace) nfail++;
@@ -418,7 +458,8 @@ static int want(int argc, char **argv, int first, const char *k)
 static int usage(void)
 {
     fprintf(stderr, "usage: ffts_hash [-e] [-o <bytes>] [-f 0|fzdn|rm] [-m <points>] [-z] [-s] [kind ...]\n"
-                    "kinds: c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip c1d_small_ip bluestein_ip r1d_ip c2d_ip\n");
+                    "kinds: c1d c1d_small bluestein c2d c3d r1d r2d c1d_ip c1d_small_ip bluestein_ip r1d_ip c2d_ip\n"
+                    "       mixed mixed_2d mixed_ip mixed_2d_ip\n");
     return 2;
 }
 
@@ -426,9 +467,17 @@ int main(int argc, char **argv)
 {
     int a = 1, s, pat, i, k;
     size_t Ns[3];
-    static const size_t bs[] = { 3, 5, 6, 7, 11, 12, 24, 31, 48, 100, 127, 129, 243, 500, 1000, 1023, 1025, 3000, 4097, 10007 };
+    /* primes, 3^b, and close to the kind mixed: 2 * 3^b * 5^c, and multiples of 4 with another factor */
+    static const size_t bs[] = { 3, 5, 6, 7, 11, 14, 28, 31, 50, 90, 127, 129, 243, 486, 750, 1023, 1025, 3750, 4097, 10007 };
     static const size_t d2[][2] = { {8,8}, {8,32}, {32,8}, {16,64}, {64,16}, {64,64}, {128,32}, {32,256}, {256,256},
-                                    {512,64}, {16,1024}, {24,16}, {16,40}, {40,24} };
+                                    {512,64}, {16,1024}, {56,16}, {16,56}, {88,56} };
+    /* one factor 3 or 5 after 4, 8, 16, 32 points and more; 5 then 3; a factor more than once; both sides of 2048 points,
+     * the length up to which src/ffts_mixed.c does its passes part by part: all passes in parts (1920, 1536), the last
+     * one not (2160, 3000, 15360), none (3072, 5120 after the transforms of 1024) */
+    static const size_t mx[] = { 12, 20, 24, 36, 40, 48, 60, 80, 96, 100, 120, 160, 180, 240, 300, 480, 500, 900, 960, 1000,
+                                 1536, 1920, 2160, 3000, 3072, 5120, 15360, 26244 };
+    /* the last two shapes: more than 2^14 values, and a size of Bluestein's algorithm */
+    static const size_t m2[][2] = { {24,16}, {16,40}, {40,24}, {96,48}, {160,192}, {24,56} };
     static const size_t d3[][3] = { {8,8,8}, {8,16,32}, {32,16,8}, {16,16,64} };
     static const size_t r2[][2] = { {8,8}, {16,32}, {32,16}, {64,64}, {8,256}, {256,64} };
     for (; a < argc && argv[a][0] == '-'; a++) {
@@ -471,13 +520,15 @@ int main(int argc, char **argv)
             case 5: for (i = 3; i <= 20; i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = (size_t) 1 << i; run(k, 1, Ns, s, pat); } break;
             case 6: for (i = 0; i < 6; i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = r2[i][0]; Ns[1] = r2[i][1]; run(k, 2, Ns, s, pat); } break;
             case 7: for (i = 5; i <= 12; i++) for (pat = 0; pat < 3; pat++) { Ns[0] = (size_t) 1 << i; run(k, 1, Ns, s, pat); } break;
+            case 12: for (i = 0; i < (int) (sizeof mx / sizeof mx[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = mx[i]; run(k, 1, Ns, s, pat); } break;
+            case 13: for (i = 0; i < (int) (sizeof m2 / sizeof m2[0]); i++) for (pat = 0; pat < NPAT; pat++) { Ns[0] = m2[i][0]; Ns[1] = m2[i][1]; run(k, 2, Ns, s, pat); } break;
             }
         }
     }
     if (errmode) {
         printf("ERRSUMMARY");
-        for (k = 0; k <= 7; k++)
-            if (want(argc, argv, a, kinds[k])) {
+        for (k = 0; k < NKINDS; k++)
+            if (measured(k) && want(argc, argv, a, kinds[k])) {
                 printf(" %s=%.3e/%.3e/", kinds[k], worst_err[k], worst_max[k]);
                 if (worst_f[k] > 0) printf("%.3f", worst_f[k]); else printf("-");
                 printf("/%.3f", worst_r[k]);

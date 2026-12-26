@@ -17,8 +17,9 @@ usage:
       exit 0 only if n > 0 and m = 0.
   cmp_hash.py --bound FILE KIND [KIND ...]
       The numeric error bound of the harness's error mode (-e) on the runs of the kinds that have an error value:
-      complex runs whose every dimension is a power of two are gated by f = (relRMS / 2^-24) / (1.0 + 0.15 log2 N),
-      all others by r = max(relRMS, max|err|/peak) / 1e-6. The value f is recomputed here from relRMS and the shape
+      complex runs whose every dimension is a power of two or 2^a * 3^b * 5^c with a >= 2 (a size without Bluestein's
+      algorithm) are gated by f = (relRMS / 2^-24) / (1.0 + 0.15 log2 N), all others by
+      r = max(relRMS, max|err|/peak) / 1e-6. The value f is recomputed here from relRMS and the shape
       and must agree with the harness's (to the printed precision), and the harness's ERR-FAIL marker must agree with
       the verdict. Prints "checked=<n> over=<m> inconsistent=<k>; worst: <kind>=<f or r> ...";
       exit 0 only if n > 0, m = 0 and k = 0.
@@ -28,7 +29,17 @@ import math
 import sys
 
 EPS24 = 2.0 ** -24
-NONPOW2_KINDS = {'bluestein', 'r1d', 'r2d'}      # gated by the relative metrics whatever the shape
+RELATIVE_KINDS = {'bluestein', 'r1d', 'r2d'}     # gated by the relative metrics whatever the shape
+
+
+def is_direct(n):
+    """whether n is a power of two or 2^a * 3^b * 5^c with a >= 2"""
+    if n & (n - 1) and n % 4:
+        return False
+    for q in (3, 5):
+        while n % q == 0:
+            n //= q
+    return n & (n - 1) == 0
 
 
 def points(shape):
@@ -131,16 +142,16 @@ def bound(args):
                 continue
             checked += 1
             rel, fv, rv = float(err), field(rest, 'f'), field(rest, 'r')
-            pow2 = kind not in NONPOW2_KINDS and all(int(d) & (int(d) - 1) == 0 for d in shape.split('x'))
+            formula = kind not in RELATIVE_KINDS and all(is_direct(int(d)) for d in shape.split('x'))
             ok_fields = fv is not None and rv is not None
-            if pow2 and ok_fields and fv != '-':
+            if formula and ok_fields and fv != '-':
                 n = points(shape)
                 f_re = rel / EPS24 / (1.0 + 0.15 * math.log2(n))
                 fh = float(fv)
                 if not abs(f_re - fh) <= 5e-4 + 1e-3 * fh:      # f printed to 3 decimals, relRMS to 4 digits
                     inconsistent += 1
                 value, tag = fh, 'f'
-            elif not pow2 and ok_fields and fv == '-':
+            elif not formula and ok_fields and fv == '-':
                 value, tag = float(rv), 'r'
             else:
                 inconsistent += 1

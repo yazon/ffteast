@@ -235,8 +235,8 @@ void ffts_aligned_free(void *p)
 #endif
 }
 
-/* The largest size of one dimension that is a power of two. The tables take 24 bytes per point: within this size no
- * computation of an amount of memory wraps around. */
+/* The largest size of one dimension, and twice the largest one of ffts_chirp_z_init. The tables take 24 bytes per point:
+ * within this size no computation of an amount of memory wraps around. */
 #define FFTS_MAX_N ((size_t) 1 << (sizeof(size_t) > 4 ? 28 : 26))
 
 /* the largest product of the sizes of a multi-dimensional transform, for the same reason: its buffers take 20 bytes per

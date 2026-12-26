@@ -39,9 +39,9 @@ S1.final_state_eo 2   committed e and o sources EQUIVALENT by check_eo.py (final
 S1.text         3     objects of the committed kernels (e, o, x; assembled without branch protection) whose .text has its pinned size and sha256 (5720, 5760, 1716 bytes)
 S1.upstream     2     files of tools/upstream (neon_static.s, neon.s), the generators' sources, equal byte for byte to b22d839's under src/
 S1.a32_source   1     src/neon32_static.S equal byte for byte to what tools/neon32/derive.py writes from these two
-S2.fused        18    objects without a fused multiply-add: libffts.a (8) and libffts.so (1) of the generic C builds (-DENABLE_NEON=OFF), glibc and NDK API 37
-S2.fpcr         18    the same objects without an FPCR/FPSR access
-S2.x18          9     NDK API 37 objects of the generic C build (libffts.a 8, libffts.so 1) without an x18 use
+S2.fused        20    objects without a fused multiply-add: libffts.a (9) and libffts.so (1) of the generic C builds (-DENABLE_NEON=OFF), glibc and NDK API 37
+S2.fpcr         20    the same objects without an FPCR/FPSR access
+S2.x18          10    NDK API 37 objects of the generic C build (libffts.a 9, libffts.so 1) without an x18 use
 S2.warn_gcc     4     distinct GCC warnings of the generic C build, all in the pinned set (the four unused double-precision tables)
 S2.warn_ndk     4     distinct clang warnings of the NDK API 37 generic C build, all in the pinned set (the four unused double-precision tables)
 S2.dynsym       2     shared libraries of the generic C builds (glibc, NDK API 37) that export exactly the 8 API functions
@@ -53,17 +53,17 @@ S2.kern_x       2     x objects (without and with -mbranch-protection=standard) 
 S2.kern_scan    6     kernel objects without an FPCR/FPSR access or an x18 use, with 56 fused multiply-adds in the x objects and none in the e and o objects
 S2.kern_armv80  3     kernel sources that select only .arch armv8-a and assemble with -march=armv8-a
 S2.plain.kern   3     plain x objects scanned by static_check_x48.py --form plain (without and with branch protection, the one CMake built)
-S2.plain.fused  14   objects without a fused multiply-add and an FPCR/FPSR access: the plain x kernels and libffts.a and libffts.so of the plain library
+S2.plain.fused  15    objects without a fused multiply-add and an FPCR/FPSR access: the plain x kernels and libffts.a and libffts.so of the plain library
 S2.plain.armv80 1     the plain source selects .arch armv8-a and assembles for it
-S2.model.fused  2     objects of the C model's libffts.a with fused multiply-adds: ref.c (the x kernels) and ffts_real.c (the real loops, one operation), no other
+S2.model.fused  3     objects of the C model's libffts.a with fused multiply-adds: ref.c (the x kernels), ffts_real.c (the real loops, one operation) and ffts_mixed.c (scaffold/mixed_model.c, one operation), no other
 S2.model.real_c 2     libraries whose real loops are C (the model: one scalar fused operation in ffts_real.c.o; plain: none) and whose preprocessed source does not contain the AdvSIMD loop
 S2.inline_asm   7     asm statements of the library under test (ffts_real.c 6, ffts_transpose.c 1) whose written registers are all clobbers and none of v8-v15, x18 or sp, with "memory" and read-write operands
 S2.neon_default 2     default AArch64 configures (glibc, NDK API 37) that build the NEON library of the committed kernels: no -DENABLE_NEON given, ENABLE_NEON ON, HAVE_NEON, the default FFTS_A64_NEON_SOURCES (no override), kernel objects compiled from src/
 S2.neon_nm      20    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the committed kernels (glibc, NDK API 37; 10 each), no ref.c or scaffold symbol
 S2.neon_kern    6     kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 37 clang; e, o, x) clean by the kernel scans
 S2.neon_text    6     the same kernel objects whose .text has the pinned size and sha256 of S1
-S2.neon_scan    24    objects of libffts.a and libffts.so of the NEON builds (glibc 12, NDK API 37 12) without FPCR/FPSR access and (NDK) x18 use, with 104 fused multiply-adds per file
-S2.neon_fused   320   fused operations of the NEON builds (glibc, NDK API 37; libffts.a and libffts.so, 80 each): 56 in the x object, in their exact number per function, 24 in that of ffts_real.c, none in any other
+S2.neon_scan    26    objects of libffts.a and libffts.so of the NEON builds (glibc 13, NDK API 37 13) without FPCR/FPSR access and (NDK) x18 use, with 200 fused multiply-adds per file
+S2.neon_fused   800   fused operations of the NEON builds (glibc, NDK API 37; libffts.a and libffts.so, 200 each): 56 in the x object, in their exact number per function, 24 in that of ffts_real.c, 120 in that of ffts_mixed.c, none in any other
 S2.neon_warn    14    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK API 37 clang 9)
 S2.neon_dynsym  2     shared libraries of the NEON builds (glibc, NDK API 37) that export exactly the 8 API functions, no kernel
 S2.neon_stack   4     libffts.so and ffts_test of the NEON builds with a non-executable stack (GNU_STACK RW)
@@ -99,48 +99,51 @@ S4.plain.off16      5248  the same at base offset 16 B
 S4.plain.off4       5248  the same at base offset 4 B
 S6.build        2     libffts.a and libffts.so of the generic C build (-DENABLE_NEON=OFF)
 S6.configure    4     AArch64 configure with -DENABLE_NEON=OFF: generic C (ENABLE_NEON OFF, no HAVE_NEON, no NEON object), no CMake warning, -ffp-contract=off
-S6.runs         1196  runs of the eight out-of-place kinds on the generic C build, all checks clean
-S6.a32          812   complex runs of the generic C build equal to a32 (c1d 224, c1d_small 56, bluestein 280, c2d 196, c3d 56)
+S6.runs         1672  runs of every kind out of place and of c1d_ip on the generic C build, all checks clean
+S6.a32          1288  complex runs of the generic C build equal to a32 (c1d 224, c1d_small 56, bluestein 280, mixed 392, c2d 196, mixed_2d 84, c3d 56)
 S6.a32n         252   real 1-D runs of the generic C build equal to a32n
 S6.e3           336   real 1-D and 2-D runs of the generic C build equal to e3 (252 + 84)
-S6.shared       1812  runs of the generic C build's shared-library harness, byte-identical to its static one
-S6.bound        156   pattern-0 out-of-place runs of the generic C build with a reference within the numeric error bound (40 complex pow2 1-D, 22 pow2 2-D, 8 pow2 3-D on the formula; 86 on the relative metrics)
+S6.shared       2764  runs of the generic C build's shared-library harness, byte-identical to its static one
+S6.bound        224   pattern-0 out-of-place runs of the generic C build with a reference within the numeric error bound (40 complex pow2 1-D, 56 mixed, 22 pow2 2-D, 10 mixed_2d, 8 pow2 3-D on the formula; 88 on the relative metrics)
 S6.ip_c1d_small 56    in-place runs of the generic C build equal to out of place, complex 1-D N <= 16
 S6.ip_bluestein 280   in-place runs of the generic C build equal to out of place, Bluestein
+S6.ip_mixed     392   in-place runs of the generic C build equal to out of place, the sizes 2^a * 3^b * 5^c
 S6.ip_r1d       252   in-place runs of the generic C build equal to out of place, real 1-D
 S6.ip_c2d       196   in-place runs of the generic C build equal to out of place, complex 2-D
-S6.ip_a32       784   in-place runs equal to out of place on the reference a32
-S6.ip_e3        784   in-place runs equal to out of place on the reference e3
+S6.ip_mixed_2d  84    in-place runs of the generic C build equal to out of place, complex 2-D with the sizes 2^a * 3^b * 5^c
+S6.ip_a32       1260  in-place runs equal to out of place on the reference a32
+S6.ip_e3        1260  in-place runs equal to out of place on the reference e3
 S6.kern.build   2     libffts.a and libffts.so of the library under test: the default configure, the NEON build of the committed kernels (the default FFTS_A64_NEON_SOURCES)
 S6.kern.configure 3   kernel objects of the default list in its libffts.a (no ARM32 assembly, HAVE_NEON and -ffp-contract=off, no CMake warning)
-S6.kern.runs    1196  runs of the eight out-of-place kinds on the library under test, all checks clean
-S6.kern.model   1932  runs of the library under test equal to its C model, every kind but the unsupported in-place pow2 N >= 32
-S6.kern.shared  1812  runs of the library under test's shared-library harness, byte-identical to its static one
-S6.kern.bound   156   pattern-0 out-of-place runs of the library under test within the numeric error bound
-S6.kern.ip      784   in-place runs of the library under test equal to out of place (the four kinds)
+S6.kern.runs    1672  runs of every kind out of place and of c1d_ip on the library under test, all checks clean
+S6.kern.model   2884  runs of the library under test equal to its C model, every kind but the unsupported in-place pow2 N >= 32
+S6.kern.shared  2764  runs of the library under test's shared-library harness, byte-identical to its static one
+S6.kern.bound   224   pattern-0 out-of-place runs of the library under test within the numeric error bound
+S6.kern.ip      1260  in-place runs of the library under test equal to out of place (the six kinds)
 S6.kern.bufs    390   cases of e2e/real_bufs.c on the library under test: real 1-D, N = 4...2048, equal to a DFT and the same words for buffers apart (four offsets, next to inaccessible pages), in place and overlapping in part, the zero imaginary parts
-S6.kern.nd_bufs 270   cases of e2e/nd_bufs.c on the library under test: complex 2-D (190) and real 2-D (80), eleven and seven shapes on both sides of the limits of the batches of columns, equal to 1-D transforms of every row and column for buffers apart, in place, touching and overlapping in part
-S6.kern.differs 905 out-of-place runs of the library under test (of 1092) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
+S6.kern.nd_bufs 582   cases of e2e/nd_bufs.c on the library under test: complex 2-D (190) and real 2-D (80), eleven and seven shapes on both sides of the limits of the batches of columns, equal to 1-D transforms of every row and column, and twelve complex 1-D sizes 2^a * 3^b * 5^c (312), for buffers apart, in place, touching and overlapping in part
+S6.mixed_bufs   312   the 1-D cases of e2e/nd_bufs.c on the generic C build
+S6.kern.differs 1292 out-of-place runs of the library under test (of 1568) that differ from the plain library (c1d 186, bluestein 222, mixed 316, c2d 157, mixed_2d 72, c3d 33, r1d 229, r2d 77); complex 1-D N <= 16, which has no fused operation, does not
 S6.kern.symmetry 4109520 comparisons of e2e/symmetry.c on the library under test, the six identities that the fused form keeps, none violated
-S6.plain.patch  1     patches/plain.patch (the generic C real loops) applies to the work tree with --fuzz=0
+S6.plain.patch  1     patches/plain.patch (the generic C real loops, the passes of 3 and 5 without fused operations) applies to the work tree with --fuzz=0
 S6.plain.build  2     libffts.a and libffts.so of the plain library: the committed e and o kernels, the generated plain x source and the generic C real loops
 S6.plain.configure 3  kernel objects in its libffts.a (no ARM32 assembly, HAVE_NEON and -ffp-contract=off, no CMake warning)
-S6.plain.runs   1196  runs of the eight out-of-place kinds on the plain library, all checks clean
-S6.plain.a32    812   complex runs of the plain library equal to a32
+S6.plain.runs   1672  runs of every kind out of place and of c1d_ip on the plain library, all checks clean
+S6.plain.a32    1288  complex runs of the plain library equal to a32
 S6.plain.a32n   252   real 1-D runs of the plain library equal to a32n
 S6.plain.e3     336   real 1-D and 2-D runs of the plain library equal to e3
-S6.plain.shared 1812  runs of the plain library's shared-library harness, byte-identical to its static one
-S6.plain.bound  156   pattern-0 out-of-place runs of the plain library within the numeric error bound
-S6.plain.ip     784   in-place runs of the plain library equal to out of place (the four kinds)
+S6.plain.shared 2764  runs of the plain library's shared-library harness, byte-identical to its static one
+S6.plain.bound  224   pattern-0 out-of-place runs of the plain library within the numeric error bound
+S6.plain.ip     1260  in-place runs of the plain library equal to out of place (the six kinds)
 S6.plain.symmetry 4895760 comparisons of e2e/symmetry.c on the plain library, its seven identities, none violated
 S6.model.patch  1     patches/model.patch (the real loops of the library under test in plain C with fmaf) applies on top of plain.patch with --fuzz=0
-S6.model.build  2     libffts.a and libffts.so of the C model of the library under test: scaffold/ref_kernels.c, oracle/ref.c with -DREF_FUSED and the patched real loops
+S6.model.build  2     libffts.a and libffts.so of the C model of the library under test: scaffold/ref_kernels.c, oracle/ref.c with -DREF_FUSED, the patched real loops and scaffold/mixed_model.c as src/ffts_mixed.c
 S6.model.configure 2  objects of the stand-ins in its libffts.a (no assembly; HAVE_NEON, -DREF_FUSED and -ffp-contract=off, no CMake warning)
 S6.plans        1764  constructor calls of e2e/plan_args.c with the right answer (882 on the library under test, 882 on the generic C build)
 S6.mem          3464  calls of e2e/plan_mem.c with the right answer, their plans run and freed, on the portable C built with the address and leak sanitizers
 S6.mem_sse      3464  the same with the static SSE code of x86-64
 S6.c2d          2116  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT (1058 on the library under test, 1058 on the generic C build)
-S6.alloc        236   lines of e2e/alloc_fail.c without a flag: every allocation of the constructors fails in turn, and sizes that are too large (118 on the library under test, 118 on the generic C build)
+S6.alloc        300   lines of e2e/alloc_fail.c without a flag: every allocation of the constructors fails in turn, sizes that are too large, and two just below (150 on the library under test, 150 on the generic C build)
 S6.imports      4     libffts.a and libffts.so of the library under test and of the generic C build that import no function of run-time code generation
 S7.configure    1     NDK r30 configure of the work tree with -DENABLE_NEON=OFF and the shared library, API 37, without a CMake warning
 S7.build        3     NDK API 37 generic C build products (libffts.a without NEON objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
@@ -153,55 +156,57 @@ S7.v7a.warn     9     distinct compiler warnings of that build, all within the p
 S7.v7a.dynsym   1     libffts.so of that build that exports exactly the 8 API functions
 S7.v7a.asm      1736  instructions of its neon32_static.S, assembled by clang, equal to a32's without the alignment hints; 11 hidden ARM functions
 S7.v7a.elf      2     libffts.so and ffts_test of that build without text relocations and with a non-executable stack
-S7.v7a.fused    10    objects of its libffts.a (9) and libffts.so (1) without a fused multiply-add and an FPSCR write
-S7.v7a.run_21   1064  runs of the out-of-place complex kinds and real 1-D, harness static against 32-bit bionic API 21, equal to a32
+S7.v7a.fused    11    objects of its libffts.a (10) and libffts.so (1) without a fused multiply-add and an FPSCR write
+S7.v7a.run_21   1540  runs of the out-of-place complex kinds and real 1-D, harness static against 32-bit bionic API 21, equal to a32
 S7.v7a.r2d      84    real 2-D runs of that build equal to those of ARM32 config A of the work tree
-S7.v7a.off4     672   runs of the short out-of-place kinds with the buffers 4 bytes off, equal to the same references
-S7.v7a.off8     672   the same 8 bytes off
+S7.v7a.off4     1148  runs of the short out-of-place kinds with the buffers 4 bytes off, equal to the same references
+S7.v7a.off8     1148  the same 8 bytes off
 S7.v7a.transpose 6460 transposes of the loop harness on that build equal to their definition
 S7.v7a.plans    882   constructor calls of e2e/plan_args.c with the right answer on that build, real 2-D plans run too
 S7.v7a.mem      3464  constructor calls of e2e/plan_mem.c with the right answer on that build, every plan run and freed
 S7.x64.build    8     API functions exported by the default x86_64 Android build
-S7.x64.run      812   complex runs of the x86_64 Android build equal to a32
+S7.x64.run      1288  complex runs of the x86_64 Android build equal to a32
 S7.x64.real     336   real 1-D (252) and real 2-D runs (84) of the x86_64 Android build equal to those of the x86-64 Linux build
 S7.x64.plans    882   constructor calls of e2e/plan_args.c with the right answer, x86_64 Android build
 S7.x64.c2d      1058  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT, x86_64 Android build
-S7.alloc        236   the same with the C library of Android, on armeabi-v7a and x86_64 at API 21 (118 each)
+S7.mixed_bufs   624   the 1-D cases of e2e/nd_bufs.c on armeabi-v7a and x86_64 at API 21 (312 each)
+S7.alloc        300   the cases of S6.alloc with the C library of Android, on armeabi-v7a and x86_64 at API 21 (150 each)
 S7.imports      4     libffts.so of the Android builds (arm64-v8a with and without NEON, armeabi-v7a, x86_64) that import no function of run-time code generation
-R.allowed       84    source changes under src/, include/ and tests/test.c against b22d839 (65 of them removals), all within the allowed-diff list
+R.allowed       86    source changes under src/, include/ and tests/test.c against b22d839 (65 of them removals), all within the allowed-diff list
 R.options       5     options of CMakeLists.txt, those of README.md and no other; no name of the removed code in CMakeLists.txt, src/, include/ and java/
-R.src           31    files under src/, each compiled or included by a build for AArch64, ARM32 or x86-64
+R.src           33    files under src/, each compiled or included by a build for AArch64, ARM32 or x86-64
 R.imports       3     libffts.a of ARM32 config A, ARM32 generic C and x86-64 that import no function of run-time code generation
 R.layout        6     preprocessor configurations whose twiddle-table layout (macro and ffts.c sites; b22d839's sites) equals its pin
-R.a32           1112  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
+R.a32           1588  runs of the ARM32 config A build of the work tree equal to a32 (every kind but real 2-D)
 R.a32n          252   real 1-D runs of ARM32 config A of the work tree with the C real loops equal to a32n
 R.r2d           84    real 2-D runs of the same build equal to e3 (b22d839 stops there on ARM32 with an alignment fault)
-R.a32g          1344  complex runs (812 out of place, 532 in place) of ARM32 generic C of the work tree equal to a32
+R.a32g          2296  complex runs (1288 out of place, 1008 in place) of ARM32 generic C of the work tree equal to a32
 R.a32g_r1d      252   real 1-D runs of ARM32 generic C equal to a32n
 R.a32g_r2d      84    real 2-D runs of ARM32 generic C equal to e3
-R.a32_off4      672   runs of the short out-of-place kinds of ARM32 config A with the buffers 4 bytes off equal to a32 (real 2-D: to its unshifted runs)
-R.a32_off8      672   the same 8 bytes off
+R.a32_off4      1148  runs of the short out-of-place kinds of ARM32 config A with the buffers 4 bytes off equal to a32 (real 2-D: to its unshifted runs)
+R.a32_off8      1148  the same 8 bytes off
 R.a32_transpose 12920 transposes of the loop harness on ARM32 config A and generic C equal to their definition (6460 each)
-R.x86           1064  runs of the x86-64 default build of the work tree equal to b22d839 with its run-time code (every kind out of place but real 2-D)
-R.x86_clang     1148  runs of the same configure with clang equal to those with GCC (every kind out of place)
+R.x86           1540  runs of the x86-64 default build of the work tree equal to b22d839 with its run-time code (every kind out of place but real 2-D)
+R.x86_clang     1624  runs of the same configure with clang equal to those with GCC (every kind out of place)
 R.builds        4     more x86-64 Linux builds (clang Release and Debug, GCC Debug, shared library only) that run ffts_test and link with a C++ program
 R.c2d           3174  complex 2-D transforms of e2e/c2d_dft.c equal to a DFT on ARM32 config A, ARM32 generic C and x86-64 (1058 each)
-R.alloc         354   the same on ARM32 config A, ARM32 generic C and x86-64 (118 each)
+R.alloc         450   the cases of S6.alloc on ARM32 config A, ARM32 generic C and x86-64 (150 each)
+R.mixed_bufs    936   the 1-D cases of e2e/nd_bufs.c on the same three builds (312 each)
 R.plans         2646  constructor calls of e2e/plan_args.c with the right answer on the ARM32 config A, ARM32 generic C and x86-64 builds of the work tree (882 each)
 R.default_off   4     default configures of the work tree outside AArch64 Linux and Android (ARM32, the toolchain file alone; x86-64; AArch64 as an Apple and as a Windows target, configure only) with ENABLE_NEON OFF and no HAVE_NEON, as b22d839
 R.native32      2     configures as on a 32-bit ARM machine with NEON: on by default, off if it is switched off
-R.a32_text      12    ARM32 config A objects compared by .text (libffts.a, ffts_test); exactly the six that inline the allocator, ffts_transpose.c and the assembly objects differ
+R.a32_text      13    ARM32 config A objects compared by .text (libffts.a, ffts_test); exactly the six that inline the allocator, ffts_transpose.c, the new ffts_mixed.c and the assembly objects differ
 R.a32_kernels   1736  instructions of neon32_static.S in ARM32 config A equal to b22d839's without the alignment hints; 11 hidden ARM functions
 R.asserts       8     plan-layout _Static_assert in the ffts_static.c compile of the ARM32 config A build of the work tree (7 offsets, pointer-sized ptrdiff_t)
 R.fused         2     build pairs with equal fused multiply-add counts, b22d839 against the work tree (ARM32 config A, x86-64 default)
 # J: the Java class and its JNI layer
 J.build         7     native methods exported by libffts_jni.so for x86-64 Linux, and nothing else
 J.javac         1     class file of the Java class, compiled for Java 8 without a warning
-J.contract      1628  checks of java/test/FFTSTest.java on the JVM with -Xcheck:jni
-J.faults        1737  the same with every allocation of the library and of the JNI layer failing in turn
+J.contract      1648  checks of java/test/FFTSTest.java on the JVM with -Xcheck:jni
+J.faults        1769  the same with every allocation of the library and of the JNI layer failing in turn
 J.android       3     Android ABIs whose libffts_jni.so exports the same methods and needs the C and math libraries only
 J.subproject    4     builds (this host and the three Android ABIs) of a project that takes the library with add_subdirectory
-J.control       3     planted defects of the JNI layer, each refused by the test
+J.control       4     planted defects of the JNI layer, each refused by the test
 
 S8.refdrift     1     reference hash file with one changed byte: exit 3
 S8.expect       2     planted expect errors (a wrong count, a criterion that never runs)
@@ -209,9 +214,11 @@ S8.halfrun      28    runs printed by a harness that stops cleanly after half of
 S8.plans        198   plans that b22d839, without the constructor checks, makes for even sizes and ranks it computes wrongly, each seen by e2e/plan_args.c
 S8.plans_nan    190   executed plans of e2e/plan_args.c that fail its comparison with a DFT when one output word is a NaN
 S8.mem          3     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part), each seen by e2e/plan_mem.c
-S8.alloc        3     planted defects of the allocation checks (two unchecked blocks, a lost one), each seen by e2e/alloc_fail.c
+S8.alloc        5     planted defects of the allocation checks (three unchecked blocks, two lost ones), each seen by e2e/alloc_fail.c
 S8.real_bufs    5     planted defects of the real 1-D transforms (the layout of the table, the middle output, a short copy, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
 S8.nd_bufs      17    changes of the complex and real 2-D transforms in batches of columns: fifteen planted defects (the choice of the path, a short last batch, the two parts of the buffer, the batch size, the strides of the transpose), each seen by e2e/nd_bufs.c at exactly its shapes and cases, and two equivalent conditions, not flagged
+S8.mixed        14    planted defects of src/ffts_mixed.c, each seen at exactly its sizes N by the comparison with the model or by e2e/nd_bufs.c, one by the kind bluestein
+S8.mixed_sse    1     x86-64 with a power-of-two transform of these sizes straight to an output without alignment, which e2e/nd_bufs.c does not survive
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)
 S8.allowed      4     planted changes outside the allowed-diff list
@@ -310,4 +317,4 @@ S8.fused.pins   2     one byte changed in the plain source and in a re-recorded 
 S8.fused.golden 426   x records (of 444) that fail with the committed x kernels on the ARM32 golden_n32-1024 and with the plain ones on its re-recorded form; e and o pass
 S8.fused.model  512   configurations that agree with an unfused model and the plain kernels: only the count of differences to ARM32 is red
 S8.fused.symmetry 7   identities shown violated: real, imag, herm, conj and real2 by the mutant round01, neg under RMode = RM, rot by the library under test itself
-S8.fused.e2e    278   Bluestein and complex 2-D runs (of 476) of the library under test with the mutant round01 that differ from the C model; the numeric bound passes
+S8.fused.e2e    275   Bluestein and complex 2-D runs (of 476) of the library under test with the mutant round01 that differ from the C model; the numeric bound passes
