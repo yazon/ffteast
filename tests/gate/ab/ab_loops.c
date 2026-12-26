@@ -23,6 +23,9 @@
  *         although they sum in another order.
  *   tr   ffts_transpose(in, out, w, h), a hidden function of the library called directly (link statically), each
  *         output word also checked against its definition out[i*h + j] = in[j*w + i].
+ *   trs  ffts_transpose_a64(in, w + a, out, h + b, w, h), the same with a words between the input rows and b between
+ *         the output rows, which must keep their value. Only a library that has this function runs it, no other one
+ *         prints a line.
  *
  * Two kinds of plans. The generic C loops have two tables, A and B, of N/2 complex values each. The loops that compute
  * the outputs k and N/2 - k together have one, A, of the N/4 values t[k], and B is NULL. The library under test splits
@@ -33,7 +36,7 @@
  * CMakeFiles/ffts_static.dir/flags.make):
  *     cc -O2 -ffp-contract=off <C_DEFINES> <C_INCLUDES> <C_FLAGS> ab_loops.c <libffts.a> -lm -static -o ab_loops
  *
- * Usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [dya] [tr]     (default: every mode, every part)
+ * Usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [dya] [tr] [trs]     (default: every mode, every part)
  *   -f  the FPCR modes, in the order given, as in ab_hash.c: 0 = IEEE, fzdn = flush-to-zero and default NaN, rm =
  *       RMode round towards minus infinity. The harness sets the mode before ffts_init_1d_real and before each
  *       ffts_execute or ffts_transpose and puts FPCR = 0 back after them. The library never sets the FPCR.
@@ -47,7 +50,7 @@
  *         theirs; "e": each user buffer ends at its PROT_NONE page, and buf, A and B end as close to theirs as the
  *         32-byte alignment that the library assumes for them allows (0, 8, 16 or 24 bytes before it, by N; for a
  *         power of two N >= 16, buf 24 and A and B 0).
- *   tr    "0/0", "4/4", "8/12": in and out start that many bytes after their PROT_NONE pages; "e": both end at them.
+ *   tr, trs  "0/0", "4/4", "8/12": in and out start that many bytes after their PROT_NONE pages; "e": both end at them.
  *
  * Output, one line per configuration:
  *     real <N> <sign> f=<mode> o=<placement> <pattern> <hash> nz=<-0 words> nan=<NaN words> chk=<flags>
@@ -55,6 +58,7 @@
  *     real_ov ...  (o=up or down: the output 1 ... N + 2 floats after or before the input, every shift up to N = 64, a
  *                  choice of them above; most of these buffers overlap in part)
  *     tr <w>x<h> +0 f=<mode> o=<placement> words <hash> bad=<wrong output words> chk=<flags>
+ *     trs ...  (in+<a>,out+<b> in the place of words; the hash takes the words between the output rows too)
  * hash: 128 bits of the raw bit patterns, as in ab_hash.c, over every execution of the line: real, the user output
  * (in place, the whole buffer) and then, of the generic C loops only, the plan's buf (N + 2 floats). The pair loops may
  * leave there what they like: of an inverse transform the user output is a copy of it. Every NaN of a pair loop of
@@ -100,6 +104,7 @@
  *             forward transform, 1 + conj(t[k]) and 1 - conj(t[k]) in the inverse one, with t[N/2 - k] = conj(t[k]) and
  *             t[N/4] = -1/2 or -1: what the formulas of the two loops say about their tables.
  * The tr corpus: w, h = 1 ... 40 and 15 larger shapes, the four placements, the input words distinct tags.
+ * The trs corpus: the same with (a, b) = (0, 9), (9, 0) and (1, 8), the words between the input rows tags too.
  *
  * Exit status: 0 the corpus ran (whatever the flags), 2 usage or out of memory, 139 a fault. The last line is
  *     END ab_loops lines=<lines printed> flagged=<lines with a chk flag>
@@ -568,70 +573,92 @@ static void real_all(int mx, const char *part)
     }
 }
 
-/* ===================================================================================================== tr */
+/* ============================================================================================== tr and trs */
+#if defined(__aarch64__)
+/* weak: a null pointer with a library that does not have it */
+void ffts_transpose_a64(const uint64_t *in, size_t in_stride, uint64_t *out, size_t out_stride, int w, int h)
+    __attribute__((weak));
+#define HAVE_STRIDES (ffts_transpose_a64 != NULL)
+#else
+#define ffts_transpose_a64(in, in_stride, out, out_stride, w, h) ((void) 0)
+#define HAVE_STRIDES 0
+#endif
 static const char *const tr_place[NPLACE] = { "0/0", "4/4", "8/12", "e" };
 static uint64_t tr_tag(size_t j, size_t i) { return 0x5A00000000000000ull | (uint64_t) j << 24 | (uint64_t) i; }
 static uint64_t ld64(const unsigned char *p, size_t k) { uint64_t v; memcpy(&v, p + 8 * k, 8); return v; }
 
-static void tr_line(int w, int h, int pl, int mx)
+/* gap: the words between the rows of the input and of the output of ffts_transpose_a64, or NULL for ffts_transpose */
+static void tr_line(int w, int h, const int *gap, int pl, int mx)
 {
     static const size_t oin[3] = { 0, 4, 8 }, oout[3] = { 0, 4, 12 };
-    size_t n = (size_t) w * (size_t) h, i, j, bad = 0;
+    const size_t is = (size_t) (w + (gap ? gap[0] : 0)), os = (size_t) (h + (gap ? gap[1] : 0));
+    const size_t nin = ((size_t) h - 1) * is + (size_t) w, nout = ((size_t) w - 1) * os + (size_t) h;
+    size_t i, j, bad = 0;
     struct region rin, rout;
     struct hash hh;
     unsigned flags = 0;
     uint64_t got;
-    char head[96], tail[32];
+    char head[96], tail[32], words[32] = "words";
     int end = pl == 3;
-    snprintf(head, sizeof head, "tr %dx%d +0 f=%s o=%s words", w, h, mode_names[mx], tr_place[pl]);
+    if (gap) snprintf(words, sizeof words, "in+%d,out+%d", gap[0], gap[1]);
+    snprintf(head, sizeof head, "%s %dx%d +0 f=%s o=%s %s", gap ? "trs" : "tr", w, h, mode_names[mx], tr_place[pl], words);
     snprintf(cur, sizeof cur, "%s", head); cur_len = strlen(cur);
-    region_map(&rin, n * 8, end, end ? 0 : oin[pl]);
-    region_map(&rout, n * 8, end, end ? 0 : oout[pl]);
-    for (j = 0; j < (size_t) h; j++) for (i = 0; i < (size_t) w; i++) {
-        uint64_t v = tr_tag(j, i);
-        memcpy(rin.p + 8 * (j * (size_t) w + i), &v, 8);
+    region_map(&rin, nin * 8, end, end ? 0 : oin[pl]);
+    region_map(&rout, nout * 8, end, end ? 0 : oout[pl]);
+    for (i = 0; i < nin; i++) {
+        uint64_t v = tr_tag(i / is, i % is);
+        memcpy(rin.p + 8 * i, &v, 8);
     }
     fpcr_put(mode_bits[mx]);
-    ffts_transpose((uint64_t *) (void *) rin.p, (uint64_t *) (void *) rout.p, w, h);
+    if (gap) ffts_transpose_a64((uint64_t *) (void *) rin.p, is, (uint64_t *) (void *) rout.p, os, w, h);
+    else ffts_transpose((uint64_t *) (void *) rin.p, (uint64_t *) (void *) rout.p, w, h);
     got = fpcr_get();
     fpcr_put(0);
-    for (i = 0; i < (size_t) w; i++) for (j = 0; j < (size_t) h; j++)
-        if (ld64(rout.p, i * (size_t) h + j) != tr_tag(j, i)) bad++;
+    for (i = 0; i < (size_t) w; i++) {
+        for (j = 0; j < (size_t) h; j++) if (ld64(rout.p, i * os + j) != tr_tag(j, i)) bad++;
+        if (i + 1 < (size_t) w && !filled(rout.p + 8 * (i * os + (size_t) h), rout.p + 8 * (i + 1) * os)) flags |= F_G;
+    }
     if (bad) flags |= F_W;
     if (!region_outside_ok(&rout)) flags |= F_G;
     if (!region_outside_ok(&rin)) flags |= F_I;
-    for (j = 0; j < (size_t) h && !(flags & F_I); j++) for (i = 0; i < (size_t) w; i++)
-        if (ld64(rin.p, j * (size_t) w + i) != tr_tag(j, i)) { flags |= F_I; break; }
+    for (i = 0; i < nin; i++) if (ld64(rin.p, i) != tr_tag(i / is, i % is)) { flags |= F_I; break; }
     if (got != mode_bits[mx]) flags |= F_F;
-    hash_init(&hh, 2 * n);
-    hash_u32(&hh, rout.p, 2 * n);
+    hash_init(&hh, 2 * nout);
+    hash_u32(&hh, rout.p, 2 * nout);
     region_unmap(&rin); region_unmap(&rout);
     snprintf(tail, sizeof tail, "bad=%zu", bad);
     print_line(head, &hh, tail, flags);
 }
 
-static void tr_all(int mx)
+static void tr_all(int mx, const int *gap)
 {
     static const int big[][2] = { {65, 128}, {128, 65}, {129, 64}, {33, 256}, {513, 9}, {9, 513}, {7, 300}, {300, 7},
                                   {1024, 16}, {16, 1024}, {257, 33}, {128, 128}, {17, 17}, {1, 1000}, {1000, 1} };
     int w, h, pl;
     size_t a;
     for (pl = 0; pl < NPLACE; pl++) {
-        for (w = 1; w <= 40; w++) for (h = 1; h <= 40; h++) tr_line(w, h, pl, mx);
-        for (a = 0; a < sizeof big / sizeof big[0]; a++) tr_line(big[a][0], big[a][1], pl, mx);
+        for (w = 1; w <= 40; w++) for (h = 1; h <= 40; h++) tr_line(w, h, gap, pl, mx);
+        for (a = 0; a < sizeof big / sizeof big[0]; a++) tr_line(big[a][0], big[a][1], gap, pl, mx);
         fflush(stdout);
     }
 }
 
+static void trs_all(int mx)
+{
+    static const int gap[3][2] = { {0, 9}, {9, 0}, {1, 8} };
+    int g;
+    for (g = 0; g < 3; g++) tr_all(mx, gap[g]);
+}
+
 static int usage(void)
 {
-    fprintf(stderr, "usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [dya] [tr]\n");
+    fprintf(stderr, "usage: ab_loops [-f 0|fzdn|rm]... [real] [tab] [dya] [tr] [trs]\n");
     return 2;
 }
 
 int main(int argc, char **argv)
 {
-    int a, m, nmodes = 0, mode_list[8], want_real = 0, want_tab = 0, want_dya = 0, want_tr = 0;
+    int a, m, nmodes = 0, mode_list[8], want_real = 0, want_tab = 0, want_dya = 0, want_tr = 0, want_trs = 0;
     long nd = 0;
     struct sigaction sa;
     for (a = 1; a < argc; a++) {
@@ -645,10 +672,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "tab")) want_tab = 1;
         else if (!strcmp(argv[a], "dya")) want_dya = 1;
         else if (!strcmp(argv[a], "tr")) want_tr = 1;
+        else if (!strcmp(argv[a], "trs")) want_trs = 1;
         else return usage();
     }
     if (!nmodes) { nmodes = 3; mode_list[0] = 0; mode_list[1] = 1; mode_list[2] = 2; }
-    if (!want_real && !want_tab && !want_dya && !want_tr) want_real = want_tab = want_dya = want_tr = 1;
+    if (!want_real && !want_tab && !want_dya && !want_tr && !want_trs) want_real = want_tab = want_dya = want_tr = want_trs = 1;
     PG = (size_t) sysconf(_SC_PAGESIZE);
     memset(fill_page, FILL, sizeof fill_page);
     memset(&sa, 0, sizeof sa);
@@ -660,7 +688,8 @@ int main(int argc, char **argv)
         if (want_real) real_all(mode_list[m], NULL);
         if (want_tab) real_all(mode_list[m], "tables");
         if (want_dya) real_all(mode_list[m], "dyadic");
-        if (want_tr) tr_all(mode_list[m]);
+        if (want_tr) tr_all(mode_list[m], NULL);
+        if (want_trs && HAVE_STRIDES) trs_all(mode_list[m]);
     }
     if (want_real || want_tab || want_dya) {
         for (a = 0; a < 32; a++) nd += direct_lines[a];

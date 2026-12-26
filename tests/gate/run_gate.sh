@@ -151,7 +151,9 @@
 #       without an access outside an object and without a lost block, and a complex size of 1 is refused; the same on
 #       the SSE code. e2e/c2d_dft.c: complex 2-D transforms of every shape up to 24 x 24 equal a DFT, in the library under
 #       test and the generic C build. e2e/real_bufs.c: real 1-D transforms of the library under test are right, and give
-#       the same words, for every relation of their buffers: apart, in place, overlapping in part. e2e/alloc_fail.c lets
+#       the same words, for every relation of their buffers: apart, in place, overlapping in part. e2e/nd_bufs.c: the
+#       same for its complex 2-D transforms, on both sides of the limits of the batches of columns, against 1-D
+#       transforms of every row and column. e2e/alloc_fail.c lets
 #       every allocation of every constructor fail in turn, in the library under test and the generic C build:
 #       NULL and no lost block, or a plan with the right results. No library imports a function that maps, protects or
 #       flushes code memory. S7 and R check the last two on their builds
@@ -160,7 +162,7 @@
 #       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning. Full
 #       tier: the harness linked statically against bionic runs under qemu-aarch64 -cpu cortex-a53, prints the glibc
 #       hash file of the same configure in S6 and logs no aligned_alloc failure; the default builds also equal the
-#       model of S6, and e2e/plan_args.c and e2e/real_bufs.c give the lines
+#       model of S6, and e2e/plan_args.c, e2e/real_bufs.c and e2e/nd_bufs.c give the lines
 #       of S6 against the default build at API 37. 32-bit ARM (armeabi-v7a): the default configure at API 21, whose C
 #       code is Thumb, full tier also at API 37, in ARM mode and with -DENABLE_NEON=OFF. The default configure has
 #       ENABLE_NEON ON without any option; libffts.a, libffts.so and ffts_test build without a
@@ -218,7 +220,9 @@
 #       the sign of a NaN changes, and in an fmla, where only NaNs in the table show it, the wrong layout of the table,
 #       the middle output not conjugated, a short copy, and the direct path with buffers that overlap, in general or by
 #       one float) differ from the model at exactly their sizes N; the odd last column skipped in the last h mod 8 rows and a zip2 result stored for a zip1 result differ
-#       in the transposes and fail their definition check
+#       in the transposes and fail their definition check. The transpose of the library under test also runs with words
+#       between the rows of the input and of the output, against its definition; each of its strides replaced by the length
+#       of the row (TS_PLANTS) fails there and only there
 #   R   regression and ARM32: the work tree's ARM32 config A and x86-64 default builds equal b22d839 (+ the double_t
 #       fix; on x86-64 its run-time code, the default there) run by run in every kind but real 2-D, with as many fused
 #       multiply-adds; the .text of the ARM32 config A
@@ -335,7 +339,9 @@
 #       from the clobbers, a pointer that is only an input, x18 or sp written, a register read before it is written, an
 #       instruction outside the vocabulary, a loop without its branch, a statement missing) are refused by
 #       elf/inline_asm.py. Five defects of the table, the middle output, the copy and the path (RB_PLANTS) are seen by
-#       e2e/real_bufs.c. The defects of the results of the loops are in AB
+#       e2e/real_bufs.c. The defects of the results of the loops are in AB. The complex 2-D transforms in batches of
+#       columns (NB_PLANTS): ten defects of the choice of the path, the batches, their two buffers and the transpose with
+#       strides are seen by e2e/nd_bufs.c, an equivalent change of the condition is not
 #   RT release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test (NEON) and the generic C build (-DENABLE_NEON=OFF) built with GCC 14 for AArch64
 #       (-ffp-contract=off, the fused instructions of S2 in the former and none in the latter), each with its end to end
@@ -1056,6 +1062,15 @@ edge|ffts_real.c|real|4 8 16 32 64 128 256|    const uintptr_t in_begin  = (uint
 tr_null|ffts_transpose.c|tr|-
 tr_col|ffts_transpose.c|tr|-|        for (i = 0; i < w; i++) {|        for (i = 0; i < (w & ~1); i++) {
 tr_zip|ffts_transpose.c|tr|-|                "stp  q16, q17, [%[o0]]\n\t"|                "stp  q20, q17, [%[o0]]\n\t"'
+# the controls of AB.strides_self (AB.cplant_strides): one row stride of the transpose with strides replaced by the length
+# of the row, <name>|<line>|<replacement>. The part tr, whose rows are next to each other, must not see any of them
+TS_PLANTS='in|    const size_t r1 = in_stride * 8, r2 = 2 * r1, r3 = 3 * r1, r4 = 4 * r1, r5 = 5 * r1, r6 = 6 * r1, r7 = 7 * r1;|    const size_t r1 = (size_t) w * 8, r2 = 2 * r1, r3 = 3 * r1, r4 = 4 * r1, r5 = 5 * r1, r6 = 6 * r1, r7 = 7 * r1;
+out|    const size_t os = out_stride * 16;      /* two output rows, in bytes */|    const size_t os = (size_t) h * 16;
+block|        const uint64_t *p = in + j * in_stride;|        const uint64_t *p = in + j * w;
+second|        uint64_t *o0 = out + j, *o1 = out + out_stride + j;|        uint64_t *o0 = out + j, *o1 = out + h + j;
+column|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];
+tail_in|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
+tail_out|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];'
 # the controls of AB.model_exact and AB.real_exact: one line of the formulas of the model (patches/model.patch) replaced,
 # <name>|<sign of the transforms that must differ, then the sizes N that must not>|<what is wrong>|<line>|<replacement>
 ABX_PLANTS='exact_fwd|-1 4|si/2 subtracted in the imaginary part of output k, forward (N = 4 has the pair 0 only, where si is 0)|    yk[1] = model_fma(q, si, 0.5f, N);|    yk[1] = model_fma(q, -si, 0.5f, N);
@@ -1069,6 +1084,37 @@ middle|4 8 16 32 64 128 256 512 1024 2048|dft
 copy|4 8 16 32 64 128 256 512 1024 2048|both
 overlap|64 128 256|buffers
 edge|64 128 256|buffers'
+# defects of the complex 2-D transforms in batches of columns that e2e/nd_bufs.c must see (S8.nd_bufs, every tier),
+# <name>|<source>|<what lib.sh nd_flags must print: shapes|cases|flags>|<line>|<replacement>, exact lines of a copy of the
+# source, each of which must occur once:
+#   rows     the first row of the output missing: every shape that takes the batches, and no other, so this pins the
+#            choice of the path
+#   up       the output may begin at the last value of the input
+#   down     the output may begin one value or more before the input
+#   equal    the output may end with the first value of the input. No defect: a row that is written touches only input
+#            rows that have been read as soon as the output begins one row or more before the input. No flag
+#   short    the last batch left out if it is not a full one
+#   odd      the last column of an odd last batch left out
+#   second   the second part of the buffer begins at the last column of the first one; the parts then need less room, so
+#            one more shape takes the batches
+#   fit      the batches although the second part ends behind the buffer
+# and of the transpose between rows that are not next to each other:
+#   tail_in  the last h mod 8 input rows read as if they were
+#   tail_out the same written as if they were
+#   column   the last column of an odd width read as if they were
+NB_ALL="128x128 127x130 100x183 64x300 16x1024 512x256 4096x33"
+NB_COND='    if (in_begin + bytes > out_begin && out_begin + bytes > in_begin) {'
+NB_PLANTS="rows|ffts_nd.c|$NB_ALL|apart|B|    for (j = 0; j < h; j++) {|    for (j = 1; j < h; j++) {
+up|ffts_nd.c|$NB_ALL|up|B|$NB_COND|    if (in_begin + bytes - sizeof(uint64_t) > out_begin && out_begin + bytes > in_begin) {
+down|ffts_nd.c|128x128 16x1024 512x256|down|B|$NB_COND|    if (in_begin + bytes > out_begin && out_begin + sizeof(uint64_t) > in_begin) {
+equal|ffts_nd.c||||$NB_COND|    if (in_begin + bytes > out_begin && out_begin + bytes - sizeof(uint64_t) > in_begin) {
+short|ffts_nd.c|127x130 100x183 64x300 4096x33|apart|B|    for (i = 0; i < w; i += FFTS_ND_BATCH) {|    for (i = 0; i + FFTS_ND_BATCH <= w; i += FFTS_ND_BATCH) {
+odd|ffts_nd.c|100x183 4096x33|apart|B|        const size_t n = (w - i < FFTS_ND_BATCH) ? w - i : FFTS_ND_BATCH;|        const size_t n = (w - i < FFTS_ND_BATCH) ? (w - i) & ~(size_t) 1 : FFTS_ND_BATCH;
+second|ffts_nd.c|4096x32 $NB_ALL|apart|B|    return ((FFTS_ND_BATCH * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;|    return (FFTS_ND_BATCH - 1) * ffts_nd_column_stride(h);
+fit|ffts_nd.c|4096x32|apart|M|        ffts_nd_second_buffer(h) + FFTS_ND_BATCH * ffts_nd_column_stride(h) <= w * h;|        ffts_nd_second_buffer(h) <= w * h;
+tail_in|ffts_transpose.c|127x130 100x183 64x300|apart|B|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
+tail_out|ffts_transpose.c|127x130 100x183 64x300 4096x33|apart|B|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];
+column|ffts_transpose.c|127x130 100x183 4096x33|apart|B|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];"
 
 # ==============================================================================================================
 if on H; then
@@ -1952,6 +1998,21 @@ if on S8 && built lut; then
             hl "bufs_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$BUFS" "$WORK/s8/bufs_$p/libffts.a" -lm -static || true
     done <<< "$RB_PLANTS"
 fi
+# complex 2-D transforms for every relation of their buffers (e2e/nd_bufs.c): the same builds; the controls (NB_PLANTS)
+NDB=$HERE/e2e/nd_bufs.c
+NDB_WRAP="-Wl,--wrap=aligned_alloc,--wrap=free"
+if on S6 && built lut; then hl nd_lut "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/b/lut/libffts.a" -lm -static "$NDB_WRAP" || true; fi
+if on S7 && [ "$FULL" = 1 ] && built ndk37; then
+    hl nd_ndk37 "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static -I"$WORK/src/b/include" "$NDB" \
+        "$WORK/b/ndk37/libffts.a" -lm "$NDB_WRAP" || true
+fi
+if on S8 && built lut; then
+    while IFS='|' read -r p s _ _ _ f1 t1; do
+        plant_ar "$WORK/s8/nd_$p" lut "$KSRC/$s" "$(static_flags "$WORK/b/lut")" "$f1" "$t1"
+        [ "$(cat "$WORK/s8/nd_$p/prep")" != ok ] ||
+            hl "nd_$p" "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/s8/nd_$p/libffts.a" -lm -static "$NDB_WRAP" || true
+    done <<< "$NB_PLANTS"
+fi
 # the A/B harness (AB) against base and cand, the plain library; its self-test libraries: copies of cand's libffts.a whose
 # x kernel object is replaced by the plain x source assembled again (null), with the one-ulp plant (ulp), and with
 # mutant lib02 (swap); ab/<plant>/prep records "ok" or what failed
@@ -2016,6 +2077,7 @@ if on AB; then
         [ -z "$f2" ] || E+=("$f2" "$t2")
         abl_lib "$p" lut "$KSRC/$s" "$FC" "${E[@]}"
     done <<< "$ABL_PLANTS"
+    while IFS='|' read -r p f1 t1; do abl_lib "ts_$p" lut "$KSRC/ffts_transpose.c" "$FC" "$f1" "$t1"; done <<< "$TS_PLANTS"
     # the model with one line of its formulas wrong (ABX_PLANTS)
     while IFS='|' read -r p _ _ f1 t1; do
         abl_lib "$p" nmodel "$WORK/src/model/src/ffts_real.c" "$(static_flags "$WORK/b/nmodel")" "$f1" "$t1"
@@ -2039,7 +2101,9 @@ fi
         for l in nbase nplain nkern; do echo "X|abl_${l}_0|q64|h/abl_$l|-f 0 real"; done
         for l in kern model nkern; do echo "X|abl_${l}_tab|q64|h/abl_$l|-f 0 tab"; done
         for l in base kern nbase nkern; do echo "X|abl_${l}_tr|q64|h/abl_$l|-f 0 tr"; done
+        for l in kern nkern; do echo "X|abl_${l}_trs|q64|h/abl_$l|-f 0 trs"; done
         while IFS='|' read -r p _ q _; do echo "X|abl_c$p|q64|h/abl_c$p|-f 0 $q"; done <<< "$ABL_PLANTS"
+        while IFS='|' read -r p _; do echo "X|abl_cts_$p|q64|h/abl_cts_$p|-f 0 tr trs"; done <<< "$TS_PLANTS"
         for l in plain model kern nplain nkern; do echo "X|abl_${l}_dya|q64|h/abl_$l|-f 0 dya"; done
         while IFS='|' read -r p _; do echo "X|abl_c${p}_dya|q64|h/abl_c$p|-f 0 dya"; done <<< "$ABX_PLANTS"
     fi
@@ -2069,9 +2133,10 @@ fi
     if on S8; then echo "X|sym_round01|q64|h/sym_round01|"; echo "X|sym_rm|q64|h/sym_kern|-f rm"; fi
     # the constructor checks; real 2-D transforms crash on x86-64, so only the 1-D plans run there (-1)
     if on S6; then echo "X|plans_lut|q64|h/plans_lut|"; echo "X|plans_gen|q64|h/plans_gen|"; fi
-    if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; echo "X|bufs_ndk37|q64|h/bufs_ndk37|"; fi
-    if on S6; then echo "X|bufs_lut|q64|h/bufs_lut|"; fi
+    if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; echo "X|bufs_ndk37|q64|h/bufs_ndk37|"; echo "X|nd_ndk37|q64|h/nd_ndk37|"; fi
+    if on S6; then echo "X|bufs_lut|q64|h/bufs_lut|"; echo "X|nd_lut|q64|h/nd_lut|"; fi
     if on S8; then while IFS='|' read -r p _; do echo "X|bufs_$p|q64|h/bufs_$p|"; done <<< "$RB_PLANTS"; fi
+    if on S8; then while IFS='|' read -r p _; do echo "X|nd_$p|q64|h/nd_$p|"; done <<< "$NB_PLANTS"; fi
     if on R; then
         for b in ra32 ra32g; do echo "X|plans_$b|q32|h/plans_$b|"; echo "X|tr_$b|q32|h/tr_$b|-f 0 tr"; done
         for b in ra32 ra32g; do echo "X|c2d_$b|q32|h/c2d_$b|"; done
@@ -3010,6 +3075,8 @@ if on S6; then
     verdict S6.plans "${r%% *}" "$st" "constructors of the real transforms, e2e/plan_args.c on the library under test (lut) and the generic C build (gen): calls with the right answer (a plan exactly for 1-D N = 2^k >= 4 and rank 2 with N1 >= 2, N2 = 2^k >= 4; else NULL; the small plans compared with a DFT): ${r#* }"
     st=0; r=$(bufs_eval lut) || st=1
     verdict S6.kern.bufs "${r%% *}" "$st" "real 1-D transforms of the library under test for every relation of their buffers, e2e/real_bufs.c: N = 4...2048, both signs, against a DFT, apart at four offsets next to inaccessible pages, in place, the output 1...N + 2 floats after or before the input: the same words, the input kept, the zero imaginary parts: cases without a flag: ${r#* }"
+    st=0; r=$(nd_eval lut) || st=1
+    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: eleven shapes on both sides of the limits of the batches of columns, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, the input kept, nothing written behind a block of the library: cases without a flag: ${r#* }"
     f=$WORK/res/x/mem_b
     st=0; ab_done "$f.txt" plan_mem || st=1
     n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
@@ -3170,6 +3237,8 @@ if on S7; then
         verdict S7.plans "${r%% *}" "$st" "e2e/plan_args.c, static against bionic, on the default build at API 37: calls with the right answer: ${r#* }"
         st=0; r=$(bufs_eval ndk37) || st=1
         verdict S7.bufs "${r%% *}" "$st" "e2e/real_bufs.c, static against bionic, on the default build at API 37: cases without a flag, as S6.kern.bufs: ${r#* }"
+        st=0; r=$(nd_eval ndk37) || st=1
+        verdict S7.nd_bufs "${r%% *}" "$st" "e2e/nd_bufs.c, static against bionic, on the default build at API 37: cases without a flag, as S6.kern.nd_bufs: ${r#* }"
     fi
     # --- 32-bit ARM Android, armeabi-v7a (V7B): the static NEON code of src/neon32_static.S by default
     echo "== S7 Android: NDK r30 builds of the work tree for 32-bit ARM (armeabi-v7a): $V7B"
@@ -3448,6 +3517,31 @@ if on AB; then
         n=$((n + ng)); d="$d, $l $ng of $nl"
     done
     verdict AB.loops_tr_self "$n" "$st" "loop harness ab/ab_loops.c, the transposes (w, h = 1...40 and 15 larger shapes, four placements of in and out): lines with every output word equal to its definition, the input and the bytes around both buffers unchanged and the FPCR kept${d}"
+    # the transpose with row strides of its own, which only the library under test has, and its controls (TS_PLANTS)
+    st=0; n=0; d=""
+    for l in kern nkern; do
+        f=$WORK/res/x/abl_${l}_trs.txt
+        ab_done "$f" ab_loops || st=1
+        nl=$(grep -c ' chk=' "$f" 2> /dev/null || true); ng=$(grep -c '^trs .* bad=0 chk=-$' "$f" 2> /dev/null || true)
+        nl=${nl:-0}; ng=${ng:-0}
+        [ "$nl" -gt 0 ] && [ "$ng" = "$nl" ] || st=1
+        n=$((n + ng)); d="$d, $l $ng of $nl"
+    done
+    verdict AB.strides_self "$n" "$st" "loop harness ab/ab_loops.c, the transposes of the library under test with 0 to 9 words between the rows of the input and of the output (the same shapes and placements): lines with every output word equal to its definition, the input, the words between the output rows and the bytes around both buffers unchanged and the FPCR kept${d}"
+    st=0; n=0; d=""
+    while IFS='|' read -r p _; do
+        f=$WORK/res/x/abl_cts_$p.txt
+        pst=$(cat "$WORK/ab/cts_$p/prep" 2> /dev/null || echo missing)
+        nl=$(grep -c '^tr .* bad=0 chk=-$' "$f" 2> /dev/null || true); nb=$(grep -c '^trs .* chk=[^-]' "$f" 2> /dev/null || true)
+        nr=$(grep -c '^tr ' "$f" 2> /dev/null || true)
+        if [ "$pst" = ok ] && ab_done "$f" ab_loops > /dev/null && [ "${nl:-0}" -gt 0 ] && [ "$nl" = "$nr" ] && [ "${nb:-0}" -gt 0 ]; then
+            n=$((n + 1))
+        else
+            st=1
+        fi
+        d="$d; $p: preparation $pst, ${nb:-0} lines flagged, without strides $((${nr:-0} - ${nl:-0})) of ${nr:-0}"
+    done <<< "$TS_PLANTS"
+    verdict AB.cplant_strides "$n" "$st" "planted in the transpose: the length of the row in the place of one row stride (TS_PLANTS): the lines with strides are flagged, those without see nothing: $n of $(grep -c . <<< "$TS_PLANTS")${d}"
     # the self-test of the loop harness: each planted library on its part of the harness under FPCR = 0; the real loops
     # against the model's lines, which must differ for exactly the sizes N of ABL_PLANTS (ns; nq: differing lines without
     # a NaN, or with another number of -0 or NaN words), the transposes against base's lines and against their definition
@@ -3853,6 +3947,17 @@ if on S8; then
         d="$d; $p: preparation $pst, $(cut -d ' ' -f 1 <<< "$r") cases flagged, $(cut -d ' ' -f 2- <<< "$r")"
     done <<< "$RB_PLANTS"
     verdict S8.real_bufs "$n" "$st" "e2e/real_bufs.c on the library under test with one defect of src/ffts_real.c each (RB_PLANTS, the lines of ABL_PLANTS): flagged at the pinned sizes N by the comparison with a DFT, by the other cases of the buffers or by both, as pinned: $n of $(grep -c . <<< "$RB_PLANTS")${d}"
+    # the complex 2-D transforms in batches of columns (NB_PLANTS): each defect is flagged at exactly its shapes, cases and
+    # with its flag
+    st=0; n=0; d=""
+    while IFS='|' read -r p s ws k fl _; do
+        f=$WORK/res/x/nd_$p.txt
+        pst=$(cat "$WORK/s8/nd_$p/prep" 2> /dev/null || echo missing)
+        r=$(nd_flags "$f" || true)
+        if [ "$pst" = ok ] && ab_done "$f" nd_bufs > /dev/null && [ "$r" = "$ws|$k|$fl" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: preparation $pst, $r"
+    done <<< "$NB_PLANTS"
+    verdict S8.nd_bufs "$n" "$st" "e2e/nd_bufs.c on the library under test with one line of src/ffts_nd.c or src/ffts_transpose.c changed each (NB_PLANTS): flagged at exactly the pinned shapes, cases and flags: $n of $(grep -c . <<< "$NB_PLANTS")${d}"
     # the SSE transpose for every shape: it leaves out the rows and columns behind the last whole block
     f=$WORK/res/x/c2d_x86t.txt
     st=0; ab_done "$f" c2d_dft || st=1

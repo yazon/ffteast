@@ -111,6 +111,94 @@ ffts_execute_nd(ffts_plan_t *p, const void *in, void *out)
     }
 }
 
+#if defined(HAVE_NEON) && defined(__aarch64__)
+/* A complex 2-D transform in batches of columns. The rows go straight to the output. Then the columns, a batch at a
+ * time, go to a small buffer, one after the other, are transformed into a second small buffer and return to their
+ * place. So the data pass through the caches twice, not four times as in ffts_execute_nd. The 1-D transforms are the
+ * same and get the same inputs, so the results are the same bits. */
+#define FFTS_ND_COLUMNS
+
+/* The smallest product of the two sizes that is done this way if the rows are at least as long as the columns. For
+ * longer columns it is eight times as much: their batches are large, and the smaller transforms do not gain. */
+#ifndef FFTS_ND_COLUMNS_MIN
+#define FFTS_ND_COLUMNS_MIN ((size_t) 1 << 14)
+#endif
+
+/* columns in a batch; the last one can have fewer */
+#define FFTS_ND_BATCH 16
+
+/* The two small buffers are parts of p->buf. All distances are in 64-bit words, and even, so that every column keeps
+ * the alignment of p->buf to 16 bytes.
+ *
+ * Between two columns of length h: not a power of two, because such columns would share the same sets of the caches. */
+static FFTS_INLINE size_t
+ffts_nd_column_stride(size_t h)
+{
+    return (h + 8 + 1) & ~(size_t) 1;
+}
+
+/* Between the two buffers: the first one, rounded up to 4 KiB, and 2112 bytes, so that a column and its transform do
+ * not start in the same sets. */
+static FFTS_INLINE size_t
+ffts_nd_second_buffer(size_t h)
+{
+    return ((FFTS_ND_BATCH * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;
+}
+
+/* w columns of length h: large enough, and the two small buffers fit into p->buf, which has w * h words */
+static FFTS_INLINE int
+ffts_nd_use_columns(size_t w, size_t h)
+{
+    return w * h >= (w >= h ? FFTS_ND_COLUMNS_MIN : 8 * FFTS_ND_COLUMNS_MIN) &&
+        ffts_nd_second_buffer(h) + FFTS_ND_BATCH * ffts_nd_column_stride(h) <= w * h;
+}
+
+static void
+ffts_execute_2d_columns(ffts_plan_t *p, const void *in, void *out)
+{
+    const size_t w = p->Ns[0];
+    const size_t h = p->Ms[0];
+    const size_t bytes = w * h * sizeof(uint64_t);
+    const size_t stride = ffts_nd_column_stride(h);
+
+    const uint64_t *din = (const uint64_t*) in;
+    uint64_t *dout = (uint64_t*) out;
+    uint64_t *buf1 = p->buf;
+    uint64_t *buf2 = buf1 + ffts_nd_second_buffer(h);
+
+    ffts_plan_t *plan;
+    size_t i, j;
+
+    /* The rows may go to the output only if it has no byte in common with the input. ffts_execute_nd reads all of the
+     * input before it writes to the output. */
+    const uintptr_t in_begin  = (uintptr_t) in;
+    const uintptr_t out_begin = (uintptr_t) out;
+
+    if (in_begin + bytes > out_begin && out_begin + bytes > in_begin) {
+        ffts_execute_nd(p, in, out);
+        return;
+    }
+
+    plan = p->plans[0];
+    for (j = 0; j < h; j++) {
+        plan->transform(plan, din + (j * w), dout + (j * w));
+    }
+
+    plan = p->plans[1];
+    for (i = 0; i < w; i += FFTS_ND_BATCH) {
+        const size_t n = (w - i < FFTS_ND_BATCH) ? w - i : FFTS_ND_BATCH;
+
+        ffts_transpose_a64(dout + i, w, buf1, stride, n, h);
+
+        for (j = 0; j < n; j++) {
+            plan->transform(plan, buf1 + (j * stride), buf2 + (j * stride));
+        }
+
+        ffts_transpose_a64(buf2, stride, dout + i, w, h, n);
+    }
+}
+#endif
+
 FFTS_API ffts_plan_t*
 ffts_init_nd(int rank, size_t *Ns, int sign)
 {
@@ -190,6 +278,12 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
             }
         }
     }
+
+#ifdef FFTS_ND_COLUMNS
+    if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0])) {
+        p->transform = &ffts_execute_2d_columns;
+    }
+#endif
 
     return p;
 

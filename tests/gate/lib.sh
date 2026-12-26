@@ -476,6 +476,18 @@ c2d_eval() { lines_eval c2d c2d_dft "$@"; }
 alloc_eval() { lines_eval alloc alloc_fail "$@"; }
 # bufs_eval <build...>: the real 1-D transforms for every relation of their buffers, e2e/real_bufs.c
 bufs_eval() { lines_eval bufs real_bufs "$@"; }
+# nd_eval <build...>: the complex 2-D transforms for every relation of their buffers, e2e/nd_bufs.c. nd_flags <output>:
+# "<shapes>|<cases>|<flags>" of its flagged lines: the shapes with both signs flagged (<h>x<w>:<sign> with one), the kinds
+# of case (apart: s.., after and before; inplace: i..; up; down) and the letters
+nd_eval() { lines_eval nd nd_bufs "$@"; }
+nd_flags() {
+    awk 'function add(l, w) { return index(" " l " ", " " w " ") ? l : l (l == "" ? "" : " ") w }
+         / chk=[^-]/ { c = $3 ~ /^(s..|after|before)$/ ? "apart" : $3 ~ /^i..$/ ? "inplace" : $3
+                       sh = add(sh, $1); sg[$1] = add(sg[$1], $2); cs = add(cs, c); fl = add(fl, substr($4, 5)) }
+         END { n = split(sh, s, " "); sh = ""
+               for (i = 1; i <= n; i++) sh = add(sh, s[i] (sg[s[i]] == "-1 +1" ? "" : ":" sg[s[i]]))
+               printf "%s|%s|%s\n", sh, cs, fl }' "$1" 2> /dev/null
+}
 
 # same_runs <A> <B>: the run lines of the harness output B are those of A, byte for byte, up to the size limit of B (its
 # line "LIMIT ffts_hash <points>"; without one every line)

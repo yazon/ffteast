@@ -243,6 +243,12 @@ void ffts_aligned_free(void *p)
  * point at most */
 #define FFTS_MAX_VOLUME ((size_t) -1 / 32)
 
+#if defined(HAVE_NEON) && defined(__aarch64__)
+/* the transpose of src/ffts_transpose.c with separate row strides, in 64-bit words */
+void
+ffts_transpose_a64(const uint64_t *in, size_t in_stride, uint64_t *out, size_t out_stride, int w, int h);
+#endif
+
 #if GCC_VERSION_AT_LEAST(3,3)
 #define ffts_ctzl __builtin_ctzl
 

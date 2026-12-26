@@ -551,6 +551,10 @@ model and the library under test:
   The AdvSIMD form moves blocks of 8 input rows × 2 columns and copies the last column of an odd w and the last
   h mod 8 rows word by word; an odd w together with h mod 8 ≠ 0, which only these shapes have (no transform shape of
   `ab_hash.c`), runs both edges.
+* **The transposes with strides** (part `trs`). The complex 2-D transforms in batches of columns call the AdvSIMD form
+  with words between the rows, which `ffts_transpose` never has. The same shapes run with 0, 9 and 1 words between the
+  input rows and 9, 0 and 8 between the output rows, which must keep their value. Base has no such function, so only
+  the definition is the reference (`AB.strides_self`).
 * **Memory.** Every buffer a loop touches lies in a mapping of its own next to a `PROT_NONE` page: the user buffers
   and, for the real loops, the plan's `buf` and copies of its tables, `A` and `B` or `A` alone (the plan's own pointers
   come back before `ffts_free`). Four placements: each user buffer starts 0, 4 or 16 bytes after its page, or ends at
@@ -588,7 +592,9 @@ set to zero after it. Nor is a direct path when only the last two floats of the 
 inner transform does not write. The transposes: the unchanged copy must give the library's `.text`, base's lines and no
 failed definition check (`AB.cplant_tr_null`); the last h mod 8 rows without the last column of an odd w
 (`AB.cplant_tr_col`) and one `stp` of the 8 × 2 block that stores a `zip2` result in the place of a `zip1` result
-(`AB.cplant_tr_zip`) must differ from base and fail the definition check. The shipped sources have no plant switch.
+(`AB.cplant_tr_zip`) must differ from base and fail the definition check. In seven more copies one row stride of the
+transpose is the length of the row (`TS_PLANTS`, `AB.cplant_strides`): the part `trs` must flag each, and the part `tr`
+none. The shipped sources have no plant switch.
 
 ## The constructor checks
 
@@ -615,6 +621,28 @@ output 1…N + 2 floats after or before the input. An input that the output does
 with signed zeros the imaginary part of output 0 must be a zero and that of output N/2 +0, bit for bit. It runs on the
 library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`). The control `S8.real_bufs` plants five
 defects of the table, the middle output, the copy and the choice of the path, each seen at its sizes N.
+
+`e2e/nd_bufs.c` does the same for complex 2-D transforms. The AArch64 NEON build takes the columns of a large transform
+in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every other transform
+goes through the whole buffer. Eleven shapes lie on both sides of each condition: square, wide and tall ones, sizes
+that are no power of two, heights that are no multiple of 8, a last batch of one, two, seven and twelve columns, and a
+tall one whose two parts would not fit. The reference is the definition by 1-D transforms, every row and then every
+column copied together, with 1-D plans of the same library. A 1-D transform gives the same bits at every address, so the
+comparison is word for word, which a DFT would not allow; S6 proves the 1-D transforms on their own. Every shape runs in
+both directions with buffers apart, 0, 4 or 8 bytes after or before an inaccessible page, in place, touching on either
+side, and overlapping in part on either side; two shapes run at every offset and shift, the others at a few of them. The
+blocks that the library allocates have a zone behind them that must not change. It runs on the library under test (`S6.kern.nd_bufs`) and on its NDK build at API 37 (`S7.nd_bufs`). Results
+do not name the path, so the control `S8.nd_bufs` does: a defect of the batches shows at exactly the shapes that take
+them, and only where the buffers do not overlap. Nine more defects are pinned to their shapes and cases: the condition
+of the overlap on either side, the short batch, the last column of an odd one, the two parts of the buffer overlapping
+or ending behind it, and three strides of the transpose. The condition of the overlap is stricter than the results need:
+an output that begins one row or more before the input gives the right words in batches too, so a condition that is one
+value looser on that side is no defect, and the control pins that it raises no flag.
+
+Of the shapes of `e2e/ffts_hash.c` and `ab/ab_hash.c`, 16 × 1024 and 256 × 256 take the batches out of place, both with
+full batches only; in place they and all other shapes go through the whole buffer. The generic C and the ARM32 builds
+have no batches, so `S6.plain.a32` compares the two ways with each other. The shapes of `e2e/c2d_dft.c` are too small
+for the batches.
 
 `e2e/alloc_fail.c` is linked with `ld --wrap` on the allocation functions and lets every allocation of every constructor
 fail, one after the other, once with the later ones succeeding and once with all of them failing. The call must return
