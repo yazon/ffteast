@@ -845,7 +845,7 @@ batch size of the real transforms, and three strides of the transpose. The condi
 before the input gives the right words in batches too, so a condition that is one value looser on that side is no
 defect, and the control pins that it raises no flag.
 
-The same program runs real 2-D transforms, twenty-five more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
+The same program runs real 2-D transforms, twenty-four more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
 forward transform takes batches of 8 columns if h · m ≥ 2^17 and h ≤ 8 m, and if the buffers, which have different
 lengths, have no byte in common. The last batch has m mod 8 columns: always one if w is a power of two, as in seven of the
 shapes, and every number from one to eight in the others. The inverse transform of these shapes always goes through the
@@ -862,13 +862,13 @@ defect, for the same reason as the looser condition above, and the control pins 
 
 **The columns of 32 and 64 values.** With 32 or 64 rows the library under test does the columns with the kernels of
 `src/ffts_small.c` for four columns at a time, in place, if a complex transform has fewer than 3072 columns; a real one
-takes them up to 4097, but from 3072 on not where their number is a multiple of 512. The last one to three columns go
+takes them up to 4097, but from 2048 on not where their number is a multiple of 512. The last one to three columns go
 through a buffer of four. The rows go straight to the output if the two buffers have no byte in common. If they have one,
 all rows go to the plan's buffer first, and the columns from there to the output. From 512 columns on they go one by one
 instead, through one row of that buffer, and the columns are done in the output: in a complex transform from the first row,
 or from the last one if the output begins after the input, in a forward real one from the last row, and only if the output
 does not begin before the input, because its rows are longer. In an inverse real
-transform the columns come first and go to the plan's buffer, so its input is never written. Fourteen complex and seventeen
+transform the columns come first and go to the plan's buffer, so its input is never written. Fourteen complex and sixteen
 real shapes take this way, with every number of columns left over, with fewer than four columns, on both sides of each limit
 and, with every relation of the buffers, on both sides of the 512 columns.
 Those with fewer than 500 columns run with two more cases: inputs with one infinity or NaN, and inputs of zeros

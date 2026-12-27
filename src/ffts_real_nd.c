@@ -218,7 +218,7 @@ ffts_execute_2d_real_columns(ffts_plan_t *p, const void *in, void *out)
 /* but from FFTS_REAL_ND_FOUR_FAR on no multiple of FFTS_REAL_ND_FOUR_STEP. The rows then lie so far apart, by a multiple of
  * a large power of two, that a column has few sets of the caches. */
 #ifndef FFTS_REAL_ND_FOUR_FAR
-#define FFTS_REAL_ND_FOUR_FAR ((size_t) 3072)
+#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2048)
 #endif
 #ifndef FFTS_REAL_ND_FOUR_STEP
 #define FFTS_REAL_ND_FOUR_STEP 512

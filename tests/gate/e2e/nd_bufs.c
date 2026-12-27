@@ -388,14 +388,14 @@ int main(int argc, char **argv)
         { 300, 1000, 1, 1 }, { 288, 960, 2, 1 }, { 300, 962, 2, 1 }, { 288, 964, 2, 1 }, { 300, 966, 2, 1 }, { 288, 1002, 2, 1 },
         { 288, 1004, 2, 1 }, { 288, 1006, 2, 1 },
         /* real, 32 or 64 rows, the columns four at a time, m mod 4 of them left: 1, 3 (alone), 2, 3 and 0 with 32 rows, 0, 1, 2
-         * and 3 with 64; m = 2560, a multiple of 512 below the limit for these, 3073 and 3328, no multiples of 512 above it, and
+         * and 3 with 64; m = 1536, a multiple of 512 below the limit for these, 2304, a multiple of 256 only above it, and
          * 4097, the widest; m = 511, 512 and 513, as the last complex ones, the last with 64 rows */
         { 32, 32, 0, 1 }, { 32, 4, 1, 1 }, { 32, 10, 1, 1 }, { 32, 12, 1, 1 }, { 32, 14, 1, 1 }, { 64, 6, 0, 1 }, { 64, 64, 1, 1 },
-        { 64, 34, 1, 1 }, { 64, 36, 1, 1 }, { 32, 5118, 2, 1 }, { 32, 6144, 2, 1 }, { 32, 6654, 2, 1 }, { 32, 8192, 2, 1 },
-        { 64, 8192, 2, 1 }, { 32, 1020, 3, 1 }, { 32, 1022, 3, 1 }, { 64, 1024, 3, 1 },
-        /* real, 32 rows, not that way: m = 3072, 3584 and 4096, multiples of 512, and 4098. The first two have less than 2^17
-         * values, the others are forward in batches, one with full ones and one with two columns left */
-        { 32, 6142, 2, 1 }, { 32, 7166, 2, 1 }, { 32, 8190, 2, 1 }, { 32, 8194, 2, 1 },
+        { 64, 34, 1, 1 }, { 64, 36, 1, 1 }, { 32, 3070, 2, 1 }, { 32, 4606, 2, 1 }, { 32, 8192, 2, 1 }, { 64, 8192, 2, 1 },
+        { 32, 1020, 3, 1 }, { 32, 1022, 3, 1 }, { 64, 1024, 3, 1 },
+        /* real, 32 rows, not that way: m = 2048 and 2560, multiples of 512, the second one not of 1024, and 4098. The first two
+         * have less than 2^17 values, the last one is forward in batches, with two columns left */
+        { 32, 4094, 2, 1 }, { 32, 5118, 2, 1 }, { 32, 8194, 2, 1 },
         /* 1-D: 12, 20, 24, 40, 60, 100, 180, 480; 1000, 2160, 3072, 15360 */
         { 3, 4, 0, 2 }, { 5, 4, 0, 2 }, { 3, 8, 0, 2 }, { 5, 8, 0, 2 }, { 15, 4, 0, 2 }, { 25, 4, 0, 2 }, { 45, 4, 0, 2 },
         { 15, 32, 0, 2 }, { 125, 8, 1, 2 }, { 135, 16, 1, 2 }, { 3, 1024, 1, 2 }, { 15, 1024, 1, 2 },

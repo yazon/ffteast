@@ -365,7 +365,8 @@
 #       batches of columns (NB_PLANTS): fifteen defects of the choice of the path, the batches, their two buffers and the
 #       transpose with strides are seen by e2e/nd_bufs.c, two equivalent changes of the conditions are not. The columns of 32
 #       and 64 values four at a time (NF_PLANTS): 41 changes of the kernels, the rest of one to three columns, the way
-#       and its limits, the rows one by one where the buffers overlap, seen there by the results or, where these stay the same, by the way that the shapes take. The sizes
+#       and its limits, the rows one by one where the buffers overlap, seen there by the results or, where these stay the
+#       same, by the way that the shapes take. The sizes
 #       2^a * 3^b * 5^c (MX_PLANTS): 33 defects of src/ffts_mixed.c, 19 of them in its path for a < 2, each seen at its
 #       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code.
 #       The transforms of 32 and 64 points (SM_PLANTS): defects of src/ffts_small.c, each seen by the comparison with the
@@ -1275,17 +1276,16 @@ table|gen|1|1|dft|        b0 = (float) (h * (1.0 + z[1]));|        b0 = (float) 
 #   tail_in  the last h mod 8 input rows read as if they were
 #   tail_out the same written as if they were
 #   column   the last column of an odd width read as if they were
-# The shapes with 32 and 64 rows take them only where they are too wide for src/ffts_small.c: the last two in both lists.
+# The shapes with 32 and 64 rows take them only where they are too wide for src/ffts_small.c: the last two of NB_ALL and the last one of NR_ALL.
 # They run once, so they show nothing of buffers that overlap. The others with so many rows never come to this code
 # (S6.kern.nd_ways), and the controls leave them out
 NB_SHIFT="128x128 127x130 100x183 72x300 16x1024 512x256 4096x33 135x150"      # those that run with every relation
 NB_ALL="$NB_SHIFT 32x3072 64x3072"
 NB_COND='    if (in_begin + bytes > out_begin && out_begin + bytes > in_begin) {'
-# of the real shapes the first four have w = 2^k, so one column in the last batch, the others 5, 1, 2, 3, 4, 6, 7, 8, 8
-# and 2
+# of the real shapes the first four have w = 2^k, so one column in the last batch, the others 5, 1, 2, 3, 4, 6, 7, 8 and 2
 NR_POW2="r256x1024:-1 r16x16384:-1 r511x512:-1 r1032x256:-1"
 NR_LEFT="$NR_POW2 r300x1000:-1 r288x960:-1 r300x962:-1 r288x964:-1 r300x966:-1 r288x1002:-1 r288x1004:-1"
-NR_ALL="$NR_LEFT r288x1006:-1 r32x8190:-1 r32x8194:-1"
+NR_ALL="$NR_LEFT r288x1006:-1 r32x8194:-1"
 NR_SHORT="$NR_LEFT r32x8194:-1"                            # the shapes with a last batch that is not full
 NR_ODD="$NR_POW2 r300x1000:-1 r288x960:-1 r288x964:-1 r288x1004:-1"     # with an odd number of columns in it
 NR_COND='    if (in_begin + h * w * sizeof(float) > out_begin && out_begin + h * m * sizeof(uint64_t) > in_begin) {'
@@ -1347,7 +1347,8 @@ column|ffts_transpose.c|127x130 100x183 4096x33 135x150 $NR_ODD|apart|B|        
 #   i_input   the columns done in the input: the words are right, but the input is changed
 #   i_late    the input read again after the first row is written: wrong if the buffers have anything in common
 #   r_max_lo, r_max_hi  the largest number of columns, 4097, one smaller or larger
-#   r_far_lo, r_far_hi  the number from which on no multiple of 512 goes this way, 3072: 2560, and one larger
+#   r_far_lo, r_far_hi  the number from which on no multiple of 512 goes this way, 2048: 1536, and one larger. Every number
+#             from 1537 to 2048 means the same
 #   r_step_lo, r_step_hi  multiples of 256 left out, and only those of 1024
 #   r_order   row by row from the first row: an output row is longer, so this is wrong in place too
 #   r_copy, r_by_lo, r_by_hi  as above
@@ -1357,7 +1358,7 @@ column|ffts_transpose.c|127x130 100x183 4096x33 135x150 $NR_ODD|apart|B|        
 nf() { sed -E "s/([^ ]+)/\1:$2/g" <<< "$1"; }
 NF_C="32x32 32x2 32x5 32x7 32x128 64x64 64x3 64x6 64x9 64x300"
 NF_R="r32x32 r32x4 r32x10 r32x12 r32x14 r64x6 r64x64 r64x34 r64x36"
-NF_RW="r32x5118 r32x6144 r32x6654 r32x8192 r64x8192"
+NF_RW="r32x3070 r32x4606 r32x8192 r64x8192"
 NF_CR="32x2 32x5 32x7 64x3 64x6 64x9"
 NF_RR="r32x32 r32x4 r32x10 r32x12 r64x64 r64x34 r64x36"
 NF_CL="32x512 64x625"
@@ -1407,10 +1408,10 @@ i_input|ffts_real_nd.c|narrow|$(nf "$NF_R" +1)|$NF_EVERY|I|$(nf "$NF_R" +1) bbbb
 i_late|ffts_real_nd.c|narrow|$(nf "$NF_R" +1)|inplace up down|B|-|        plan->transform(plan, rows + (i * m), dout + (i * w));|        { if (i == 1) ffts_small_columns(p->plans[0], in, p->buf, m); plan->transform(plan, rows + (i * m), dout + (i * w)); }
 r_max_lo|ffts_real_nd.c|wide||||r32x8192:-1 r64x8192:-1 o...>-..., r32x8192:+1 r64x8192:+1 b...>-...|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4097)|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4096)
 r_max_hi|ffts_real_nd.c|wide||||r32x8194:-1 -...>o..., r32x8194:+1 -...>b...|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4097)|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4098)
-r_far_lo|ffts_real_nd.c|wide||||r32x5118:-1 o...>-..., r32x5118:+1 b...>-...|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 3072)|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2560)
-r_far_hi|ffts_real_nd.c|wide||||r32x6142:-1 -...>o..., r32x6142:+1 -...>b...|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 3072)|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 3073)
-r_step_lo|ffts_real_nd.c|wide||||r32x6654:-1 o...>-..., r32x6654:+1 b...>-...|#define FFTS_REAL_ND_FOUR_STEP 512|#define FFTS_REAL_ND_FOUR_STEP 256
-r_step_hi|ffts_real_nd.c|wide||||r32x7166:-1 -...>o..., r32x7166:+1 -...>b...|#define FFTS_REAL_ND_FOUR_STEP 512|#define FFTS_REAL_ND_FOUR_STEP 1024
+r_far_lo|ffts_real_nd.c|wide||||r32x3070:-1 o...>-..., r32x3070:+1 b...>-...|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2048)|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 1536)
+r_far_hi|ffts_real_nd.c|wide||||r32x4094:-1 -...>o..., r32x4094:+1 -...>b...|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2048)|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2049)
+r_step_lo|ffts_real_nd.c|wide||||r32x4606:-1 o...>-..., r32x4606:+1 b...>-...|#define FFTS_REAL_ND_FOUR_STEP 512|#define FFTS_REAL_ND_FOUR_STEP 256
+r_step_hi|ffts_real_nd.c|wide||||r32x5118:-1 -...>o..., r32x5118:+1 -...>b...|#define FFTS_REAL_ND_FOUR_STEP 512|#define FFTS_REAL_ND_FOUR_STEP 1024
 r_order|ffts_real_nd.c|rows|$NF_RL|inplace up|B|-|            for (i = h; i-- > 0; ) {|            for (i = 0; i < h; i++) {
 r_copy|ffts_real_nd.c|rows|$NF_RL|inplace up|B|-|                memcpy(rows + (i * m), p->buf, m * sizeof(uint64_t));|                memcpy(rows + (i * m), p->buf, (m - 1) * sizeof(uint64_t));
 r_by_lo|ffts_real_nd.c|rows||||r32x1020:-1 obbb>ooob|#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 512)|#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 511)
@@ -3698,7 +3699,7 @@ if on S6; then
     st=0; r=$(bufs_eval lut) || st=1
     verdict S6.kern.bufs "${r%% *}" "$st" "real 1-D transforms of the library under test for every relation of their buffers, e2e/real_bufs.c: the powers of two N = 4...2048 and 44 other even sizes up to 2046, both signs, against a DFT, apart at four offsets next to inaccessible pages, in place, the output 1...N + 2 floats after or before the input: the same words, the input kept, the zero imaginary parts: cases without a flag: ${r#* }"
     st=0; r=$(nd_eval lut) || st=1
-    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex and real 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: 30 complex and 42 real shapes on both sides of the limits of the batches of columns and of the columns of 32 and 64 values four at a time, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, with 32 and 64 rows also for zeros of both signs, infinities and NaNs, the input kept, nothing written behind a block of the library; the same for 33 complex 1-D sizes 2^a 3^b 5^c: cases without a flag: ${r#* }"
+    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex and real 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: 30 complex and 40 real shapes on both sides of the limits of the batches of columns and of the columns of 32 and 64 values four at a time, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, with 32 and 64 rows also for zeros of both signs, infinities and NaNs, the input kept, nothing written behind a block of the library; the same for 33 complex 1-D sizes 2^a 3^b 5^c: cases without a flag: ${r#* }"
     r=$(nd_ways "$WORK/res/x/nd_lut.txt"); n=$(grep -c ' way=[ob]' "$WORK/res/x/nd_lut.txt" 2> /dev/null || true)
     check S6.kern.nd_ways "${n:--}" "the same run: the shapes, with their signs, whose columns src/ffts_small.c does four at a time, as its calls show, with the buffers apart, in place, the output after the input and before it, o: in the output, b: from another place: $r; pinned (NF_WAYS): $([ "$r" = "$NF_WAYS" ] && echo 'the same' || echo "$NF_WAYS")" \
         [ "$r" = "$NF_WAYS" ]
