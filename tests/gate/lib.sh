@@ -547,6 +547,32 @@ nd_flags() {
                for (i = 1; i <= n; i++) sh = add(sh, s[i] (sg[s[i]] == "-1 +1" ? "" : ":" sg[s[i]]))
                printf "%s|%s|%s\n", sh, cs, fl }' "$1" 2> /dev/null
 }
+# nd_ways <output>: "<shapes>|<shapes>", those whose columns src/ffts_small.c did in the output and those where it took them
+# from another place (the lines way=o and way=b of e2e/nd_bufs.c), written as in nd_flags. nd_ways_diff <reference>
+# <output>: "<shapes> <from>><to>" for each way that another one has replaced, comma-separated; "-" for none, "incomplete"
+# if a line of the reference is missing
+nd_ways() {
+    awk '$3 ~ /^way=[ob]$/ { c = substr($3, 5); if (!((c, $1) in sg)) s[c, ++n[c]] = $1
+                             sg[c, $1] = sg[c, $1] (sg[c, $1] == "" ? "" : " ") $2 }
+         END { for (i = 1; i <= n["o"]; i++) a = a (i > 1 ? " " : "") s["o", i] (sg["o", s["o", i]] == "-1 +1" ? "" : ":" sg["o", s["o", i]])
+               for (i = 1; i <= n["b"]; i++) b = b (i > 1 ? " " : "") s["b", i] (sg["b", s["b", i]] == "-1 +1" ? "" : ":" sg["b", s["b", i]])
+               print a "|" b }' "$1" 2> /dev/null
+}
+nd_ways_diff() {
+    awk '$3 !~ /^way=/ { next }
+         { c = substr($3, 5); k = $1 " " $2 }
+         NR == FNR { r[k] = c; n++; next }
+         (k in r) { m++; if (r[k] != c) { d = r[k] ">" c; if (!(d in l)) o[++q] = d
+                    if (!((d, $1) in sg)) l[d] = l[d] (d in l && l[d] != "" ? " " : "") $1
+                    sg[d, $1] = sg[d, $1] (sg[d, $1] == "" ? "" : " ") $2 } }
+         END { if (!n || n != m) { print "incomplete"; exit }
+               for (i = 1; i <= q; i++) {
+                   z = split(l[o[i]], s, " "); t = ""
+                   for (j = 1; j <= z; j++) t = t s[j] (sg[o[i], s[j]] == "-1 +1" ? "" : ":" sg[o[i], s[j]]) " "
+                   w = w (i > 1 ? ", " : "") t o[i]
+               }
+               print q ? w : "-" }' "$1" "$2" 2> /dev/null || echo incomplete
+}
 # small_eval <build...>: the transforms of 32 and 64 points, e2e/small.c. small_flags <output without its suffix .txt>:
 # "<sizes>;<cases>;<flags>" of its flagged lines, as nd_flags (the cases plan, table, abi, dft, words, apart, inplace, up
 # and down), and behind them, if the program did not exit with 0, ";exit <status> after <its last line>".

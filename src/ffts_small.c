@@ -18,7 +18,12 @@
  * The inverse transform is the forward one with the real and the imaginary parts exchanged, in the input and in the
  * output. The loads and stores do this, so both directions have the same table.
  *
- * All of the input is read before the first write to the output. Neither has to be aligned. */
+ * All of the input is read before the first write to the output. Neither has to be aligned.
+ *
+ * The columns of a matrix, for the 2-D transforms, go through the same two steps four at a time, in place or from one matrix
+ * to another. A vector holds one value of each of the four columns, so nothing is transposed, and step 1 goes over the n one
+ * by one, step 2 over the k. Every value of a column meets the same operations in the same order as in the transform of
+ * that column alone, the products with w^0 among them, so the results are the same bits. */
 
 /* With 0 these sizes go the way of the larger powers of two, through the kernels of src/neon64_static_*.S. */
 #ifndef FFTS_SMALL_KERNELS
@@ -28,17 +33,21 @@
 #if FFTS_SMALL_KERNELS && defined(HAVE_NEON) && defined(__aarch64__)
 
 /* GCC keeps the short loops over the vectors, and with them the vectors in memory, unless it is told not to. Clang unrolls
- * them by itself. The loop over the two halves of step 1 for 64 points stays a loop: unrolling it would only make the code
- * larger. */
+ * them by itself. The loop over the two halves of step 1 for 64 points stays a loop, and so do those over the n and over
+ * the k for four columns (FFTS_SMALL_LOOP): unrolling them would only make the code larger. For GCC "unroll 1" says so, but
+ * not for a loop of two rounds, which it then unrolls. */
 #if defined(__clang__)
 #define FFTS_SMALL_UNROLL
 #define FFTS_SMALL_KEEP _Pragma("clang loop unroll(disable)")
+#define FFTS_SMALL_LOOP FFTS_SMALL_KEEP
 #elif GCC_VERSION_AT_LEAST(8,0)
 #define FFTS_SMALL_UNROLL _Pragma("GCC unroll 8")
 #define FFTS_SMALL_KEEP
+#define FFTS_SMALL_LOOP _Pragma("GCC unroll 1")
 #else
 #define FFTS_SMALL_UNROLL
 #define FFTS_SMALL_KEEP
+#define FFTS_SMALL_LOOP
 #endif
 
 /* four complex values */
@@ -182,17 +191,32 @@ ffts_small_mls(ffts_small_cpx a, ffts_small_cpx b, V4SF c)
     return z;
 }
 
+/* a times re + i*im */
+static FFTS_ALWAYS_INLINE ffts_small_cpx
+ffts_small_times(ffts_small_cpx a, V4SF re, V4SF im)
+{
+    ffts_small_cpx z;
+
+    z.re = vfmsq_f32(V4SF_MUL(a.re, re), a.im, im);
+    z.im = vfmaq_f32(V4SF_MUL(a.re, im), a.im, re);
+    return z;
+}
+
 /* a times the factors at w */
 static FFTS_ALWAYS_INLINE ffts_small_cpx
 ffts_small_mul(ffts_small_cpx a, const float *w)
 {
     V4SF re = V4SF_LD(w);
     V4SF im = V4SF_LD(w + 4);
-    ffts_small_cpx z;
 
-    z.re = vfmsq_f32(V4SF_MUL(a.re, re), a.im, im);
-    z.im = vfmaq_f32(V4SF_MUL(a.re, im), a.im, re);
-    return z;
+    return ffts_small_times(a, re, im);
+}
+
+/* a times the one factor whose real part is at w */
+static FFTS_ALWAYS_INLINE ffts_small_cpx
+ffts_small_mul1(ffts_small_cpx a, const float *w)
+{
+    return ffts_small_times(a, vld1q_dup_f32(w), vld1q_dup_f32(w + 4));
 }
 
 /* the forward transform of 4 points */
@@ -352,6 +376,88 @@ ffts_small_64(const float *in, float *out, const float *ws, int inv)
     }
 }
 
+/* Four columns of N = R * 8 values, whose rows are stride complex values apart. buf has room for them: first the 8 vectors of
+ * the output k = 0 for every n, then those of k = 1, ... */
+static FFTS_ALWAYS_INLINE void
+ffts_small_four(int R, const float *in, float *out, size_t stride, const float *ws, float *buf, int inv)
+{
+    ffts_small_cpx x[8];
+    int n, k;
+
+    FFTS_SMALL_LOOP
+    for (n = 0; n < 8; n++) {
+        const float *w = ws + 8 * (R - 1) * (n / 4) + n % 4;
+
+        FFTS_SMALL_UNROLL
+        for (k = 0; k < R; k++)
+            x[k] = ffts_small_load(in + 2 * stride * (8 * k + n), inv);
+
+        if (R == 4)
+            ffts_small_butterfly4(x);
+        else
+            ffts_small_butterfly8(x);
+
+        FFTS_SMALL_UNROLL
+        for (k = 1; k < R; k++)
+            x[k] = ffts_small_mul1(x[k], w + 8 * (k - 1));
+
+        FFTS_SMALL_UNROLL
+        for (k = 0; k < R; k++) {
+            V4SF_ST(buf + 64 * k + 8 * n, x[k].re);
+            V4SF_ST(buf + 64 * k + 8 * n + 4, x[k].im);
+        }
+    }
+
+    FFTS_SMALL_LOOP
+    for (k = 0; k < R; k++) {
+        FFTS_SMALL_UNROLL
+        for (n = 0; n < 8; n++) {
+            x[n].re = V4SF_LD(buf + 64 * k + 8 * n);
+            x[n].im = V4SF_LD(buf + 64 * k + 8 * n + 4);
+        }
+
+        ffts_small_butterfly8(x);
+
+        FFTS_SMALL_UNROLL
+        for (n = 0; n < 8; n++)
+            ffts_small_store(out + 2 * stride * (R * n + k), x[n], inv);
+    }
+}
+
+typedef void (*ffts_small_four_t)(const float *in, float *out, size_t stride, const float *ws);
+
+static void
+ffts_small_four_forward32(const float *in, float *out, size_t stride, const float *ws)
+{
+    FFTS_ALIGN(16) float buf[4 * 2 * 32];
+
+    ffts_small_four(4, in, out, stride, ws, buf, 0);
+}
+
+static void
+ffts_small_four_backward32(const float *in, float *out, size_t stride, const float *ws)
+{
+    FFTS_ALIGN(16) float buf[4 * 2 * 32];
+
+    ffts_small_four(4, in, out, stride, ws, buf, 1);
+}
+
+static void
+ffts_small_four_forward64(const float *in, float *out, size_t stride, const float *ws)
+{
+    FFTS_ALIGN(16) float buf[4 * 2 * 64];
+
+    ffts_small_four(8, in, out, stride, ws, buf, 0);
+}
+
+static void
+ffts_small_four_backward64(const float *in, float *out, size_t stride, const float *ws)
+{
+    FFTS_ALIGN(16) float buf[4 * 2 * 64];
+
+    ffts_small_four(8, in, out, stride, ws, buf, 1);
+}
+
 static void
 ffts_small_forward32_32f(ffts_plan_t *p, const void *in, void *out)
 {
@@ -394,6 +500,57 @@ ffts_small_init(ffts_plan_t *p, int sign)
     return 0;
 }
 
+/* the transform p of one column for four at a time, NULL if there is none */
+static ffts_small_four_t
+ffts_small_four_of(const ffts_plan_t *p)
+{
+    if (p->transform == ffts_small_forward32_32f)
+        return ffts_small_four_forward32;
+    if (p->transform == ffts_small_backward32_32f)
+        return ffts_small_four_backward32;
+    if (p->transform == ffts_small_forward64_32f)
+        return ffts_small_four_forward64;
+    if (p->transform == ffts_small_backward64_32f)
+        return ffts_small_four_backward64;
+
+    return NULL;
+}
+
+int
+ffts_small_has_columns(const ffts_plan_t *p)
+{
+    return ffts_small_four_of(p) != NULL;
+}
+
+void
+ffts_small_columns(const ffts_plan_t *p, const void *in, void *out, size_t w)
+{
+    const ffts_small_four_t four = ffts_small_four_of(p);
+    const float *din = (const float*) in;
+    float *dout = (float*) out;
+    const float *ws = (const float*) p->ee_ws;
+    const size_t rest = w % 4;
+    size_t i, j;
+
+    for (i = 0; i + 4 <= w; i += 4)
+        four(din + 2 * i, dout + 2 * i, w, ws);
+
+    /* the last one, two or three beside columns of zeros, which stay in the buffer */
+    if (rest) {
+        FFTS_ALIGN(16) float buf[4 * 2 * 64] = { 0 };
+
+        for (i = 0; i < rest; i++)
+            for (j = 0; j < p->N; j++)
+                vst1_f32(buf + 8 * j + 2 * i, vld1_f32(din + 2 * (w * j + w - rest + i)));
+
+        four(buf, buf, 4, ws);
+
+        for (i = 0; i < rest; i++)
+            for (j = 0; j < p->N; j++)
+                vst1_f32(dout + 2 * (w * j + w - rest + i), vld1_f32(buf + 8 * j + 2 * i));
+    }
+}
+
 #else
 
 int
@@ -402,6 +559,22 @@ ffts_small_init(ffts_plan_t *p, int sign)
     (void) p;
     (void) sign;
     return 0;
+}
+
+int
+ffts_small_has_columns(const ffts_plan_t *p)
+{
+    (void) p;
+    return 0;
+}
+
+void
+ffts_small_columns(const ffts_plan_t *p, const void *in, void *out, size_t w)
+{
+    (void) p;
+    (void) in;
+    (void) out;
+    (void) w;
 }
 
 #endif

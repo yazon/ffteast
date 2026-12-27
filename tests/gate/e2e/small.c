@@ -23,7 +23,9 @@
  *             read before the first write is a property of the kernels, which these cases keep.)
  *   abi       one call through oracle/canary64.S. A: x19-x29, the low halves of v8-v15, SP, the FPCR or, on Android, x18
  *             changed
- *   words     the hash of all output words for the inputs of one pattern under one FPCR, 0 (NaNs as one pattern), FZ|DN or
+ *   abi2d     the same for a complex 2-D transform of N rows of 7 values and a real one of N rows of 12, both with 7
+ *             columns of N values: four and a rest of three
+ *   words    the hash of all output words for the inputs of one pattern under one FPCR, 0 (NaNs as one pattern), FZ|DN or
  *             RMode = RM: uniform; wide 2^[-20, 20]; sparse, with zeros of both signs; zeros, nothing else; every impulse +-1
  *             on +0 and on -0; tiny and huge numbers; NaNs and infinities. C: the FPCR has changed
  * Flags of the cases with buffers: B an output word differs from the reference, I a byte of the input that is not part of
@@ -191,21 +193,38 @@ static void run_shifts(int up)
 }
 
 /* ------------------------------------------------------------------ the registers */
-static void run_abi(void)
+/* one execution of the plan q through the canary: 1 if every register that it checks is kept */
+static int kept(const ffts_plan_t *q)
 {
-    static float in[128], out[128];
+    static float in[1024], out[1024];
     uint64_t st[200];
     int i, ok;
     for (i = 0; i < 200; i++) st[i] = next();
-    for (i = 0; i < 128; i++) in[i] = uni();
-    g1_canary_call((void *) p->transform, p, in, out, st);
+    for (i = 0; i < 1024; i++) in[i] = uni();
+    g1_canary_call((void *) q->transform, q, in, out, st);
     ok = !st[196] && st[197] == st[198];
 #ifdef __ANDROID__
     ok = ok && st[100] == st[18];
 #endif
     for (i = 19; i <= 29; i++) ok = ok && st[100 + i - 18] == st[i];
     for (i = 8; i <= 15; i++) ok = ok && st[132 + 2 * i] == st[32 + 2 * i];
-    line("abi", ok ? "" : "A");
+    return ok;
+}
+
+static void run_abi(void)
+{
+    ffts_plan_t *q[2];
+    char chk[8] = "";
+    int i;
+    line("abi", kept(p) ? "" : "A");
+    q[0] = ffts_init_2d(N, 7, sign);
+    q[1] = ffts_init_2d_real(N, 12, sign);
+    for (i = 0; i < 2; i++) {
+        if (!q[i]) { flag(chk, 'P'); continue; }
+        if (!kept(q[i])) flag(chk, 'A');
+        ffts_free(q[i]);
+    }
+    line("abi2d", chk);
 }
 
 /* ------------------------------------------------------------------ the words */

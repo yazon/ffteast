@@ -20,13 +20,18 @@
  *         X0, X2, X4, X6 = the transform of 4 points of s, as above
  *         X1 and X5 = (d0 - i*d2) + and - h * ((d1 - d3) - i*(d1 + d3))
  *         X3 and X7 = (d0 + i*d2) - and + h * ((d1 - d3) + i*(d1 + d3))
- * where each sum and difference is rounded, and the product with h is fused to the sum outside. */
+ * where each sum and difference is rounded, and the product with h is fused to the sum outside.
+ *
+ * Four columns at a time, as src/ffts_small.c does them in 2-D transforms, are no method of their own: every column has the
+ * results of the 1-D transform above. So the model has nothing for them and says so, and the 2-D transforms of the model
+ * library take every column alone, on the paths of the other shapes. The library under test must equal that. */
 #include "ffts.h"
 #include "ffts_small.h"
 #include "ffts_trig.h"
 
 #include <fenv.h>
 #include <math.h>
+#include <stdlib.h>
 
 #ifndef REF_FUSED
 #error "the model of src/ffts_small.c is fused in every build that has it"
@@ -130,4 +135,13 @@ int ffts_small_init(ffts_plan_t *p, int sign)
     fesetround(mode);
     p->transform = sign < 0 ? forward : inverse;
     return 1;
+}
+
+int ffts_small_has_columns(const ffts_plan_t *p) { (void) p; return 0; }
+
+/* never called */
+void ffts_small_columns(const ffts_plan_t *p, const void *in, void *out, size_t w)
+{
+    (void) p; (void) in; (void) out; (void) w;
+    abort();
 }

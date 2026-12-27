@@ -39,6 +39,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "ffts_nd.h"
 #include "ffts_internal.h"
+#include "ffts_small.h"
 #include "ffts_transpose.h"
 
 static void
@@ -205,6 +206,39 @@ ffts_execute_2d_columns(ffts_plan_t *p, const void *in, void *out)
 
     ffts_nd_columns(p->plans[1], dout, w, h, FFTS_ND_BATCH, p->buf);
 }
+
+/* The largest number of columns of 32 or 64 values that src/ffts_small.c does in place, four at a time. With longer rows a
+ * column would lie in few sets of the caches where their length is a large power of two. */
+#ifndef FFTS_ND_FOUR_MAX
+#define FFTS_ND_FOUR_MAX ((size_t) 3072)
+#endif
+
+/* A complex 2-D transform with such columns: the rows go straight to the output, or to the buffer of the plan if the
+ * output has a byte in common with the input, which must be read first. The columns go from there to the output. No
+ * transpose, and the same bits as in ffts_execute_nd. */
+static void
+ffts_execute_2d_four(ffts_plan_t *p, const void *in, void *out)
+{
+    const size_t w = p->Ns[0];
+    const size_t h = p->Ms[0];
+    const size_t bytes = w * h * sizeof(uint64_t);
+
+    const uint64_t *din = (const uint64_t*) in;
+    uint64_t *rows = (uint64_t*) out;
+
+    ffts_plan_t *plan = p->plans[0];
+    size_t i;
+
+    if ((uintptr_t) in + bytes > (uintptr_t) out && (uintptr_t) out + bytes > (uintptr_t) in) {
+        rows = p->buf;
+    }
+
+    for (i = 0; i < h; i++) {
+        plan->transform(plan, din + (i * w), rows + (i * w));
+    }
+
+    ffts_small_columns(p->plans[1], rows, out, w);
+}
 #endif
 
 FFTS_API ffts_plan_t*
@@ -291,6 +325,10 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
     if (rank == 2 && ffts_nd_use_columns(p->Ns[0], p->Ms[0], FFTS_ND_BATCH,
                                          p->Ns[0] >= p->Ms[0] ? FFTS_ND_COLUMNS_MIN : 8 * FFTS_ND_COLUMNS_MIN)) {
         p->transform = &ffts_execute_2d_columns;
+    }
+
+    if (rank == 2 && p->Ns[0] <= FFTS_ND_FOUR_MAX && ffts_small_has_columns(p->plans[1])) {
+        p->transform = &ffts_execute_2d_four;
     }
 #endif
 

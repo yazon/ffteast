@@ -593,11 +593,20 @@ so the choice of the kernels is in `src/ffts_small.c` alone.
   sum, the output k of a butterfly as a function of k, `fmaf` where the comment says that a product is fused, and the
   factors from the function of the library that gives cos and sin, not from the table. It takes the place of
   `src/ffts_small.c` in the model library, which kern must equal bit for bit in every kind (S5, S6, S7).
+* **Four columns at a time.** `src/ffts_small.c` also does the columns of the 2-D transforms with 32 and 64 rows, four at a time
+  and in place. No result may show it: every column has the bits of the 1-D transform. So the model has no such function
+  (`ffts_small_has_columns` says no), and its 2-D transforms do every column alone, on the paths of the other shapes. The
+  plain library does the same, because the kernels are switched off there, so its equality with ARM32 stays a proof about
+  the 2-D code for all other shapes. `src/ffts_nd.c` and `src/ffts_real_nd.c` have the same object in plain and kern. The
+  comparison with 1-D transforms, the shapes that take this way and the defects are in "The columns of 32 and 64 values"
+  below.
 * **The program.** `e2e/small.c` runs these two sizes in both directions on the library under test (`S6.kern.small`) and on
   its NDK build at API 37 (`S7.small`, every tier, the same output): the plan has no table, and one allocation
-  (`S6.kern.small_alloc`, from `e2e/alloc_fail.c`); every value of the constant tables is the float next to the exact one,
+  (`S6.kern.small_alloc`, from `e2e/alloc_fail.c`, which also holds 2-D plans with 32 and 64 rows to the seven and ten that
+  they need without the columns four at a time); every value of the constant tables is the float next to the exact one,
   computed with 113 bits; the error of 256 inputs is within the numeric bound; the registers that the ABI keeps and the
-  FPCR stay as they are (the canary of the oracle); the buffers lie 0, 4, 8 and 12 bytes after or before an inaccessible page,
+  FPCR stay as they are (the canary of the oracle), also in a complex and a real 2-D transform with so many rows and seven
+  columns; the buffers lie 0, 4, 8 and 12 bytes after or before an inaccessible page,
   apart and in place, and overlap by every number of floats. In place is a property of these two kernels that the gate
   keeps, and that the library does not promise: complex 1-D of a power of two N ≥ 32 stays unsupported.
 * **The words.** The same program prints the hash of the results for eight patterns of inputs under FPCR = 0, FZ|DN and
@@ -611,8 +620,8 @@ The controls: `S8.small` changes one line of `src/ffts_small.c` in the library u
 what each does): a wrong sign in either butterfly, exchanged lanes of the factors and of the transpose, a product not fused
 or the wrong one rounded, sqrt(1/2) and one value of each table wrong in the last bit, the sign of the sine of 0, the
 product with 1 − 0·i left out, the order of the outputs, one store of the inverse transform without the exchange, a write
-before the input is read, an input taken for aligned, a read and a write past the end, a changed FPCR, a changed register,
-and a plan with a table. Pinned are the sizes at which the end-to-end harness differs from the model, whether the numeric
+before the input is read, an input taken for aligned, a read and a write past the end, a changed FPCR and a changed register,
+both also in the code for four columns, and a plan with a table. Pinned are the sizes at which the end-to-end harness differs from the model, whether the numeric
 bound sees it, the sizes, cases and flags of `e2e/small.c`, and the patterns whose words change.
 
 ### The real transforms of the even sizes that are no power of two
@@ -816,11 +825,13 @@ N = 256: every other size N/2 has a complex transform that works in place too, N
 does them. The loop harness of AB, whose inner transform flags the overlap itself, sees this path at every N ≤ 256
 (`AB.cplant_overlap`, `AB.cplant_edge`).
 
-`e2e/nd_bufs.c` does the same for 2-D transforms, first the complex ones. The AArch64 NEON build takes the columns of a
-large transform in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every
-other transform goes through the whole buffer. Fourteen shapes lie on both sides of each condition: square, wide and tall
-ones, sizes that are no power of two, heights that are no multiple of 8, a last batch of one, two, six, seven and twelve
-columns, and a tall one whose two parts would not fit. The reference is the definition by 1-D transforms, every row and then every
+`e2e/nd_bufs.c` does the same for 2-D transforms, first the complex ones. The AArch64 NEON build does the columns of 32 and
+64 values four at a time ("The columns of 32 and 64 values" below). Of the other shapes it takes the columns of a large
+transform in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every other
+transform goes through the whole buffer. Sixteen shapes lie on both sides of each condition of the batches: square, wide
+and tall ones, sizes that are no power of two, heights that are no multiple of 8, a last batch of one, two, six, seven and
+twelve columns, a tall one whose two parts would not fit, and two with 32 and 64 rows that are too wide for the other way.
+The reference is the definition by 1-D transforms, every row and then every
 column copied together, with 1-D plans of the same library. A 1-D transform gives the same bits at every address, so the
 comparison is word for word, which a DFT would not allow; S6 proves the 1-D transforms on their own. Every shape runs in
 both directions with buffers apart, 0, 4 or 8 bytes after or before an inaccessible page, in place, touching on either
@@ -834,10 +845,10 @@ batch size of the real transforms, and three strides of the transpose. The condi
 before the input gives the right words in batches too, so a condition that is one value looser on that side is no
 defect, and the control pins that it raises no flag.
 
-The same program runs real 2-D transforms, twenty-one more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
+The same program runs real 2-D transforms, twenty-five more shapes h × w, whose complex arrays have m = w/2 + 1 columns. The
 forward transform takes batches of 8 columns if h · m ≥ 2^17 and h ≤ 8 m, and if the buffers, which have different
 lengths, have no byte in common. The last batch has m mod 8 columns: always one if w is a power of two, as in seven of the
-shapes, and every number from one to eight in the others. The inverse transform always goes through the
+shapes, and every number from one to eight in the others. The inverse transform of these shapes always goes through the
 whole buffer; its reference is every column and then every row. It runs at the same shapes, and no defect of the batches
 shows there. Ten shapes run at several offsets and shifts, two of them at all; the shapes that are there for a limit
 or a last batch run once in each direction. The limits cannot show in the results, because both paths give the same words, so changing
@@ -849,11 +860,36 @@ shape shows a defect of that condition. For the same reason batches of 16 column
 right words. Two more defects are the condition of the overlap on either side. Exchanging the two lengths in it is no
 defect, for the same reason as the looser condition above, and the control pins that too.
 
-The real 2-D shapes of all other tests have at most 256 × 64 values and go through the whole buffer. Of the complex
-shapes of `e2e/ffts_hash.c` and `ab/ab_hash.c`, 16 × 1024, 256 × 256 and 160 × 192 (the last one in `e2e/ffts_hash.c`
-only) take the batches out of place, with full batches only; in place they and all other shapes go through the whole buffer. The generic C and the ARM32 builds
-have no batches, so `S6.plain.a32` compares the two ways with each other. The shapes of `e2e/c2d_dft.c` are too small
-for the batches.
+**The columns of 32 and 64 values.** With 32 or 64 rows the library under test does the columns with the kernels of
+`src/ffts_small.c` for four columns at a time, in place, up to 3072 complex columns; a real transform takes them up to 4097,
+but from 3072 on not where their number is a multiple of 512. The last one to three columns go through a buffer of four.
+The rows go straight to the output, or to the plan's buffer if the two buffers have a byte in common. In an inverse real
+transform the columns come first and go to that buffer, so its input is never written. Twelve complex and fourteen real
+shapes take this way, with every number of columns left over, with fewer than four columns and on both sides of each limit.
+They run with the cases above and, but for the widest, with two more: inputs with one infinity or NaN, and inputs of zeros
+of both signs (`special`, `zeros`; a NaN equals every NaN). Only these show whether the product with the factor 1 − 0·i is
+done as in a 1-D transform.
+
+The results do not name the way, because both give the same words. So the program is linked with
+`ld --wrap=ffts_small_columns` and reports, for each shape and direction, whether this function was called and whether it
+worked in the output or from another place. `S6.kern.nd_ways` compares the shapes with a pinned list (`NF_WAYS`), on the
+shipped code and without a planted defect, and `S7.nd_bufs` does the same. A way that is silently not taken, and a limit that
+moves, turn it red. The control `S8.nd_four` changes one line of `src/ffts_small.c`, `src/ffts_nd.c` or `src/ffts_real_nd.c`
+each (`NF_PLANTS` in `run_gate.sh` says what each does). Pinned are the shapes, cases and flags, and the shapes that go another
+way: lanes exchanged, a factor of another row, the product with 1 − 0·i left out, one store of the inverse without the
+exchange of the parts, a write before the input is read, rows one column too short, one column of the rest too few and one too
+many, a read and a write behind the matrix, the first row missing, the condition of the overlap looser on either side, the
+input of the inverse transform written or read too late, each limit moved in both directions, the rows always through the
+buffer, and the way never taken.
+
+The real 2-D shapes of all other tests are too small for the batches. Of the complex shapes of `e2e/ffts_hash.c` and
+`ab/ab_hash.c`, 16 × 1024, 256 × 256 and 160 × 192 (the last one in `e2e/ffts_hash.c` only) take the batches out of
+place, with full batches only; in place they go through the whole buffer, as all others with neither 32 nor 64 rows do. The
+generic C and the ARM32 builds have no batches, so `S6.plain.a32` compares the two ways with each other. The shapes of
+`e2e/c2d_dft.c` are too small for the batches. In both programs the shapes with 32 and 64 rows (complex 32 × 8, 32 × 256,
+64 × 16 and 64 × 64, real 32 × 16, 64 × 64 and, in `e2e/ffts_hash.c` only, 64 × 96) have their columns done four at a time in the
+library under test. The plain library, the C model, generic C and ARM32 do every column alone, so the comparisons of the
+library under test with the model (S5, S6, S7) compare these two ways, with special values and in every FPCR mode too.
 
 Last, the program runs complex 1-D transforms of 33 sizes 2^a · 3^b · 5^c, from 3 to 15360 ("The sizes
 2^a · 3^b · 5^c" above). For a ≥ 2, twelve of them, the power-of-two transforms write to the output while others are still
