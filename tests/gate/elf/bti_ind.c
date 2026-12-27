@@ -8,7 +8,8 @@
  * through a volatile function pointer (BLR). Built with -mbranch-protection=standard and linked statically against a
  * library built the same way, the program is marked BTI, so its code pages are guarded under qemu-aarch64 -cpu max,
  * and a BLR to an entry without a "bti c" landing pad stops it with SIGILL. Both calls must give identical output.
- * e and o run on a real plan of the library (ffts_init_1d: N = 64 takes the e kernels, N = 128 the o kernels), x4 on
+ * e and o run on a real plan of the library (ffts_init_1d: N = 256 takes the e kernels, N = 128 the o kernels; the plans
+ * for N = 32 and 64 are those of src/ffts_small.c, without the tables of these kernels), x4 on
  * 16 complex values with 8 twiddle floats, x8 and x8_t on 64 complex values with 48 twiddle floats (24 per 32
  * values), as src/ffts_static.c calls them.
  * Prints one line per kernel and "bti_ind: <n> of 10 kernels ..." last; exit 0 if all ten matched, 1 otherwise.
@@ -88,8 +89,8 @@ int main(void)
 {
     int n = 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
-    LEAF(neon_static_e_f, 64, -1);
-    LEAF(neon_static_e_i, 64, 1);
+    LEAF(neon_static_e_f, 256, -1);
+    LEAF(neon_static_e_i, 256, 1);
     LEAF(neon_static_o_f, 128, -1);
     LEAF(neon_static_o_i, 128, 1);
     X4(neon_static_x4_f);

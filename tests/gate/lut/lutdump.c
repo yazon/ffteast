@@ -11,7 +11,10 @@
  *   i64 offsets[N/8]
  *   i64 is[N]   (N entries; no assembly path reads them, dumped for completeness)
  *   f32 ee_ws[4], eo_ws[4], oe_ws[4]   (16 bytes each, as the kernels read them; zeros where the plan has none)
- * usage: lutdump <out-file> [peek]; with a second argument it also prints the first twiddles of N = 1024, forward.
+ * usage: lutdump <out-file> [<LGMIN> [peek]]
+ *   LGMIN  begins with N = 2^LGMIN, 5 by default: 7 for the library under test, whose plans for N = 32 and 64 have no
+ *          tables (src/ffts_small.c)
+ *   peek   prints the first twiddles of N = 1024, forward, too
  * Exit status: 0, 1 if the file cannot be opened, 2 if a plan cannot be created.
  */
 #include <stdio.h>
@@ -25,7 +28,7 @@
 int main(int argc, char **argv){
   FILE *f = fopen(argv[1], "wb");
   if (!f) return 1;
-  for (int lg = 5; lg <= LGMAX; lg++) for (int sg = -1; sg <= 1; sg += 2) {
+  for (int lg = argc > 2 ? atoi(argv[2]) : 5; lg <= LGMAX; lg++) for (int sg = -1; sg <= 1; sg += 2) {
     size_t N = (size_t)1 << lg;
     ffts_plan_t *p = ffts_init_1d(N, sg);
     if (!p) { fprintf(stderr, "init failed N=%zu\n", N); return 2; }
@@ -39,7 +42,7 @@ int main(int argc, char **argv){
     { static const float z[4] = {0, 0, 0, 0};   /* ee/eo/oe_ws are NULL without HAVE_NEON (src/ffts.c) */
       fwrite(p->ee_ws ? p->ee_ws : z, 4, 4, f); fwrite(p->eo_ws ? p->eo_ws : z, 4, 4, f);
       fwrite(p->oe_ws ? p->oe_ws : z, 4, 4, f); }
-    if (argc > 2 && lg == 10 && sg == -1) {   /* human-readable peek: first 3 LUTs, N=1024 forward */
+    if (argc > 3 && lg == 10 && sg == -1) {   /* human-readable peek: first 3 LUTs, N=1024 forward */
       const float *w = (const float*)p->ws;
       printf("N=1024 sign=-1 n_luts=%zu nbytes=%llu ws_is:", p->n_luts, (unsigned long long)nb);
       for (size_t k = 0; k < p->n_luts; k++) printf(" %zu", p->ws_is[k]);

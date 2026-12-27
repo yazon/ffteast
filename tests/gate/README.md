@@ -179,11 +179,13 @@ four of them on glibc:
   of the copy must fail the check of S2, and its four default configures of R the check of R. Another copy without the
   Apple and Windows exclusions must fail R's check in its Apple and Windows configures;
 * plain (every tier): the committed e and o kernels with the plain x source, the generic C real 1-D loops and the passes
-  of 3 and 5 with every product rounded (`patches/plain.patch`). No operation of this library is fused, and it equals the
-  ARM32 references;
+  of 3 and 5 with every product rounded, and the kernels of `src/ffts_small.c` for 32 and 64 points switched off
+  (`patches/plain.patch`), so that these sizes run the assembly kernels too. No operation of this library is fused, and it
+  equals the ARM32 references;
 * model (every tier): `scaffold/ref_kernels.c` and `oracle/ref.c` built with `-DREF_FUSED`, C stand-ins with the
   kernels' signatures, the real 1-D loops of the library under test in plain C with `fmaf` (`patches/model.patch`,
-  on top of `plain.patch`), and `scaffold/mixed_model.c` in the place of `src/ffts_mixed.c`. It is the reference of kern;
+  on top of `plain.patch`), `scaffold/mixed_model.c` in the place of `src/ffts_mixed.c` and `scaffold/small_model.c` in
+  that of `src/ffts_small.c`. It is the reference of kern;
 * scaf (full tier): the stand-ins with `oracle/ref.c` as it is, on the sources of plain. They test everything around the
   kernels on its own: the CMake wiring, the driver schedule of `src/ffts_static.c`, the plan, the twiddle-table layout A
   and the allocator.
@@ -200,14 +202,16 @@ dump its pinned sha256 (else exit 3); `lut/lutspec.c`, a scalar statement of lay
 `p->ws`; and `oracle/g1_gen.c` linked with `ld --wrap` on the ten kernels, which must write the four files of
 `oracle/SHA256SUMS` (kern: these files recorded again with the model, below) with no footprint violation: every kernel
 call of the driver, its arguments and the plan tables equal those of ARM32. `oracle/g1_e2e.c` compares the end-to-end
-results with the last golden pass.
+results with the last golden pass. On kern these four begin with N = 128 (`KERN_LG`), and what the references have of
+N = 32 and 64 is left out: there the library calls no assembly kernel and its plans have no tables ("The transforms of 32
+and 64 points" below).
 
 S2 checks the kern builds (glibc with GCC, the NDK with clang): `nm` finds the ten kernels in their objects and nothing
 of `ref.c`; the kernel scans of `tools/neon64/` and the `.text` pins of S1 hold for the objects CMake built; the
 instruction scan and the warning sets as for the generic C build (clang has its own pinned set for the NEON build,
 `WARN_CLANG_NEON` in `lib.sh`), with the exact number of fused operations of each object: `FUSED_OPS` in the x object,
-`FUSED_REAL` in that of `src/ffts_real.c`, `FUSED_MIXED` in that of `src/ffts_mixed.c`, none in any other
-(`S2.neon_fused`); every shared library exports exactly
+`FUSED_REAL` in that of `src/ffts_real.c`, `FUSED_MIXED` in that of `src/ffts_mixed.c`, `FUSED_SMALL` in that of
+`src/ffts_small.c`, none in any other (`S2.neon_fused`); every shared library exports exactly
 the API, and every linked file has a non-executable stack. `elf/inline_asm.py` checks the inline assembly of the library
 (`S2.inline_asm`), which the scans of the kernel objects do not reach. It reads each asm statement of the C sources from
 the output of the compiler's preprocessor and takes the registers that every instruction reads and writes from a closed
@@ -386,7 +390,8 @@ rule for the process ids (`S8.v7a_pid`).
 
 The library under test fuses the twiddle products of the x kernels (x4, x8, x8_t; `tools/neon64/README.md`, "The fused
 form of the x kernels", has the rule), products of the real 1-D loops (`src/ffts_real.c`, whose comment has
-theirs) and products of the passes of 3 and 5 ("The sizes 2^a · 3^b · 5^c" below). The real loops also compute the outputs k and N/2 − k together, from one table, and so add in another order
+theirs), products of the passes of 3 and 5 ("The sizes 2^a · 3^b · 5^c" below) and products of the transforms of 32 and 64
+points, which have an algorithm of their own ("The transforms of 32 and 64 points" below). The real loops also compute the outputs k and N/2 − k together, from one table, and so add in another order
 than the generic C loops. The results therefore differ from those of the ARM32 assembly in the last bits, and no ARM32
 output can be compared with them. Three links prove it, and the names of the criteria say which one a criterion belongs
 to:
@@ -395,14 +400,15 @@ to:
    work directory; its sha256 is pinned (`PLAIN_SHA`) and it is never committed. The x kernels were committed in this
    form before they were fused. With the committed e and o kernels, the generic C real loops with their two tables and
    the passes of 3 and 5 without fused operations (`patches/plain.patch` turns off the condition that selects the
-   AdvSIMD loops and the one that selects the fused operations, and turns on a line that only the C loops need) it gives the ARM32 results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
+   AdvSIMD loops, the one that selects the fused operations and the switch of `src/ffts_small.c`, and turns on a line that only the C loops need) it gives the ARM32 results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
 2. **The rule.** The committed x kernels compute the expressions of the ARM32 source, each twiddle sum fused at its
    place and in the way that the rule says. `check_x48.py --form fused` proves it symbolically; it derives the fused
    expressions itself (S1). `S8.fused.*` are the mutants and controls of this form.
 3. **The library under test = the C model.** The model is written from the rule and not from the assembly or the
    generator: `oracle/ref.c` built with `-DREF_FUSED`, whose x4 and x8 call `fmaf` in the places that the rule names and
    compute im(z·conj w) negated, as the kernels do, and the real transforms from their formulas, one pair of outputs at
-   a time, with `fmaf` (`patches/model.patch`).
+   a time, with `fmaf` (`patches/model.patch`); `scaffold/mixed_model.c` and `scaffold/small_model.c` are the same for
+   `src/ffts_mixed.c` and `src/ffts_small.c`.
    Without the macro `ref.c` is the model of the ARM32 kernels. The library under test, called kern, must equal the
    model bit for bit in every kind, sign, pattern, offset and FPCR mode. Criteria: `S<n>.kern.*`.
 
@@ -443,8 +449,8 @@ Everything that is not a fused sum is tied to ARM32 in the third link too:
   require some in each of the three kernels;
 * S6 requires that kern differs from plain in the pinned number of runs, and in none of complex 1-D N ≤ 16, which calls
   no x kernel (`S6.kern.differs`; some inputs give the same words in both forms);
-* AB requires that plain and kern differ in the code of `src/ffts_real.c`, of `src/ffts_mixed.c` and of the x kernels
-  only (`AB.objects`), so what plain proves about every other object holds for kern.
+* AB requires that plain and kern differ in the code of `src/ffts_real.c`, of `src/ffts_mixed.c`, of `src/ffts_small.c`
+  and of the x kernels only (`AB.objects`), so what plain proves about every other object holds for kern.
 
 The model gives the NaN results of the kernels' instructions only up to the payload, so the comparisons under FPCR = 0
 canonicalise NaNs; the loop harness of AB compares the real loops with their NaN payloads, which `model.patch` computes.
@@ -457,10 +463,28 @@ consistently.
 **The symmetries.** `e2e/symmetry.c` checks identities that an FFT can keep exactly, through the public API: a real
 input gives X[N−k] = conj X[k] (`real`), an imaginary one −conj X[k] (`imag`), a Hermitian one a real output (`herm`);
 the inverse of the conjugate input is the conjugate of the forward transform (`conj`); F(−x) = −F(x) (`neg`); a real 2-D
-input gives a point-symmetric output (`real2`); F(i·x) = i·F(x) (`rot`). Words are compared as numbers, so +0 equals −0.
-Complex 1-D N = 2^5…2^16 and five 2-D shapes, both directions. The plain library keeps all seven (`S6.plain.symmetry`).
-The library under test keeps the first six (`S6.kern.symmetry`), because the rule rounds the product with the real part
-of the data in every sum; it does not keep `rot`, and the criterion reports how often that is violated.
+input gives a point-symmetric output (`real2`); F(i·x) = i·F(x) (`rot`); a real input gives an exact 0 as the imaginary
+part of X[0] and X[N/2] (`ends`, a part of `real`); the inverse of the input with real and imaginary part exchanged is the
+forward transform with them exchanged (`swap`, which is `conj` and `rot` together). Words are compared as numbers, so +0
+equals −0. Complex 1-D N = 2^5…2^16 and eight 2-D shapes, both directions. The plain library keeps all nine
+(`S6.plain.symmetry`).
+
+The library under test keeps, where every dimension has 128 points or more, all but `rot` and `swap`
+(`S6.kern.symmetry`), because the rule rounds the product with the real part of the data in every sum. **In a transform of 32
+or 64 points, and in a 2-D one with such a dimension, it keeps only `neg`, `ends` and `swap`.** There `real`, `imag`,
+`herm`, `conj` and `real2` are not exact any more, as they were when the assembly kernels did these sizes: the spectrum of a
+real input, taken with a complex transform, is Hermitian up to the rounding error only. The reason is the
+decomposition, not a defect: the first step multiplies its outputs k and R − k by w^(nk) and w^(n(R−k)), which are not
+conjugates of each other, so the two are rounded differently. (The passes of 3 and 5 do not keep the identities either.)
+Which identities are expected where is said in one place, `SYM_EXACT`, `SYM_FROM` and `SYM_SMALL` in `run_gate.sh`.
+
+An identity that is not exact is not without a check. For each identity and size the program takes the RMS of the
+difference of the two sides relative to the RMS of the output, and `S6.kern.symmetry_rms` requires at most the numeric error
+bound of the size, 2^-24 · (1 + 0.15 log2 N), for all of them, `rot` and `swap` at the larger sizes too. The two sides
+are two results of the same accuracy. Within the error bound they could differ by twice as much; the errors are close to
+independent, so 1.4 times the error of one is what to expect, and that is 0.6 to 0.7 of the bound. Measured are 0.24 to
+0.71 below 128 points and 0.77 above. The control `S8.small_symmetry` has two defects of `src/ffts_small.c`: one breaks
+`ends` and `swap`, the other none of the exact identities, and only the bound sees it. RMode = RM breaks `neg`.
 
 **The controls (S8).** `mutants/fused.txt` has the mutants of the committed x source, judged
 like the others (C with `--form fused`, S2 with exactly 56 fused operations, S3 on the re-recorded references) against
@@ -477,7 +501,7 @@ symbolic checker sees the exchanged operands, which can change nothing but a NaN
 * `S8.fused.model`: with a model that is not fused and the plain kernels, every comparison of the x harness passes, and
   only the count of differences to ARM32, which S4 requires, shows that nothing fused was tested;
 * `S8.fused.symmetry`: the library under test with the mutant `round01`, one sum of x4 with the wrong product rounded,
-  violates `real`, `imag`, `herm`, `conj` and `real2`. `neg` holds for every form under rounding to nearest; the
+  violates `real`, `imag`, `herm`, `conj` and `real2` from N = 128 on, where the x kernels run. `neg` holds for every form under rounding to nearest; the
   unchanged library violates it under RMode = RM, and `rot`, which only the plain library must keep, in the default mode;
 * `S8.fused.e2e`: the same library differs from the model run by run, and stays within the numeric error bound, which
   would not see the defect;
@@ -554,6 +578,43 @@ that are too short for three transforms, which the sanitizers see. `S8.mixed_sse
 power-of-two transform to an output without alignment, which stops it. `FFTS_MIXED_PART`, the size up to which the passes
 are done part by part, changes no result, so no check can pin its value; the sizes of `mixed` lie on both sides of it.
 
+### The transforms of 32 and 64 points
+
+The AArch64 NEON build does complex transforms of 32 and 64 points with the kernels of `src/ffts_small.c`, C with
+AdvSIMD intrinsics: 4 × 8 and 8 × 8 points, with fused operations. Everything that has such a transform inside uses them:
+real 1-D N = 64 and 128, the sizes 2^a · 3^b · 5^c with a = 5 and 6, Bluestein's algorithm for short sizes, rows and columns
+of 2-D and 3-D transforms. The assembly kernels e, o, x4 and x8_t no longer run at these sizes in the library under test.
+What the gate says about them there comes from S3, S4 and S5, which call the committed kernels directly from N = 32 on, and
+from plain, where they still run; the checks at the level of the library begin with N = 128 on kern (the plan tables,
+`g1_gen`, `g1_e2e`, the symmetries, the kernels e in `elf/bti_ind.c`). `src/ffts.c` has the same object in plain and kern,
+so the choice of the kernels is in `src/ffts_small.c` alone.
+
+* **The model.** `scaffold/small_model.c` is scalar C, written from the formulas in its first comment: one loop for each
+  sum, the output k of a butterfly as a function of k, `fmaf` where the comment says that a product is fused, and the
+  factors from the function of the library that gives cos and sin, not from the table. It takes the place of
+  `src/ffts_small.c` in the model library, which kern must equal bit for bit in every kind (S5, S6, S7).
+* **The program.** `e2e/small.c` runs these two sizes in both directions on the library under test (`S6.kern.small`) and on
+  its NDK build at API 37 (`S7.small`, every tier, the same output): the plan has no table, and one allocation
+  (`S6.kern.small_alloc`, from `e2e/alloc_fail.c`); every value of the constant tables is the float next to the exact one,
+  computed with 113 bits; the error of 256 inputs is within the numeric bound; the registers that the ABI keeps and the
+  FPCR stay as they are (the canary of the oracle); the buffers lie 0, 4, 8 and 12 bytes after or before an inaccessible page,
+  apart and in place, and overlap by every number of floats. In place is a property of these two kernels that the gate
+  keeps, and that the library does not promise: complex 1-D of a power of two N ≥ 32 stays unsupported.
+* **The words.** The same program prints the hash of the results for eight patterns of inputs under FPCR = 0, FZ|DN and
+  RMode = RM, and the model must print the same (`S6.kern.small_model`): uniform and wide values, sparse inputs and inputs of
+  nothing but zeros of both signs, every single impulse ±1 on a background of either zero, subnormal and huge numbers, NaNs
+  and infinities (NaNs as one pattern under IEEE rules, because the compiler chooses between two). Only the zeros and the
+  infinities show whether the product with the factor 1 − 0·i is done.
+* **Fused operations.** `S2.neon_fused` pins their number in the object (`FUSED_SMALL`), the same for GCC and clang.
+
+The controls: `S8.small` changes one line of `src/ffts_small.c` in the library under test (`SM_PLANTS` in `run_gate.sh` says
+what each does): a wrong sign in either butterfly, exchanged lanes of the factors and of the transpose, a product not fused
+or the wrong one rounded, sqrt(1/2) and one value of each table wrong in the last bit, the sign of the sine of 0, the
+product with 1 − 0·i left out, the order of the outputs, one store of the inverse transform without the exchange, a write
+before the input is read, an input taken for aligned, a read and a write past the end, a changed FPCR, a changed register,
+and a plan with a table. Pinned are the sizes at which the end-to-end harness differs from the model, whether the numeric
+bound sees it, the sizes, cases and flags of `e2e/small.c`, and the patterns whose words change.
+
 ### The real transforms of the even sizes that are no power of two
 
 A real 1-D transform takes every even N ≥ 4, and a real 2-D one every such last size. The complex transform inside has
@@ -597,8 +658,8 @@ Stage AB (full and release tiers) checks that the plain library computes bit-ide
 NaN payloads included. It builds base from `git archive v0.10.0`, which has no fused operation, into the work directory
 (the tag must be in the clone; CI checks out the full history with its tags) with the toolchain file and CMake options of
 the library under test. The candidate, cand, is the plain library of S6, because the library under test rounds
-otherwise. `AB.objects` ties the two together: every object of plain but those of `src/ffts_real.c` and of the x kernels
-has the code of the library under test, with GCC and with the NDK's clang. The harness of this
+otherwise. `AB.objects` ties the two together: every object of plain but those of `src/ffts_real.c`, `src/ffts_mixed.c`,
+`src/ffts_small.c` and the x kernels has the code of the library under test, with GCC and with the NDK's clang. The harness of this
 stage, `ab/ab_hash.c`, linked against each, runs one corpus through the public API under `qemu-aarch64 -cpu
 cortex-a53`, and the two outputs must be identical byte for byte. Each output line carries a 128-bit hash of the raw
 bit patterns of one execution's output, so zero signs and NaN payloads count. The harness is separate from
@@ -751,7 +812,9 @@ library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`), 
 targets, whose loops have one path but read and write next to the ends of the buffers for an odd N/2 (`S6.even_bufs`,
 `S7.even_bufs`, `R.even_bufs`). The control `S8.real_bufs` plants ten defects of the pairs, the table, the middle output,
 the copy and the choice of the path, each seen at its sizes N. The direct path with overlapping buffers shows only for
-N = 64, 128 and 256: every other size N/2 has a complex transform that works in place too.
+N = 256: every other size N/2 has a complex transform that works in place too, N/2 = 32 and 64 since `src/ffts_small.c`
+does them. The loop harness of AB, whose inner transform flags the overlap itself, sees this path at every N ≤ 256
+(`AB.cplant_overlap`, `AB.cplant_edge`).
 
 `e2e/nd_bufs.c` does the same for 2-D transforms, first the complex ones. The AArch64 NEON build takes the columns of a
 large transform in batches, through two small parts of the plan's buffer, if the buffers have no byte in common; every
