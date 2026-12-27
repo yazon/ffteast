@@ -5,9 +5,10 @@
 # condition of the AArch64 real transforms of src/ffts_real.c turned off, so that the library runs the generic C loops
 # with their two tables, as the builds without SIMD code do, with the zero that these set in the imaginary part of
 # output 0 (the second change there), and that of the fused operations in the passes of 3 and 5 of src/ffts_mixed.c,
-# which then multiply and add as in every other build. With the plain form of the x kernels, which
-# tools/neon64/regen.sh --plain writes, the library then has no fused multiply-add and gives the results of the ARM32
-# NEON build bit for bit.
+# which then multiply and add as in every other build, and the kernels of src/ffts_small.c switched off, so that the
+# transforms of 32 and 64 points run the e, o, x4 and x8_t kernels as every larger power of two does. With the plain form
+# of the x kernels, which tools/neon64/regen.sh --plain writes, the library then has no fused multiply-add and gives the
+# results of the ARM32 NEON build bit for bit.
 --- a/src/ffts_mixed.c
 +++ b/src/ffts_mixed.c
 @@ -38,7 +38,7 @@
@@ -39,3 +40,14 @@
      /* These loops leave a rounding error here, where finite input should give 0. For powers of two it stays, so that their
       * results do not change. */
      if (N & (N - 1)) {
+--- a/src/ffts_small.c
++++ b/src/ffts_small.c
+@@ -22,7 +22,7 @@
+
+ /* With 0 these sizes go the way of the larger powers of two, through the kernels of src/neon64_static_*.S. */
+ #ifndef FFTS_SMALL_KERNELS
+-#define FFTS_SMALL_KERNELS 1
++#define FFTS_SMALL_KERNELS 0
+ #endif
+
+ #if FFTS_SMALL_KERNELS && defined(HAVE_NEON) && defined(__aarch64__)

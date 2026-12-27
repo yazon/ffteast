@@ -6,6 +6,8 @@
  * statement of layout A (the __arm__ && HAVE_NEON table loops of src/ffts.c@b22d839), compared word for word with
  * p->ws of real plans of the library, N = 2^5 ... 2^20, both signs. Also checks ws_is[i] == 6*2^i - 8 (i >= 1),
  * ws_is[0] == 0, and lastlut - ws == (6*2^L - 8) complex values.
+ * usage: lutspec [<LGMIN>]     begins with N = 2^LGMIN, 5 by default: 7 for the library under test, whose plans for N = 32
+ *                              and 64 have no tables (src/ffts_small.c)
  * Prints "layout-A scalar spec vs p->ws: <words> words compared, <n> mismatches"; exit 0 if there is none.
  */
 #include <stdio.h>
@@ -16,9 +18,9 @@
 #include "ffts_internal.h"
 #include "ffts_trig.h"
 static uint32_t bits(float f){ uint32_t u; memcpy(&u, &f, 4); return u; }
-int main(void){
+int main(int argc, char **argv){
   long bad = 0, words = 0;
-  for (int lg = 5; lg <= 20; lg++) for (int sg = -1; sg <= 1; sg += 2) {
+  for (int lg = argc > 1 ? atoi(argv[1]) : 5; lg <= 20; lg++) for (int sg = -1; sg <= 1; sg += 2) {
     size_t N = (size_t)1 << lg, leaf_N = 8, L = ffts_ctzl(N / leaf_N);
     size_t m = leaf_N << (L - 2);
     ffts_cpx_32f *tmp = malloc(m * sizeof *tmp);

@@ -41,6 +41,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ffts_internal.h"
 #include "ffts_chirp_z.h"
 #include "ffts_mixed.h"
+#include "ffts_small.h"
 #include "ffts_static.h"
 #include "ffts_trig.h"
 #include "macros.h"
@@ -357,6 +358,13 @@ ffts_init_1d(size_t N, int sign)
 
     p->destroy = ffts_free_1d;
     p->N = N;
+
+#if defined(HAVE_NEON) && defined(__aarch64__)
+    /* N = 32 and 64 */
+    if (ffts_small_init(p, sign)) {
+        return p;
+    }
+#endif
 
     if (N >= 32) {
         /* generate lookup tables */

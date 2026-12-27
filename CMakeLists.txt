@@ -524,6 +524,8 @@ set(FFTS_SOURCES
 if(ENABLE_NEON)
   if(FFTS_TARGET_AARCH64)
     list(APPEND FFTS_SOURCES
+      src/ffts_small.c
+      src/ffts_small.h
       ${FFTS_A64_NEON_SOURCES}
     )
   else()

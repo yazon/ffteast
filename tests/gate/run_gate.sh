@@ -21,17 +21,19 @@
 #
 # Roles. The library under test, the default AArch64 configure, fuses the twiddle products of the x kernels (x4, x8 and
 # x8_t, src/neon64_static_x.S), products of the passes of 3 and 5 for the sizes 2^a * 3^b * 5^c (src/ffts_mixed.c) and
-# products of the real 1-D loops (src/ffts_real.c), which also add in another order than the generic C ones, so its results
-# are not those of the ARM32 assembly in the last bits. Three links prove it, and the names of the criteria say which one a criterion belongs to:
+# products of the real 1-D loops (src/ffts_real.c), which also add in another order than the generic C ones, and it does
+# 32 and 64 points with other passes, fused too (src/ffts_small.c), so its results are not those of the ARM32 assembly in
+# the last bits. Three links prove it, and the names of the criteria say which one a criterion belongs to:
 #   plain   the plain form, every product rounded: a library built in the work directory from the committed e and o
 #           kernels, the x source of "gen_x48.py --form plain" (PXS; its sha256 is pinned, it is never committed), the
-#           generic C real loops and the passes of 3 and 5 with every product rounded (patches/plain.patch). It equals the
-#           ARM32 references bit for bit
+#           generic C real loops, the passes of 3 and 5 with every product rounded, and the assembly kernels for 32 and
+#           64 points as well (patches/plain.patch). It equals the ARM32 references bit for bit
 #   fused   the rule: the committed x kernels compute what the plain ones compute, with each twiddle sum fused at its
 #           place. check_x48.py --form fused proves it (S1); S8.fused.* are the controls of the checks of this form
 #   model   the C model: oracle/ref.c built with -DREF_FUSED behind scaffold/ref_kernels.c, and the real loops in plain C
 #           with fmaf (patches/model.patch on top of plain.patch), written from the rules and not from the assembly, and
-#           scaffold/mixed_model.c, the same for the sizes 2^a * 3^b * 5^c, in the place of src/ffts_mixed.c. Without
+#           scaffold/mixed_model.c and scaffold/small_model.c, the same for the sizes 2^a * 3^b * 5^c and for 32 and 64
+#           points, in the place of src/ffts_mixed.c and src/ffts_small.c. Without
 #           fused operations mixed_model.c also gives the references a32, e3 and e3z these sizes, for which b22d839 takes
 #           Bluestein's algorithm. scaffold/real_model.c gives them, and a32n, the real transforms of the even sizes that
 #           are no power of two, which b22d839 does not have
@@ -93,7 +95,7 @@
 #       tier: the guards stop the build: the AArch64 configure with each refused floating-point flag (CMake
 #       FATAL_ERROR), and the #error of ffts.c under -ffast-math and under -fno-signed-zeros.
 #       plain: the static scan of the plain x object with the rules of that form, no fused operation in the plain and
-#       the scaffold library, the Armv8.0-A vocabulary. model: fused operations in the three fused parts of the library
+#       the scaffold library, the Armv8.0-A vocabulary. model: fused operations in the four fused parts of the library
 #       and nowhere else; the real loops of the model and of plain are C (REAL_LOOP_C): in ffts_real.c.o the pinned
 #       number of fused operations (model 1, plain 0) and no vector one, and in the preprocessed source no trace of the
 #       AdvSIMD loop
@@ -148,11 +150,15 @@
 #       plan-table dump of lut/lutdump.c equals a32's byte for byte (a32's equals its pinned sha256, else exit 3),
 #       lut/lutspec.c finds layout A in every plan, oracle/g1_gen.c with ld --wrap on the ten kernels writes the four
 #       files of oracle/SHA256SUMS (kern: the references of S3 for it, and the same calls) without a footprint
-#       violation, and oracle/g1_e2e.c equals the last golden pass (kern: of those references); the install smoke test
+#       violation, and oracle/g1_e2e.c equals the last golden pass (kern: of those references); these four on kern from
+#       N = 128 on, because its 32 and 64 points have no tables and call no assembly kernel; the install smoke test
 #       of the library under test. e2e/plan_args.c: the constructors of the real transforms accept exactly the sizes and
 #       ranks that give right results (compared with a double-precision DFT) and return NULL for every other one, in the
-#       library under test and the generic C build. e2e/symmetry.c: seven exact identities of the transform hold in
-#       plain, and the six that the fused form keeps in the library under test. e2e/plan_mem.c on an x86-64 build of the
+#       library under test and the generic C build. e2e/symmetry.c: nine exact identities of the transform hold in
+#       plain, and in the library under test those that it keeps: seven from 128 points on, three at 32 and 64 (SYM_EXACT,
+#       SYM_SMALL); every one holds there up to the numeric error bound. e2e/small.c: the transforms of 32 and 64 points of
+#       the library under test: the plan, the constant tables, the error, the registers, every relation of the buffers, and
+#       the words of the model for zeros of both signs, impulses, subnormals, NaNs and infinities. e2e/plan_mem.c on an x86-64 build of the
 #       portable C with the address and leak sanitizers (e2e/portable.h): plans of every kind are made, run and freed
 #       without an access outside an object and without a lost block, and a complex size of 1 is refused; the same on
 #       the SSE code. e2e/c2d_dft.c: complex 2-D transforms of every shape up to 24 x 24 equal a DFT, in the library under
@@ -167,8 +173,8 @@
 #       flushes code memory. S7 and R check the last two on their builds
 #   S7 Android: the work tree configured with the NDK r30 toolchain file and the shared library on (arm64-v8a; API 37,
 #       full tier also API 21), with -DENABLE_NEON=OFF (generic C) and with default options (NEON, the S1 kernels):
-#       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning. Full
-#       tier: the harness linked statically against bionic runs under qemu-aarch64 -cpu cortex-a53, prints the glibc
+#       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning.
+#       e2e/small.c gives the lines of S6 on the default build at API 37. Full tier: the harness linked statically against bionic runs under qemu-aarch64 -cpu cortex-a53, prints the glibc
 #       hash file of the same configure in S6 and logs no aligned_alloc failure; the default builds also equal the
 #       model of S6, and e2e/plan_args.c, e2e/real_bufs.c and e2e/nd_bufs.c give the lines
 #       of S6 against the default build at API 37. 32-bit ARM (armeabi-v7a): the default configure at API 21, whose C
@@ -358,7 +364,9 @@
 #       batches of columns (NB_PLANTS): fifteen defects of the choice of the path, the batches, their two buffers and the
 #       transpose with strides are seen by e2e/nd_bufs.c, two equivalent changes of the conditions are not. The sizes
 #       2^a * 3^b * 5^c (MX_PLANTS): 33 defects of src/ffts_mixed.c, 19 of them in its path for a < 2, each seen at its
-#       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code
+#       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code.
+#       The transforms of 32 and 64 points (SM_PLANTS): defects of src/ffts_small.c, each seen by the comparison with the
+#       model, by e2e/small.c or by both, as pinned, and two of them by e2e/symmetry.c
 #   RT release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
 #       the library under test (NEON) and the generic C build (-DENABLE_NEON=OFF) built with GCC 14 for AArch64
 #       (-ffp-contract=off, the fused instructions of S2 in the former and none in the latter), each with its end to end
@@ -611,8 +619,12 @@ ONE_SHA=acc0c108473e8e6cfe6cd039ce37bd1fd8ea22bf9279e9dbfcab4cf2d83d06d8
 # FUSED_OPS in all; FUSED_REAL in the object of src/ffts_real.c, whose asm has in each direction the loop of two groups
 # of four pairs and, for the pairs that are left, a group of four, one of two and a single pair, with 4 for a group in the
 # forward transform and 2 in the inverse one: 5 * (4 + 2), each once, because the loop is inlined into both callers with
-# one direction, the same number with GCC and with the NDK's clang; none in any other object but that of
-# src/ffts_mixed.c. That has
+# one direction, the same number with GCC and with the NDK's clang; none in any other object but those of
+# src/ffts_small.c and src/ffts_mixed.c. FUSED_SMALL is in the former, in each direction: for 32 points 2 for each of the
+# 2 * 3 twiddle products and 8 in the butterfly of 8, together 20; for 64 points 2 for each of 7 products and 8 in the
+# butterfly of step 1, whose loop over the two halves stays a loop, and 2 * 8 in step 2, whose loop both compilers unroll,
+# together 38. FUSED_SMALL_64 are the other numbers for 64 points that a compiler could make of these two loops, for GCC 14
+# (RT). The object of src/ffts_mixed.c has
 #   FUSED_PASS, the passes: 10 in a pass of 3 (2 in each of 2 twiddle products, 6 in the butterfly) and 20 in a pass of 5
 #   (2 in each of 4 products, 12 in the butterfly), each in place and from one buffer to another, and each of these in
 #   four forms, one for each kind of loads and stores: 2 * 4 * (10 + 20), with both compilers;
@@ -624,16 +636,19 @@ ONE_SHA=acc0c108473e8e6cfe6cd039ce37bd1fd8ea22bf9279e9dbfcab4cf2d83d06d8
 FUSED_FN="x4_f:2 x4_i:2 x8_f:6 x8_i:6 x8_t_f:6 x8_t_i:6"
 FUSED_OPS=56
 FUSED_REAL=30
+FUSED_SMALL=$((2 * (20 + 38)))
+FUSED_SMALL_64="30 38 52 60"
 FUSED_PASS=240
 FUSED_FIRST=110
 declare -A FUSED_MIXED=([g]=$((FUSED_PASS + 2 * FUSED_FIRST - 12 - 16)) [c]=$((FUSED_PASS + 2 * FUSED_FIRST - 12)))
 declare -A FUSED_OBJ FUSED_LIB
 for c in g c; do
-    FUSED_OBJ[$c]="ffts_mixed.c.o:${FUSED_MIXED[$c]} ffts_real.c.o:$FUSED_REAL neon64_static_x.S.o:$FUSED_OPS"
-    FUSED_LIB[$c]=$((FUSED_MIXED[$c] + FUSED_REAL + FUSED_OPS))
+    FUSED_OBJ[$c]="ffts_mixed.c.o:${FUSED_MIXED[$c]} ffts_real.c.o:$FUSED_REAL ffts_small.c.o:$FUSED_SMALL neon64_static_x.S.o:$FUSED_OPS"
+    FUSED_LIB[$c]=$((FUSED_MIXED[$c] + FUSED_REAL + FUSED_SMALL + FUSED_OPS))
 done
-# the fused operations of the model in its objects of src/ffts_real.c and src/ffts_mixed.c each: the fmaf of
-# patches/model.patch and of scaffold/mixed_model.c, which GCC compiles into one scalar fmadd of a function of its own;
+# the fused operations of the model in its objects of src/ffts_real.c, src/ffts_mixed.c and src/ffts_small.c each: the fmaf
+# of patches/model.patch, of scaffold/mixed_model.c and of scaffold/small_model.c, which GCC compiles into one scalar
+# fmadd of a function of its own;
 # and what lib.sh real_loop_c must say about the model and the plain library, whose real loops are plain C (S2):
 # "<build>|<tree>|<fused operations> <vector ones> <lines of the source that name the AdvSIMD loop>"
 FUSED_MODEL=1
@@ -891,14 +906,29 @@ model_diffs() {
     sed -nE 's/^SUMMARY fused form: the model differs from ARM32 in x4 ([0-9]+) of [0-9]+, x8 ([0-9]+) of [0-9]+, x8_t ([0-9]+) of [0-9]+ configs$/\1 \2 \3/p' \
         "$WORK/res/s4/$1.txt" 2> /dev/null || true
 }
-# sym_bad <file>: the identities with a violation in a run of e2e/symmetry.c ($WORK/res/x/<name>.txt), as " <name>=<n>"
-# each, "" if there is none, or "incomplete" unless the run exited 0 with the lines of its seven identities, each with
-# comparisons made, and its END line (S6, S8)
+# sym_bad <file> <SYM|SMALL> [<identity>...]: of these identities, by default all, those with a violation in a run of
+# e2e/symmetry.c ($WORK/res/x/<name>.txt), as " <name>=<n>" each, "" if there is none, or "incomplete" unless the run
+# exited 0 with the lines of its nine identities, each with comparisons made, and its END line. SYM: the transforms from
+# the size given with -n on, SMALL: those below it (S6, S8)
 sym_bad() {
-    if [ "$(cat "${1%.txt}.rc" 2> /dev/null)" = 0 ] && [ "$(tail -n 1 "$1")" = 'END symmetry identities=7' ] &&
-       [ "$(grep -cE '^SYM [a-z0-9]+ +violations=[0-9]+ of [1-9][0-9]*$' "$1")" = 7 ]; then
-        sed -nE 's/^SYM ([a-z0-9]+) +violations=([1-9][0-9]*) of .*/ \1=\2/p' "$1" | tr -d '\n'
+    local f=$1 g=$2 l
+    shift 2
+    l=" ${*:-$SYM_ALL} "
+    if [ "$(cat "${f%.txt}.rc" 2> /dev/null)" = 0 ] && [ "$(tail -n 1 "$f")" = 'END symmetry identities=9' ] &&
+       [ "$(grep -cE "^$g [a-z0-9]+ +violations=[0-9]+ of [1-9][0-9]* rms=[0-9.]+\$" "$f")" = 9 ]; then
+        awk -v g="$g" -v l="$l" '$1 == g && index(l, " " $2 " ") && $3 != "violations=0" { sub(/.*=/, "", $3); printf " %s=%s", $2, $3 }' "$f"
     else echo incomplete; fi
+}
+# sym_count <file> <SYM|SMALL> [<identity>...]: the number of comparisons of these identities, 0 for none given
+sym_count() {
+    local f=$1 g=$2
+    shift 2
+    awk -v g="$g" -v l=" $* " '$1 == g && index(l, " " $2 " ") { t += $5 } END { print t + 0 }' "$f" 2> /dev/null || echo 0
+}
+# sym_rms <file>: "<lines within the bound rms <= 1> <the others, <name>:<rms> each, or -> <the largest value within it>"
+sym_rms() {
+    awk '/^(SYM|SMALL) / { v = substr($6, 5); if (v ~ /^[0-9.]+$/ && v + 0 <= 1) { n++; if (v + 0 > m) m = v + 0 } else o = o "," $1 "." $2 ":" v }
+        END { printf "%d %s %.3f\n", n, (o == "" ? "-" : substr(o, 2)), m }' "$1" 2> /dev/null || echo "0 missing 0"
 }
 # GENX: gen_x48.py of the work tree's tools/neon64 on A32SRC, include directory src/ (S8; add --out)
 GENX=(python3 -I -B "$WORK/src/b/tools/neon64/gen_x48.py" --src "$A32SRC" --include-dir "$WORK/src/b/src" --cpp gcc)
@@ -1057,6 +1087,32 @@ KERN10="e_f e_i o_f o_i x4_f x4_i x8_f x8_i x8_t_f x8_t_i"
 # the plan-table dump of the reference a32 (lut/lutdump.c: every table of ffts_init_1d, N = 2^5...2^20, both signs;
 # S6, full tier): size in bytes and sha256
 LUT_PIN="62916800 2ef34c3e04334db126986e68c2dc68ebe94f8256d0d32d581131167aecc2ed42"
+# The library under test does N = 32 and 64 with src/ffts_small.c: no tables and no call of an assembly kernel. The checks
+# that look at these begin with KERN_LG there, N = 2^7, and leave out what the reference has of the two sizes, which comes
+# first in each file: LUT_SMALL bytes of the plan-table dump, G1_SMALL bytes behind the header of a golden file. The plain
+# library has no such kernels and passes the same checks from N = 32 on; AB.objects says that the rest of its code is that
+# of the library under test
+KERN_LG=7
+LUT_SMALL=3056
+G1_SMALL=9368
+nv_lg() { case $1 in kern) echo $KERN_LG ;; *) echo 5 ;; esac; }     # nv_lg <variant>: log2 of its first N in these checks
+# g1_large <golden file>: the file without its transforms of N = 32 and 64; nothing, if it does not begin with them
+g1_large() {
+    local n
+    n=$(for o in 16 $((16 + G1_SMALL)); do od -An -tu4 -j "$o" -N 4 "$1" 2> /dev/null | tr -d ' '; done | tr '\n' ' ')
+    [ "$n" = "32 128 " ] || return 1
+    head -c 16 "$1"; tail -c +$((17 + G1_SMALL)) "$1"
+}
+# The exact identities of e2e/symmetry.c in the library under test: SYM_EXACT for the transforms whose dimensions all have
+# at least SYM_FROM points, as the fused form of the x kernels keeps them, and SYM_SMALL for the others, which contain a
+# transform of src/ffts_small.c. Its steps multiply the outputs k and R - k by factors that are not conjugates of each
+# other, so real, imag, herm, conj and real2 do not hold exactly at 32 and 64. Every identity, exact or not, keeps the
+# bound rms <= 1 at every size. For the same identities everywhere: SYM_FROM=32, SYM_SMALL="". The plain library keeps
+# all of them, SYM_ALL, at every size
+SYM_ALL="real imag herm conj neg real2 rot ends swap"
+SYM_EXACT="real imag herm conj neg real2 ends"
+SYM_FROM=128
+SYM_SMALL="neg ends swap"
 # the A/B identity stage (AB): the FPCR modes of ab/ab_hash.c for the glibc builds (the NDK builds run FPCR = 0 only),
 # its kinds split into processes (one per mode, group and library; the groups of a mode are concatenated in this
 # order), and the self-test: the corpus subset of the planted libraries (AB_PLANT) and the one-ulp plant (AB_ULP: a
@@ -1155,7 +1211,8 @@ exact_inv|+1|p subtracted in the real part of output k, inverse|    yk[0] = mode
 # of case: dft, zero, every other one (buffers) or both. (split, conj and middle are wrong in every case alike, so only dft
 # shows them; what is missing in an output has the value that was there. The copy runs out of place for N > 256, else only
 # where the buffers overlap. The direct path with buffers that overlap is wrong only where the complex transform inside
-# does not work in place, the powers of two N/2 >= 32)
+# does not work in place: N/2 = 128, because the kernels of src/ffts_small.c for N/2 = 32 and 64 do. AB.cplant_overlap and
+# AB.cplant_edge see the path itself at every N <= 256)
 RB_PLANTS='split|P & 4|dft
 conj|N & (N - 1)|dft
 pairs|M & 1|both
@@ -1164,8 +1221,8 @@ middle|!(M & 1)|dft
 oddmiddle|M & 1 && N <= 256|both
 copy|1|both
 first|M & 1|both
-overlap|!(N & (N - 1)) && N >= 64 && N <= 256|buffers
-edge|!(N & (N - 1)) && N >= 64 && N <= 256|buffers'
+overlap|N == 256|buffers
+edge|N == 256|buffers'
 # defects of the real transforms of the other builds at the even sizes that are no power of two (S8.even, every tier),
 # <name>|<build>|<the sizes N of the kind r1d_even of e2e/ffts_hash.c whose runs differ from the reference>|<those of
 # e2e/real_bufs.c even with a flagged case>|<what kind of case, as in RB_PLANTS>|<line>|<replacement>, exact lines of a
@@ -1318,6 +1375,57 @@ half2|A < 2 && K < T && K % 2 == 0|over|0|-|    if ((k - p->i1) % 2) {|    if (1
 part|A < 2 && K < T|over|*|*|        ffts_mixed_run_steps(p, a + 2 * i, b + 2 * i, out + 2 * i, part, p->i1, k, inv);|        ffts_mixed_run_steps(p, a, b, out + 2 * i, part, p->i1, k, inv);
 second|*|*|A < 2 && T == 2|apart inplace up down:M|        if (p->i1 + 1 < passes)|        if (p->i1 + 2 < passes)
 last|A < 2 && T > 1|over|*|*|            step(a, (kind & 1) ? out : b, w, L, n / (R * L), inv);|            step(a, (kind == 3) ? out : b, w, L, n / (R * L), inv);'
+# defects of the transforms of 32 and 64 points, one line of src/ffts_small.c each (S8.small, every tier), <name>|<the
+# sizes N of the kind c1d whose runs differ from the model, - for none, * if the run says nothing>|<ok or over: the numeric
+# error bound of these runs, *>|<what lib.sh small_flags must print for e2e/small.c>|<the patterns of that program whose
+# words differ from those of the library under test, as lib.sh small_words prints them, *>|<line>|<replacement>
+#   sign4, sign8  a wrong sign in the butterfly of 4 and in that of 8
+#   lane       the imaginary parts of the factors with the lanes of each half exchanged
+#   transpose  two lanes exchanged in one vector of the transposed four
+#   unfused    both products of the real part of a product with a factor rounded: no error, so only the model sees it
+#   round      the wrong product of the imaginary part rounded: the same
+#   unfused_h  the real part of a product with sqrt(1/2) rounded before it is added: the same; an impulse shows nothing
+#   half       sqrt(1/2) one unit in the last place too large: the same
+#   ulp32, ulp64  the same for one value of each table, which the check of the table sees too
+#   minus0     the sine of 0 with the other sign: only an input of zeros shows it, and the check of the table
+#   one        the values n = 0 not multiplied by 1 - 0*i: the same number, but the sign of a zero, and an infinity becomes a
+#              NaN. Only inputs of zeros and those with infinities show it
+#   order32, order64  neighbouring vectors of the output exchanged
+#   exchange   one store of the inverse transform without the exchange of the parts
+#   early32, early64  a write to the output before all of the input is read
+#   align      the input read from the address below that is a multiple of 16
+#   overread   four bytes behind the 32 input values read: stops at the inaccessible page behind the input
+#   overwrite  the same written behind the output, for 32 points
+#   fpcr       the FPCR changed
+#   abi        x28 changed; what follows is undefined, so only the first flagged line counts
+#   tables     a table in the plan
+SM_PLANTS='sign4|32|over|32;dft;D|all|    x[1] = ffts_small_subi(b, d);|    x[1] = ffts_small_addi(b, d);
+sign8|32 64|over|32 64;dft;D|all|    x[3] = ffts_small_mls(b2, u, h);|    x[3] = ffts_small_mla(b2, u, h);
+lane|32 64|over|32 64;dft;D|all|    V4SF im = V4SF_LD(w + 4);|    V4SF im = vrev64q_f32(V4SF_LD(w + 4));
+transpose|32 64|over|32 64;dft;D|all|    *b = vreinterpretq_f32_f64(vtrn1q_f64(t, v));|    *b = vreinterpretq_f32_f64(vtrn1q_f64(v, t));
+unfused|32 64|ok|;;|uniform,wide,sparse,impulse,tiny,huge,special|    z.re = vfmsq_f32(V4SF_MUL(a.re, re), a.im, im);|    z.re = V4SF_SUB(V4SF_MUL(a.re, re), V4SF_MUL(a.im, im));
+round|32 64|ok|;;|uniform,wide,sparse,impulse,tiny,huge,special|    z.im = vfmaq_f32(V4SF_MUL(a.re, im), a.im, re);|    z.im = vfmaq_f32(V4SF_MUL(a.im, re), a.re, im);
+unfused_h|32 64|ok|;;|uniform,wide,sparse,tiny,huge,special|    z.re = vfmaq_f32(a.re, b.re, c);|    z.re = V4SF_ADD(a.re, V4SF_MUL(b.re, c));
+half|32 64|ok|;;|uniform,wide,sparse,impulse,tiny,huge,special|    const V4SF h = vdupq_n_f32(0.707106781186547524f);|    const V4SF h = vdupq_n_f32(0.70710683f);
+ulp32|32|ok|32;table;T|uniform,wide,sparse,impulse,tiny,huge,special|    -0.707106781186547524f, -0.195090322016128268f, 0.382683432365089772f, 0.831469612302545237f|    -0.707106781186547524f, -0.195090322016128268f, 0.382683432365089772f, 0.83146966f
+ulp64|64|ok|64;table;T|uniform,wide,sparse,impulse,tiny,huge,special|    1.0f, 0.995184726672196886f, 0.980785280403230449f, 0.956940335732208865f,|    1.0f, 0.99518478f, 0.980785280403230449f, 0.956940335732208865f,
+minus0|-|ok|64;table;T|zeros|    -0.0f, -0.098017140329560602f, -0.195090322016128268f, -0.290284677254462368f,|    0.0f, -0.098017140329560602f, -0.195090322016128268f, -0.290284677254462368f,
+one|-|ok|;;|zeros,special|            x[k] = ffts_small_mul(x[k], ws + 56 * g + 8 * (k - 1));|            { ffts_small_cpx y = x[k]; x[k] = ffts_small_mul(y, ws + 56 * g + 8 * (k - 1)); if (!g) { x[k].re = vcopyq_laneq_f32(x[k].re, 0, y.re, 0); x[k].im = vcopyq_laneq_f32(x[k].im, 0, y.im, 0); } }
+order32|32|over|32;dft;D|all|        ffts_small_store(out + 8 * k, x[k], inv);|        ffts_small_store(out + 8 * (k ^ 1), x[k], inv);
+order64|64|over|64;dft;D|all|            ffts_small_store(out + 16 * k + 8 * g, x[k], inv);|            ffts_small_store(out + 16 * (k ^ 1) + 8 * g, x[k], inv);
+exchange|64|over|64:+1;dft;D|uniform,wide,sparse,impulse,tiny,huge,special|            ffts_small_store(out + 16 * k + 8 * g, x[k], inv);|            ffts_small_store(out + 16 * k + 8 * g, x[k], inv && k + g);
+early32|-|ok|32;inplace up down;B|-|        ffts_small_cpx *y = x + 4 * g;|        ffts_small_cpx *y = x + 4 * g; if (g) V4SF_ST(out + 8, y[-4].re);
+early64|-|ok|64;inplace up down;B|-|            x[k] = ffts_small_load(in + 16 * k + 8 * g, inv);|            { x[k] = ffts_small_load(in + 16 * k + 8 * g, inv); if (k == 7 && !g) V4SF_ST(out + 8, x[0].re); }
+align|-|ok|32 64;apart inplace up down;B|-|    V4SF2 t = V4SF2_LD(p);|    V4SF2 t = V4SF2_LD((const float*) ((uintptr_t) p & ~(uintptr_t) 15));
+overread|-|ok|;;;exit 139 after 32 -1 i3<|*|    ffts_small_butterfly8(x);|    ffts_small_butterfly8(x); (void) *(const volatile float*) (in + 64);
+overwrite|*|*|32:-1;apart inplace;G;exit 139 after 32 -1 i3<|*|        ffts_small_store(out + 8 * k, x[k], inv);|        { ffts_small_store(out + 8 * k, x[k], inv); if (k == 7) out[64] = 1.0f; }
+fpcr|*|*|32 64;abi words;A C|*|    const V4SF h = vdupq_n_f32(0.707106781186547524f);|    const V4SF h = vdupq_n_f32(0.707106781186547524f); __asm__ __volatile__ ("msr fpcr, %0" : : "r" ((uint64_t) 1 << 24));
+abi|*|*|first 64 -1 abi chk=A|*|            float *b = buf + 32 * g + 8 * k;|            float *b = buf + 32 * g + 8 * k; __asm__ __volatile__ ("mov x28, #0");
+tables|-|ok|64;plan;F|-|        p->ee_ws = (void*) ffts_small_ws64;|        p->ee_ws = (void*) ffts_small_ws64; p->is = (ptrdiff_t*) calloc(1, sizeof(*p->is));'
+# two of them in e2e/symmetry.c at the small sizes (S8.small_symmetry), <name>|<the identities of SYM_SMALL that it
+# breaks>|<one that must be above the bound rms <= 1>. Only the bound sees the second one
+SM_SYM='exchange|ends swap|swap
+lane||real'
 
 # ==============================================================================================================
 if on H; then
@@ -1419,9 +1527,9 @@ fi
 PATCH_PLAIN=-; PATCH_MODEL=-
 if on S6 || on AB; then
     # the sources of the plain and of the model library: copies of the work tree with the real loops of src/ffts_real.c
-    # and the fused operations of src/ffts_mixed.c patched, each patch with --fuzz=0 (S6.plain.patch, S6.model.patch). A
-    # patch that does not apply leaves its tree out, so its builds and every criterion on them fail. The model has
-    # scaffold/mixed_model.c in the place of src/ffts_mixed.c
+    # and the fused operations of src/ffts_mixed.c patched and, in the plain one, the kernels of src/ffts_small.c off,
+    # each patch with --fuzz=0 (S6.plain.patch, S6.model.patch). A patch that does not apply leaves its tree out, so its builds and every criterion on them fail. The model has
+    # scaffold/mixed_model.c in the place of src/ffts_mixed.c and scaffold/small_model.c in that of src/ffts_small.c
     ptree() {   # ptree <tree> <patch>...: src/<tree> = the work tree with these patches/ applied; prints ok or failed
         local t=$WORK/src/$1 p
         cp -a "$WORK/src/b" "$t"
@@ -1433,7 +1541,9 @@ if on S6 || on AB; then
         echo ok
     }
     PATCH_PLAIN=$(ptree plain plain); PATCH_MODEL=$(ptree model plain model)
-    [ "$PATCH_MODEL" != ok ] || cp "$HERE/scaffold/mixed_model.c" "$WORK/src/model/src/ffts_mixed.c"
+    if [ "$PATCH_MODEL" = ok ]; then
+        for f in mixed small; do cp "$HERE/scaffold/${f}_model.c" "$WORK/src/model/src/ffts_$f.c"; done
+    fi
 fi
 if on S1; then
     # the kernel regeneration of S1 (the copy's regen.sh, so its default include directory is the copy's src/), in the
@@ -2290,6 +2400,35 @@ if on S8 && built lut; then
     wait
 fi
 if on S8 && built x86mx; then hl nd_x86mx "${CCX[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/b/x86mx/libffts.a" -lm "$NDB_WRAP" || true; fi
+# the transforms of 32 and 64 points (e2e/small.c, with the flags of the build, because it looks into the plan, and with the
+# canary of the oracle): the library under test and its C model (S6) and the NDK build at API 37 (S7, every tier); the
+# controls (SM_PLANTS), those of SM_SYM with the symmetry program too
+SMALL=("$HERE/e2e/small.c" "$ORC/canary64.S")
+if on S6; then
+    # shellcheck disable=SC2046
+    for c in lut:lut model:nmodel; do
+        if built "${c#*:}"; then hl "small_${c%:*}" "${CC64[@]}" $(static_flags "$WORK/b/${c#*:}") "${SMALL[@]}" "$WORK/b/${c#*:}/libffts.a" -lm -static || true; fi
+    done
+fi
+if on S7 && built ndk37; then
+    # shellcheck disable=SC2046
+    hl small_ndk37 "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static $(static_flags "$WORK/b/ndk37") "${SMALL[@]}" "$WORK/b/ndk37/libffts.a" -lm || true
+fi
+if on S8 && built lut; then
+    smprep() {   # smprep <name> <line> <replacement>: a defect of src/ffts_small.c, with the harness and the program for it
+        local d=$WORK/s8/sm_$1 F
+        F=$(static_flags "$WORK/b/lut")
+        plant_ar "$d" lut "$KSRC/ffts_small.c" "$F" "$2" "$3"
+        if [ "$(cat "$d/prep")" = ok ]; then
+            hl "sm_$1" "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" "$d/libffts.a" -lm -static || true
+            # shellcheck disable=SC2086
+            hl "small_sm_$1" "${CC64[@]}" $F "${SMALL[@]}" "$d/libffts.a" -lm -static || true
+            if grep -q "^$1|" <<< "$SM_SYM"; then hl "sym_sm_$1" "${CC64[@]}" -I"$WORK/src/b/include" "$SYM" "$d/libffts.a" -lm -static || true; fi
+        fi
+    }
+    while IFS='|' read -r p _ _ _ _ f1 t1; do smprep "$p" "$f1" "$t1" & done <<< "$SM_PLANTS"
+    wait
+fi
 # the A/B harness (AB) against base and cand, the plain library; its self-test libraries: copies of cand's libffts.a whose
 # x kernel object is replaced by the plain x source assembled again (null), with the one-ulp plant (ulp), and with
 # mutant lib02 (swap); ab/<plant>/prep records "ok" or what failed
@@ -2402,19 +2541,27 @@ fi
         done
         echo "X|lut_a32|q32|h/lutdump_a32|s6/lut_a32.bin"
         for v in $NVARS; do
-            echo "X|${v}_g1big|q64|h/${v}_g1gen|5 16 s6/$v/golden_big.g1v s6/$v/final_big.bin - 16"
-            echo "X|${v}_g1small|q64|h/${v}_g1gen|5 10 s6/$v/golden_n32-1024.g1v s6/$v/final_small.bin s6/$v/manifest_n32-1024.txt 16"
-            echo "X|${v}_e2ebig|q64|h/${v}_g1e2e|$(gd "$v")/golden_big.g1v"
+            echo "X|${v}_g1big|q64|h/${v}_g1gen|$(nv_lg "$v") 16 s6/$v/golden_big.g1v s6/$v/final_big.bin - 16"
+            echo "X|${v}_g1small|q64|h/${v}_g1gen|$(nv_lg "$v") 10 s6/$v/golden_n32-1024.g1v s6/$v/final_small.bin s6/$v/manifest_n32-1024.txt 16"
+            echo "X|${v}_e2ebig|q64|h/${v}_g1e2e|$(gd "$v")/golden_big.g1v $((1 << $(nv_lg "$v")))"
         done
         for v in $NVARS; do
-            echo "X|${v}_lut|q64|h/${v}_lutdump|s6/$v/lut.bin"
-            echo "X|${v}_lutspec|q64|h/${v}_lutspec|"
+            echo "X|${v}_lut|q64|h/${v}_lutdump|s6/$v/lut.bin $(nv_lg "$v")"
+            echo "X|${v}_lutspec|q64|h/${v}_lutspec|$(nv_lg "$v")"
         done
     fi
     # the exact symmetries (e2e/symmetry.c) of the library under test and of the plain library; the S8 controls: the
     # library under test with a mutated kernel, and the unchanged one under RMode = RM
-    if on S6; then echo "X|sym_kern|q64|h/sym_kern|"; echo "X|sym_plain|q64|h/sym_plain|"; fi
-    if on S8; then echo "X|sym_round01|q64|h/sym_round01|"; echo "X|sym_rm|q64|h/sym_kern|-f rm"; fi
+    if on S6; then echo "X|sym_kern|q64|h/sym_kern|-n $SYM_FROM"; echo "X|sym_plain|q64|h/sym_plain|"; fi
+    if on S8; then echo "X|sym_round01|q64|h/sym_round01|-n $SYM_FROM"; echo "X|sym_rm|q64|h/sym_kern|-f rm -n $SYM_FROM"; fi
+    # the transforms of 32 and 64 points, and their controls
+    if on S6; then echo "X|small_lut|q64|h/small_lut|"; echo "X|small_model|q64|h/small_model|model"; fi
+    if on S7; then echo "X|small_ndk37|q64|h/small_ndk37|"; fi
+    if on S8; then
+        while IFS='|' read -r p _; do echo "sm_$p|q64|h/sm_$p|-e -m 64|c1d"; echo "X|small_sm_$p|q64|h/small_sm_$p|"; done <<< "$SM_PLANTS"
+        while IFS='|' read -r p _; do echo "X|sym_sm_$p|q64|h/sym_sm_$p|-n $SYM_FROM"; done <<< "$SM_SYM"
+        echo "sm_model|q64|h/model_s|-e -m 64|c1d"
+    fi
     # the constructor checks; real 2-D transforms crash on x86-64, so only the 1-D plans run there (-1)
     if on S6; then echo "X|plans_lut|q64|h/plans_lut|"; echo "X|plans_gen|q64|h/plans_gen|"; fi
     if on S7 && [ "$FULL" = 1 ]; then echo "X|plans_ndk37|q64|h/plans_ndk37|"; echo "X|bufs_ndk37|q64|h/bufs_ndk37|"; echo "X|nd_ndk37|q64|h/nd_ndk37|"; fi
@@ -2470,7 +2617,7 @@ fi
         # the BTI programs: bti_ind under BTI enforcement and on the Armv8.0-A baseline, the negative control
         echo "X|bti_ind|qmax|h/bti_ind|"; echo "X|bti_ind_a53|q64|h/bti_ind|"; echo "X|bti_probe|qmax|h/bti_probe|"
     fi
-    if on S8 && [ "$FULL" = 1 ]; then echo "X|lutb_lut|q64|h/lutb_dump|s8/lut_b.bin"; echo "X|lutb_spec|q64|h/lutb_spec|"; fi
+    if on S8 && [ "$FULL" = 1 ]; then echo "X|lutb_lut|q64|h/lutb_dump|s8/lut_b.bin $KERN_LG"; echo "X|lutb_spec|q64|h/lutb_spec|$KERN_LG"; fi
     if on S4; then
         for h in x e o; do
             c=""; for off in $S4_OFFS; do c="$c off$off:h/xh_${h}64:$off"; done
@@ -2884,8 +3031,8 @@ if on S2; then
     st=0; { [ $s1 = 0 ] && [ $s2 = 0 ] && [ "$og" -gt 0 ] && [ "$on" -gt 0 ] && [ "$fg" = $((${#gl[@]} * FUSED_LIB[g])) ] &&
             [ "$fn" = $((${#nk[@]} * FUSED_LIB[c])) ] && [ $((cg + cn + xn)) = 0 ]; } || st=1
     verdict S2.neon_scan "$((og + on))" "$st" "the instruction scan of S2 on the $((og + on)) objects of libffts.a and libffts.so of the NEON builds (glibc $og, NDK $on): fused multiply-adds glibc $fg, ${FUSED_LIB[g]} in each of the ${#gl[@]} files, NDK $fn, ${FUSED_LIB[c]} in each of the ${#nk[@]}; FPCR/FPSR accesses glibc $cg, NDK $cn; x18 in the NDK objects $xn"
-    # where they are: the x object, with its exact numbers per function, and the objects of src/ffts_real.c and
-    # src/ffts_mixed.c; no other object
+    # where they are: the x object, with its exact numbers per function, and the objects of src/ffts_real.c,
+    # src/ffts_mixed.c and src/ffts_small.c; no other object
     w=$(for f in $FUSED_FN; do echo "${f%:*}:${f#*:}+${f#*:}"; done | tr '\n' ' ' | sed 's/ $//')
     st=0; r=$(fused_ops "$WORK/k/x.plain.o"); [ "$r" = "$w" ] || st=1
     n=0; d=""
@@ -2896,7 +3043,7 @@ if on S2; then
         for f in $a $s; do n=$((n + ${f##*:})); done
         d="$d; $b: ${a:-none}, ${s:-none}"
     done
-    verdict S2.neon_fused "$n" "$st" "the fused operations of the library under test, fmla+fmls per function of the x object: $r; per object of libffts.a and in libffts.so of each NEON build: the pinned number in the x object and in those of src/ffts_real.c and src/ffts_mixed.c, none in any other${d}"
+    verdict S2.neon_fused "$n" "$st" "the fused operations of the library under test, fmla+fmls per function of the x object: $r; per object of libffts.a and in libffts.so of each NEON build: the pinned number in the x object and in those of src/ffts_real.c, src/ffts_mixed.c and src/ffts_small.c, none in any other${d}"
     st=0; nt=0; d=""
     for b in "${NB[@]}"; do
         case $b in lut) cc=gcc ;; *) cc=clang_neon ;; esac
@@ -2926,7 +3073,7 @@ if on S2; then
     verdict S2.neon_stack "$n" "$st" "the GNU_STACK program header of libffts.so and ffts_test of each NEON build is RW (no executable stack): $n files${d:+; not RW:$d}"
     # the plain x kernels: their objects (assembled as the S1 kernels, and the one CMake built into the plain library) by
     # the static scan with the rules of the plain form; no fused operation anywhere in the plain libraries, and in the
-    # model only where its three parts have them
+    # model only where its four parts have them
     st=0; n=0; d=""; o=$WORK/s2/kobj/nplain
     kobjs "$WORK/b/nplain/libffts.a" "$o" || st=1
     for f in "plain:$WORK/k/px.plain.o" "bti:$WORK/k/px.bti.o" "cmake:$o/neon64_static_x.S.o"; do
@@ -2943,8 +3090,8 @@ if on S2; then
     s=0; arch_ok "$PXS" "$WORK/src/b/src" "$WORK/log/s2_arch.plain.log" || s=1
     verdict S2.plain.armv80 1 "$s" "Armv8.0-A vocabulary of the plain source, as S2.kern_armv80: $(grep '^architecture directives:' "$WORK/log/s2_arch.plain.log" 2> /dev/null | sed 's/^architecture directives: //' || true)"
     m=$(fused_in "$WORK/b/nmodel/libffts.a"); n=$(wc -w <<< "$m")
-    check S2.model.fused "$n" "the objects of the C model's libffts.a with fused multiply-adds: ${m:-none}, that is oracle/ref.c (the x kernels), src/ffts_real.c (the real loops) and src/ffts_mixed.c (scaffold/mixed_model.c; $FUSED_MODEL pinned in each), as in the library under test" \
-        [ "$(tr ' ' '\n' <<< "$m" | sed -E 's/^(ref\.c\.o):[0-9]+$/\1/' | sort | tr '\n' ' ')" = "ffts_mixed.c.o:$FUSED_MODEL ffts_real.c.o:$FUSED_MODEL ref.c.o " ]
+    check S2.model.fused "$n" "the objects of the C model's libffts.a with fused multiply-adds: ${m:-none}, that is oracle/ref.c (the x kernels), src/ffts_real.c (the real loops), src/ffts_mixed.c (scaffold/mixed_model.c) and src/ffts_small.c (scaffold/small_model.c; $FUSED_MODEL pinned in each of the three), as in the library under test" \
+        [ "$(tr ' ' '\n' <<< "$m" | sed -E 's/^(ref\.c\.o):[0-9]+$/\1/' | sort | tr '\n' ' ')" = "ffts_mixed.c.o:$FUSED_MODEL ffts_real.c.o:$FUSED_MODEL ffts_small.c.o:$FUSED_MODEL ref.c.o " ]
     # the real loops of the model and of the plain library are C: with the asm loop of the library under test in the
     # model, S6 and AB would compare that loop with itself
     st=0; n=0; d=""
@@ -3246,6 +3393,7 @@ if on S6; then
         sz=$(stat -c %s "$WORK/s6/lut_a32.bin" 2> /dev/null || echo 0)
         h=$(sha256sum < "$WORK/s6/lut_a32.bin" | cut -c1-64)
         if [ "$sz" = "$lb" ] && [ "$h" = "$ls" ]; then
+            tail -c +$((LUT_SMALL + 1)) "$WORK/s6/lut_a32.bin" > "$WORK/s6/lut_a32_large.bin"     # from N = 2^KERN_LG on
             pass S6.lut_ref 1 "the plan-table dump of a32 (lut/lutdump.c under qemu-arm, N = 2^5...2^20, both signs): $sz bytes, sha256 ${h:0:16}..., equal to its pin"
         else
             fail S6.lut_ref 1 "reference drift: the plan-table dump of a32 has $sz bytes, sha256 $h; pinned $lb bytes, sha256 $ls; nothing is compared"
@@ -3305,26 +3453,30 @@ if on S6; then
             gate_cmp "S6.$v.offset$o" "$v build: every out-of-place run with in and out $o bytes after a 64-byte boundary (-o $o) == the aligned run" \
                 "$WORK/res/${v}_s.txt" "$WORK/res/${v}_o$o.txt" $KIND_OOP
         done
-        # the plan tables: the dump equals a32's byte for byte; the layout-A scalar spec on p->ws
+        # the plan tables: the dump equals a32's byte for byte; the layout-A scalar spec on p->ws. kern: from N = 2^KERN_LG
+        # on, because its plans for N = 32 and 64 have no tables (S6.kern.small)
+        la=$WORK/s6/lut_a32.bin; ln="2^$(nv_lg "$v")...2^20"; read -r lb _ <<< "$LUT_PIN"
+        if [ "$v" = kern ]; then la=$WORK/s6/lut_a32_large.bin; lb=$((lb - LUT_SMALL)); fi
         f=$WORK/s6/$v/lut.bin
         rc=$(cat "$WORK/res/x/${v}_lut.rc" 2> /dev/null || echo missing)
         sz=$(stat -c %s "$f" 2> /dev/null || echo 0)
-        st=0; { [ "$rc" = 0 ] && [ "$sz" = "$lb" ] && cmp -s "$WORK/s6/lut_a32.bin" "$f"; } || st=1
-        verdict "S6.$v.lut" "$sz" "$st" "$v build: the plan-table dump (lut/lutdump.c: ws..lastlut, ws_is, offsets, is, i0/i1, ee/eo/oe_ws widened to 64-bit integers; N = 2^5...2^20, both signs; exit $rc): $sz bytes, $( [ "$st" = 0 ] && echo 'equal to a32 byte for byte' || echo "differs from a32: $(cd "$WORK" && cmp s6/lut_a32.bin "s6/$v/lut.bin" 2>&1 | head -n 1)")"
+        st=0; { [ "$rc" = 0 ] && [ "$sz" = "$lb" ] && cmp -s "$la" "$f"; } || st=1
+        verdict "S6.$v.lut" "$sz" "$st" "$v build: the plan-table dump (lut/lutdump.c: ws..lastlut, ws_is, offsets, is, i0/i1, ee/eo/oe_ws widened to 64-bit integers; N = $ln, both signs; exit $rc): $sz bytes, $( [ "$st" = 0 ] && echo 'equal to a32 byte for byte' || echo "differs from a32: $(cmp "$la" "$f" 2>&1 | head -n 1 | sed "s|$WORK/||g")")"
         if [ "$st" != 0 ] && [ "$rc" = 0 ]; then
-            python3 -I -B "$LUTD/lutdiff.py" "$WORK/s6/lut_a32.bin" "$f" 2>&1 | tail -n 4 | indent || true
+            python3 -I -B "$LUTD/lutdiff.py" "$la" "$f" 2>&1 | tail -n 4 | indent || true
         fi
         rc=$(cat "$WORK/res/x/${v}_lutspec.rc" 2> /dev/null || echo missing)
         l=$(tail -n 1 "$WORK/res/x/${v}_lutspec.txt" 2> /dev/null || true)
         nw=$(sed -nE 's/^layout-A scalar spec vs p->ws: ([0-9]+) words compared, 0 mismatches$/\1/p' <<< "$l")
-        check "S6.$v.lutspec" "${nw:--}" "$v build: lut/lutspec.c, the layout-A scalar spec against p->ws of every plan (exit $rc): $l" \
+        check "S6.$v.lutspec" "${nw:--}" "$v build: lut/lutspec.c, the layout-A scalar spec against p->ws of every plan, N = $ln (exit $rc): $l" \
             bash -c "[ '$rc' = 0 ] && [ -n '$nw' ]"
         # g1_gen with ld --wrap on the ten kernels against this build: the four golden files of oracle/SHA256SUMS, every
         # transform without a footprint violation or an unwritten leaf word. kern: the references of S3.kern.refs, which
         # g1_rerec made from the ARM32 golden files with the C model (the same calls, tables and inputs, and the fused
-        # outputs), and the manifest, the readable list of the calls, but for the hashes of their outputs
-        st=0; d=""; nt=0
-        for g in small:12 big:24 huge:4; do
+        # outputs), and the manifest, the readable list of the calls, but for the hashes of their outputs; each without the
+        # four transforms of N = 32 and 64, for which it calls no kernel
+        st=0; d=""; nt=0; nl4=0; [ "$v" != kern ] || nl4=4
+        for g in small:$((12 - nl4)) big:$((24 - nl4)) huge:4; do
             gn=${g%%:*}; gw=${g#*:}
             rc=$(cat "$WORK/res/x/${v}_g1$gn.rc" 2> /dev/null || echo missing)
             na=$(grep -c '^N=' "$WORK/res/x/${v}_g1$gn.txt" 2> /dev/null || true)
@@ -3334,13 +3486,16 @@ if on S6; then
             nt=$((nt + nz)); d="$d; $gn: exit $rc, $nz of $na transforms clean, $sl"
         done
         if [ "$v" = kern ]; then
-            nk=0; for f in $S3_FILES; do if cmp -s "$WORK/g/model/${S3_GOLDEN[$f]}" "$WORK/s6/$v/${S3_GOLDEN[$f]}"; then nk=$((nk + 1)); else st=1; fi; done
-            r=$(model_refs "$WORK/s6/$v") || st=1
+            r=$(model_refs "$WORK/g/model") || st=1
+            nk=0; for f in $S3_FILES; do
+                case $f in huge) cmp -s "$WORK/g/model/${S3_GOLDEN[$f]}" "$WORK/s6/$v/${S3_GOLDEN[$f]}" ;;
+                           *) cmp -s <(g1_large "$WORK/g/model/${S3_GOLDEN[$f]}") "$WORK/s6/$v/${S3_GOLDEN[$f]}" ;; esac && nk=$((nk + 1)) || st=1
+            done
             f=manifest_n32-1024.txt
             nc=$(grep -c ' fnv64(post)=[0-9a-f]*$' "$WORK/s6/$v/$f" 2> /dev/null || true)
-            s=0; cmp -s <(sed -E 's/ fnv64\(post\)=[0-9a-f]+$//' "$WORK/g/$f" 2> /dev/null) <(sed -E 's/ fnv64\(post\)=[0-9a-f]+$//' "$WORK/s6/$v/$f" 2> /dev/null) || s=1
+            s=0; cmp -s <(awk '/^N=/ { split($1, a, "="); k = a[2] >= 128 } k' "$WORK/g/$f" 2> /dev/null | sed -E 's/ fnv64\(post\)=[0-9a-f]+$//') <(sed -E 's/ fnv64\(post\)=[0-9a-f]+$//' "$WORK/s6/$v/$f" 2> /dev/null) || s=1
             if [ $s = 0 ] && [ "${nc:-0}" -gt 0 ]; then nk=$((nk + 1)); else st=1; fi
-            r="$nk of the 4 files are right: the references of S3.kern.refs byte for byte ($r) and the manifest ($nc calls $([ $s = 0 ] && echo 'as in the golden one' || echo 'NOT as in the golden one'), the hashes of their outputs left out)"
+            r="$nk of the 4 files are right, from N = 128 on: the references of S3.kern.refs byte for byte ($r) and the manifest ($nc calls $([ $s = 0 ] && echo 'as in the golden one' || echo 'NOT as in the golden one'), the hashes of their outputs left out)"
         else
             r=$(cd "$WORK/s6/$v" 2> /dev/null && sha256sum --check --strict "$HERE/oracle/SHA256SUMS" 2>&1) || st=1
             nk=$(grep -c ': OK$' <<< "$r" || true); r="$nk of the 4 files equal oracle/SHA256SUMS"
@@ -3349,7 +3504,7 @@ if on S6; then
         st=0; d=""; nt=0
         case $v in kern) rg=0; for g in big huge; do [ "$(cat "$WORK/s3/rerec.$g.model.rc" 2> /dev/null || echo missing)" = 0 ] || rg=1; done; gt="the references of S3.kern.refs, oracle/g1_rerec.c" ;;
                    *) rg=$(cat "$WORK/log/s3_golden.rc" 2> /dev/null || echo missing); gt="the golden files of oracle/gen_golden.sh" ;; esac
-        for g in big:24 huge:4; do
+        for g in big:$((24 - nl4)) huge:4; do
             gn=${g%%:*}; gw=${g#*:}
             rc=$(cat "$WORK/res/x/${v}_e2e$gn.rc" 2> /dev/null || echo missing)
             l=$(tail -n 1 "$WORK/res/x/${v}_e2e$gn.txt" 2> /dev/null || true)
@@ -3361,7 +3516,7 @@ if on S6; then
         verdict "S6.$v.g1e2e" "$nt" "$st" "$v build: oracle/g1_e2e.c end to end against the last golden pass of every transform ($gt, exit $rg)${d}"
     done
     # the fused operations took effect: a pinned number of runs differs from the plain library (a transform with an x pass,
-    # a pass of 3 or 5 or a real loop can still give the same words for some inputs), and none of complex 1-D N <= 16 that
+    # a pass of 3 or 5, 32 or 64 points or a real loop can still give the same words for some inputs), and none of complex 1-D N <= 16 that
     # is a power of two, which has none of them. A run
     # missing on one side would count as different, so both sides must be complete
     rd=0; runs_done plain_s $KIND_OOP > /dev/null || rd=1; runs_done kern_s $KIND_OOP > /dev/null || rd=1
@@ -3370,15 +3525,34 @@ if on S6; then
     s=0; rs=$(cmph "$WORK/res/plain_s.txt" "$WORK/res/kern_s.txt" c1d_small 2>&1) || s=$?
     st=0; { [ $((b - a)) -gt 0 ] && [ $s = 0 ] && [ $rd = 0 ]; } || st=1
     verdict S6.kern.differs "$((b - a))" "$st" "the library under test against the plain library: $((b - a)) of $b out-of-place runs differ; complex 1-D N <= 16, which has no fused operation: ${rs%%;*}"
-    # the exact symmetries (e2e/symmetry.c): all seven hold in the plain library; the library under test must keep the six
-    # that its rounding keeps
-    r=$(sym_bad "$WORK/res/x/sym_plain.txt"); n=$(awk '/^SYM / { sub(/.* of /, ""); t += $0 } END { print t + 0 }' "$WORK/res/x/sym_plain.txt" 2> /dev/null || true)
-    check S6.plain.symmetry "${n:--}" "e2e/symmetry.c on the plain library (complex 1-D N = 2^5...2^16, 2-D up to 256 x 256, both directions; words compared as numbers): the seven identities real, imag, herm, conj, neg, real2 and rot, ${n:-?} comparisons, violated:${r:- none}" \
+    # the exact symmetries (e2e/symmetry.c): all of them hold in the plain library; the library under test must keep those
+    # that its rounding keeps, from SYM_FROM points on and below it (SYM_EXACT, SYM_SMALL, SYM_FROM), and every identity
+    # up to the numeric bound
+    f=$WORK/res/x/sym_plain.txt; r=$(sym_bad "$f" SYM); n=$(sym_count "$f" SYM $SYM_ALL)
+    check S6.plain.symmetry "$n" "e2e/symmetry.c on the plain library (complex 1-D N = 2^5...2^16, 2-D up to 256 x 256, both directions; words compared as numbers): the identities $SYM_ALL, $n comparisons, violated:${r:- none}" \
         [ -z "$r" ]
-    r=$(sym_bad "$WORK/res/x/sym_kern.txt"); a=$(sed -E 's/ rot=[0-9]+//' <<< "$r")
-    n=$(awk '/^SYM / && $2 != "rot" { sub(/.* of /, ""); t += $0 } END { print t + 0 }' "$WORK/res/x/sym_kern.txt" 2> /dev/null || true)
-    check S6.kern.symmetry "${n:--}" "e2e/symmetry.c on the library under test, the same transforms: the identities real, imag, herm, conj, neg and real2, ${n:-?} comparisons, violated:${a:- none}; rot, F(i x) = i F(x), which the fused form does not keep:$(grep -o ' rot=.*' <<< "$r" || echo ' no violation') of $(sed -nE 's/^SYM rot .* of ([0-9]+)$/\1/p' "$WORK/res/x/sym_kern.txt" 2> /dev/null)" \
-        [ -z "$a" ]
+    f=$WORK/res/x/sym_kern.txt; r=$(sym_bad "$f" SYM $SYM_EXACT); a=
+    [ -z "$SYM_SMALL" ] || a=$(sym_bad "$f" SMALL $SYM_SMALL)
+    n=$(($(sym_count "$f" SYM $SYM_EXACT) + $(sym_count "$f" SMALL $SYM_SMALL)))
+    check S6.kern.symmetry "$n" "e2e/symmetry.c on the library under test, the same transforms, $n comparisons: $SYM_EXACT where every dimension has $SYM_FROM points or more, violated:${r:- none}; $SYM_SMALL where one has fewer, violated:${a:- none}. The identities that are not exact in this build, with their violations: from $SYM_FROM on$(sym_bad "$f" SYM), below$(sym_bad "$f" SMALL)" \
+        [ -z "$r$a" ]
+    read -r n a b <<< "$(sym_rms "$f")"
+    check S6.kern.symmetry_rms "$n" "the same run: the RMS of the difference of the two sides of each identity, exact or not, relative to that of the output, at most the numeric bound 2^-24 * (1 + 0.15 log2 N) at every size (two results within the bound could differ by twice as much): $n of 18 lines, the largest $b of the bound; above it: $a" \
+        [ "$n $a" = "18 -" ]
+    # the transforms of 32 and 64 points (e2e/small.c): the library under test, and its words against those of its C model
+    f=$WORK/res/x/small
+    st=0; r=$(small_eval lut) || st=1
+    verdict S6.kern.small "${r%% *}" "$st" "e2e/small.c on the library under test, complex 1-D N = 32 and 64, both signs: plans without tables, every value of the constant tables the float next to the exact one, the error of 256 inputs within the numeric bound, registers and FPCR kept, buffers apart at four offsets next to inaccessible pages, in place and overlapping in every way: the same words, the input kept, nothing written outside: cases without a flag: ${r#* }"
+    st=0; small_eval model > /dev/null || st=1
+    n=$(grep -c ' words ' "${f}_lut.txt" 2> /dev/null || true)
+    { [ "${n:-0}" -gt 0 ] && cmp -s <(grep -v -e ' table ' -e '^END ' "${f}_lut.txt") <(grep -v '^END ' "${f}_model.txt"); } || st=1
+    verdict S6.kern.small_model "${n:--}" "$st" "e2e/small.c on the library under test and on its C model (scaffold/small_model.c): the same lines but for those of the tables, which the model does not have, among them the words of the results for eight patterns of inputs, zeros of both signs, single impulses, subnormal and huge numbers, NaNs and infinities among them, each under FPCR = 0, FZ|DN and RMode = RM; patterns that differ: $(small_words "${f}_model.txt" "${f}_lut.txt")"
+    # a plan for 32 or 64 points is one block of memory (e2e/alloc_fail.c counts the allocations that can fail); in the
+    # generic C build it has more
+    n=$(grep -cE '^1d (32|64)x0x0 -?1 (once|on) failures=1 chk=-$' "$WORK/res/x/alloc_lut.txt" 2> /dev/null || true)
+    a=$(grep -cE '^1d (32|64)x0x0 -?1 (once|on) failures=([2-9]|[1-9][0-9]+) chk=-$' "$WORK/res/x/alloc_gen.txt" 2> /dev/null || true)
+    check S6.kern.small_alloc "$n" "e2e/alloc_fail.c: the constructor makes one allocation for complex 1-D N = 32 and 64 in $n of 8 lines of the library under test, more in $a of 8 of the generic C build" \
+        [ "$n $a" = "8 8" ]
     if [ "$FULL" = 1 ]; then
         # the install smoke test of the library under test (the default configure, NEON)
         st=0; r=$(bash "$HERE/e2e/install_smoke.sh" "$WORK/b/lut" "$WORK/stage" aarch64-linux-gnu-gcc \
@@ -3481,6 +3655,12 @@ if on S7; then
     if [ "$st" != 0 ]; then
         for api in $NDK_APIS; do grep -E 'error:|warning:' "$WORK/log/ndk$api.build" 2> /dev/null | sed "s|$WORK/src/b/||" | indent || true; done
     fi
+    # the transforms of 32 and 64 points, C that another compiler has compiled: the output of the library under test of S6
+    f=$WORK/res/x/small
+    st=0; r=$(small_eval ndk37) || st=1
+    if on S6; then d="the output of S6.kern.small byte for byte"; cmp -s "${f}_lut.txt" "${f}_ndk37.txt" || { st=1; d="other words than in S6.kern.small: $(small_words "${f}_lut.txt" "${f}_ndk37.txt")"; }
+    else d="not compared with S6, which did not run"; fi
+    verdict S7.small "${r%% *}" "$st" "e2e/small.c, static against bionic, on the default build at API 37, as S6.kern.small: cases without a flag: ${r#* }; $d"
     if [ "$FULL" = 1 ]; then
         for api in $NDK_APIS; do
             hash_file "kb$api" $KIND_STD
@@ -3766,16 +3946,16 @@ if on AB; then
                   verdict AB.plant_swap "${nd:--}" "$st" "planted: mutant lib02 of mutants/mutants.txt (x4_f: the operands of one fadd swapped; only a NaN payload under FPCR.DN = 0 can differ), the same path (preparation: $pst): differs from base: $r" ;;
         esac
     done
-    # what base = plain says about the library under test: everything but its three fused parts. The other objects of the
+    # what base = plain says about the library under test: everything but its four fused parts. The other objects of the
     # plain build have the code of the library under test, with GCC (lut and nplain) and the NDK's clang (ndk37, nplain37)
     st=0; n=0; d=""
     for c in lut:nplain ndk37:nplain37; do
         read -r a dl <<< "$(text_diff aarch64-linux-gnu-objdump "$WORK/b/${c%:*}" "$WORK/b/${c#*:}")"
         dl=$(tr ',' '\n' <<< "$dl" | sort -u | tr '\n' ' ' | sed 's/ $//')
-        { built "${c%:*}" && built "${c#*:}" && [ "${a:-0}" -gt 0 ] && [ "$dl" = 'ffts_mixed.c ffts_real.c neon64_static_x.S' ]; } || st=1
+        { built "${c%:*}" && built "${c#*:}" && [ "${a:-0}" -gt 0 ] && [ "$dl" = 'ffts_mixed.c ffts_real.c ffts_small.c neon64_static_x.S' ]; } || st=1
         n=$((n + ${a:-0})); d="$d; ${c#*:}: $a objects, differing: $dl"
     done
-    verdict AB.objects "$n" "$st" "the .text (with relocations) of the objects that CMake compiled for the plain library against those of the library under test: only ffts_mixed.c, ffts_real.c and neon64_static_x.S may and must differ${d}"
+    verdict AB.objects "$n" "$st" "the .text (with relocations) of the objects that CMake compiled for the plain library against those of the library under test: only ffts_mixed.c, ffts_real.c, ffts_small.c and neon64_static_x.S may and must differ${d}"
     # the loop harness: each comparison (reference, library, the library of the transposes or -, FPCR mode, criterion):
     # every process completed, no line flagged, and the outputs identical. base: the real loops of the plain library,
     # under FPCR = 0 followed by the transposes of the library under test; model: the real loops of the library under
@@ -4387,6 +4567,35 @@ if on S8; then
     e=$(cat "$WORK/res/x/nd_x86mx.rc" 2> /dev/null || echo missing); r=$(grep -c ' chk=-$' "$WORK/res/x/nd_x86mx.txt" 2> /dev/null || true)
     check S8.mixed_sse 1 "x86-64 with the transforms of P points straight to an output without alignment ($PLANT_X86MX line of src/ffts_mixed.c changed): e2e/nd_bufs.c stops with exit $e after ${r:-0} clean line(s): $(tail -n 1 "$WORK/res/x/nd_x86mx.txt" 2> /dev/null)" \
         [ "$PLANT_X86MX$e" = 1139 ]
+    # the transforms of 32 and 64 points (SM_PLANTS): the runs that differ from the model, the error bound, the flags of
+    # e2e/small.c and the patterns whose words differ from those of the library under test
+    st=0; n=0; d=""
+    while IFS='|' read -r p ws bd fl wd _; do
+        pst=$(cat "$WORK/s8/sm_$p/prep" 2> /dev/null || echo missing); ok=1
+        r="*"; rb="*"; rw="*"; f=$WORK/res/x/small_sm_$p
+        if [ "$ws" != "*" ]; then
+            r=$(diff_sizes "$WORK/res/sm_model.c1d.txt" "$WORK/res/sm_$p.c1d.txt" c1d)
+            runs_done "sm_$p" c1d > /dev/null || ok=0
+        fi
+        if [ "$bd" != "*" ]; then rb=over; ! cmph --bound "$WORK/res/sm_$p.c1d.txt" c1d > /dev/null 2>&1 || rb=ok; fi
+        case $fl in first\ *) rf="first $(grep -m 1 ' chk=[^-]' "$f.txt" 2> /dev/null || echo none)" ;; *) rf=$(small_flags "$f") ;; esac
+        [ "$wd" = "*" ] || rw=$(small_words "$WORK/res/x/small_lut.txt" "$f.txt")
+        if [ $ok = 1 ] && [ "$pst" = ok ] && [ "$r!$rb!$rf!$rw" = "$ws!$bd!$fl!$wd" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: preparation $pst, differing N: $r; bound $rb; e2e/small.c $rf; words $rw"
+    done <<< "$SM_PLANTS"
+    verdict S8.small "$n" "$st" "the library under test with one line of src/ffts_small.c changed each (SM_PLANTS): the sizes at which the kind c1d of e2e/ffts_hash.c differs from the model, the numeric error bound, what e2e/small.c flags and the patterns whose words change, as pinned: $n of $(grep -c . <<< "$SM_PLANTS")${d}"
+    # the identities that hold at these sizes, and the bound for all of them: broken by these defects and, neg, by
+    # RMode = RM
+    n=0; d=""
+    while IFS='|' read -r p w id; do
+        f=$WORK/res/x/sym_sm_$p.txt; r=$(sym_bad "$f" SMALL $SYM_SMALL); read -r _ a _ <<< "$(sym_rms "$f")"
+        if [ "$(sed -E 's/=[0-9]+//g; s/^ //' <<< "$r")" = "$w" ] && [[ $a == *"SMALL.$id:"* ]]; then n=$((n + 1)); fi
+        d="$d; $p: violated${r:- nothing}, above the bound $a"
+    done <<< "$SM_SYM"
+    r=$(sym_bad "$WORK/res/x/sym_rm.txt" SMALL neg)
+    if [[ $r == ' neg='* ]]; then n=$((n + 1)); fi
+    check S8.small_symmetry "$n" "e2e/symmetry.c at the sizes below $SYM_FROM on the library under test with two defects of SM_PLANTS (SM_SYM)${d}; on the unchanged one under RMode = RM: violated:${r:- none}" \
+        [ "$n" = $(($(grep -c . <<< "$SM_SYM") + 1)) ]
     # the SSE transpose for every shape: it leaves out the rows and columns behind the last whole block
     f=$WORK/res/x/c2d_x86t.txt
     st=0; ab_done "$f" c2d_dft || st=1
@@ -5186,7 +5395,8 @@ static scan --form plain on the committed object|$s4|fused.scan.txt|S1 fused op:
     # breaks every identity that ties the parts of a value together, but not neg, which rounding to nearest keeps in any
     # form; the unchanged library under RMode = RM breaks neg, and under FPCR = 0 it breaks rot, which S6.plain.symmetry
     # requires of the plain library
-    r=$(sym_bad "$WORK/res/x/sym_round01.txt"); r1=$(sym_bad "$WORK/res/x/sym_rm.txt"); a=$(sym_bad "$WORK/res/x/sym_kern.txt")
+    # All of this at the sizes from SYM_FROM on, where the x kernels run
+    r=$(sym_bad "$WORK/res/x/sym_round01.txt" SYM); r1=$(sym_bad "$WORK/res/x/sym_rm.txt" SYM); a=$(sym_bad "$WORK/res/x/sym_kern.txt" SYM)
     n=0; for f in real imag herm conj real2; do if [[ $r == *" $f="* ]]; then n=$((n + 1)); fi; done
     if [[ $r1 == *' neg='* ]]; then n=$((n + 1)); fi
     if [[ $a == *' rot='* ]]; then n=$((n + 1)); fi
@@ -5325,7 +5535,7 @@ static scan --form plain on the committed object|$s4|fused.scan.txt|S1 fused op:
         rl=$(cat "$WORK/res/x/lutb_lut.rc" 2> /dev/null || echo missing); rs=$(cat "$WORK/res/x/lutb_spec.rc" 2> /dev/null || echo missing)
         ls=$(tail -n 1 "$WORK/res/x/lutb_spec.txt" 2> /dev/null || true)
         nm=$(sed -nE 's/.*, ([0-9]+) mismatches$/\1/p' <<< "$ls")
-        dl=$(cd "$WORK" && cmp s6/lut_a32.bin s8/lut_b.bin 2>&1 | head -n 1 || true)
+        dl=$(cd "$WORK" && cmp s6/lut_a32_large.bin s8/lut_b.bin 2>&1 | head -n 1 || true)     # from N = 2^KERN_LG on
         hash_file lutb_s c1d
         sr=0; runs_done lutb_s c1d > /dev/null || sr=1
         s1=0; r=$(cmph "$WORK/res/model_s.txt" "$WORK/res/lutb_s.txt" c1d 2>&1) || s1=$?
@@ -5362,7 +5572,11 @@ if on RT; then
             # there only the most that it can have and at least one butterfly of each of its five sizes in both forms
             m=$(sed -nE 's/^ffts_mixed\.c\.o:([0-9]+) .*/\1/p' <<< "$a"); m=${m:-0}
             [ "$m" -ge $((FUSED_PASS + 2 * (6 + 12 + 6 + 6 + 12))) ] && [ "$m" -le $((FUSED_PASS + 2 * FUSED_FIRST)) ] || m="$FUSED_PASS+"
-            w="ffts_mixed.c.o:$m ffts_real.c.o:$FUSED_REAL neon64_static_x.S.o:$FUSED_OPS"
+            # and but for the two loops over the halves of 64 points in src/ffts_small.c, which GCC 14 may keep or unroll
+            k=$(sed -nE 's/.*(^| )ffts_small\.c\.o:([0-9]+).*/\2/p' <<< "$a"); k=${k:-0}
+            for f in $FUSED_SMALL_64; do [ "$k" != $((2 * (20 + f))) ] || break; done
+            [ "$k" = $((2 * (20 + f))) ] || k=$FUSED_SMALL
+            w="ffts_mixed.c.o:$m ffts_real.c.o:$FUSED_REAL ffts_small.c.o:$k neon64_static_x.S.o:$FUSED_OPS"
         fi
         st=0; { [ "$no" -gt 0 ] && [ "$a" = "$w" ]; } || st=1
         verdict "RT.${b}_fused" "$no" "$st" "the fused multiply-add instructions (fmadd fmsub fnmadd fnmsub fmla fmls) in the $no objects of the GCC 14 libffts.a of $bd: ${a:-none}, pinned: ${w:-none} (as S2.neon_fused, S2.fused)"

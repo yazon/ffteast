@@ -5,7 +5,8 @@
 /* g1_e2e.c -- ties the per-pass golden file to an END-TO-END library (e.g. the reference e3 = AArch64 generic C,
  * -ffp-contract=off): for each transform record, run ffts_init_1d(N, sign) + ffts_execute on the recorded input and
  * compare with the post-region of the LAST recorded call (always x8_t over the whole buffer, data_off 0, len 2N).
- * usage: g1_e2e golden.g1v                                                                                         */
+ * usage: g1_e2e golden.g1v [<N>]    leaves out the transforms of fewer than N points: 128 for the library under test,
+ *                                   which does those of 32 and 64 without the kernels (src/ffts_small.c)              */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,10 +14,12 @@
 #include "g1v.h"
 int main(int argc, char **argv){
   setvbuf(stdout, NULL, _IONBF, 0);
-  if (argc != 2){ fprintf(stderr, "usage: %s golden.g1v\n", argv[0]); return 1; }
+  if (argc != 2 && argc != 3){ fprintf(stderr, "usage: %s golden.g1v [N]\n", argv[0]); return 1; }
+  const uint32_t nmin = argc > 2 ? (uint32_t)atoi(argv[2]) : 0;
   FILE *f = fopen(argv[1], "rb"); if (!f || !g1v_read_header(f)){ fprintf(stderr, "cannot read %s\n", argv[1]); return 1; }
   g1_xform x; int bad = 0, n = 0;
   while (g1v_read(f, &x)){
+    if (x.N < nmin){ g1v_free(&x); continue; }
     if (!x.ncalls){ fprintf(stderr, "transform N=%u sign=%+d has no calls\n", x.N, x.sign); return 1; }
     const g1_call *last = &x.calls[x.ncalls - 1];
     void *in, *out;

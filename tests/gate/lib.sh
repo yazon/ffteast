@@ -121,7 +121,7 @@ check_expect() {
 # moved to tools/upstream/. Everything else (in particular src/macros-sse.h, src/macros-neon.h, src/patterns.h,
 # include/ffts.h) must stay byte-identical. Prints each change outside the list; returns 0 or 1.
 ALLOWED_MODIFY="src/ffts.c src/ffts_chirp_z.c src/ffts_internal.h src/ffts_static.c src/ffts_transpose.c src/ffts_nd.c src/ffts_real.c src/ffts_real_nd.c src/macros.h src/neon.h src/ffts_trig.c tests/test.c"
-ALLOWED_ADD="src/ffts_asm_offsets.h src/ffts_mixed.c src/ffts_mixed.h src/macros-generic.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
+ALLOWED_ADD="src/ffts_asm_offsets.h src/ffts_mixed.c src/ffts_mixed.h src/ffts_small.c src/ffts_small.h src/macros-generic.h src/neon32_static.S src/neon64_asm.h src/neon64_static_e.S src/neon64_static_o.S src/neon64_static_x.S"
 ALLOWED_DELETE="src/Makefile.am src/Makefile.in src/codegen.c src/codegen.h src/codegen_arm.h src/codegen_sse.h src/sequitur.h src/vfp.h src/vfp.s src/macros-alpha.h src/macros-altivec.h src/neon.s src/neon_static.s"
 allowed_diff() {
     awk -F'\t' -v mo="$ALLOWED_MODIFY" -v ad="$ALLOWED_ADD" -v de="$ALLOWED_DELETE" '
@@ -546,6 +546,32 @@ nd_flags() {
          END { n = split(sh, s, " "); sh = ""
                for (i = 1; i <= n; i++) sh = add(sh, s[i] (sg[s[i]] == "-1 +1" ? "" : ":" sg[s[i]]))
                printf "%s|%s|%s\n", sh, cs, fl }' "$1" 2> /dev/null
+}
+# small_eval <build...>: the transforms of 32 and 64 points, e2e/small.c. small_flags <output without its suffix .txt>:
+# "<sizes>;<cases>;<flags>" of its flagged lines, as nd_flags (the cases plan, table, abi, dft, words, apart, inplace, up
+# and down), and behind them, if the program did not exit with 0, ";exit <status> after <its last line>".
+# small_words <reference> <output>: the patterns of its lines "words" whose hash differs from that of the reference,
+# comma-separated, "all" for all eight, "-" for none
+small_eval() { lines_eval small small "$@"; }
+small_flags() {
+    local e
+    e=$(cat "$1.rc" 2> /dev/null || echo missing)
+    awk 'function add(l, w) { return index(" " l " ", " " w " ") ? l : l (l == "" ? "" : " ") w }
+         / chk=[^-]/ { c = $3 ~ /^s..$/ ? "apart" : $3 ~ /^i..$/ ? "inplace" : $3
+                       sh = add(sh, $1); sg[$1] = add(sg[$1], $2); cs = add(cs, c); fl = add(fl, substr($NF, 5)) }
+         END { n = split(sh, s, " "); sh = ""
+               for (i = 1; i <= n; i++) sh = add(sh, s[i] (sg[s[i]] == "-1 +1" ? "" : ":" sg[s[i]]))
+               printf "%s;%s;%s", sh, cs, fl }' "$1.txt" 2> /dev/null || true
+    if [ "$e" != 0 ]; then printf ';exit %s after %s' "$e" "$(tail -n 1 "$1.txt" 2> /dev/null | sed 's/ chk=.*//')"; fi
+    echo
+}
+small_words() {
+    awk '$3 != "words" { next }
+         { split($4, q, "/"); if (!(q[1] in s)) { s[q[1]] = 0; p[++n] = q[1] } }
+         NR == FNR { r[$1 " " $2 " " $4] = $5; next }
+         r[$1 " " $2 " " $4] != $5 { s[q[1]] = 1 }
+         END { for (i = 1; i <= n; i++) if (s[p[i]]) { o = o (o == "" ? "" : ",") p[i]; m++ }
+               print !n ? "missing" : m == n ? "all" : o == "" ? "-" : o }' "$1" "$2" 2> /dev/null || echo missing
 }
 
 # same_runs <A> <B>: the run lines of the harness output B are those of A, byte for byte, up to the size limit of B (its
