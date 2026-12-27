@@ -42,6 +42,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ffts_small.h"
 #include "ffts_transpose.h"
 
+#include <string.h>
+
 static void
 ffts_free_nd_real(ffts_plan_t *p)
 {
@@ -228,8 +230,18 @@ ffts_real_nd_use_four(size_t m)
     return m <= FFTS_REAL_ND_FOUR_MAX && (m < FFTS_REAL_ND_FOUR_FAR || m % FFTS_REAL_ND_FOUR_STEP);
 }
 
-/* The rows go straight to the output, or to the buffer of the plan if the output has a byte in common with the input,
- * which must be read first. */
+/* The smallest number of columns for which overlapping buffers are transformed row by row, for the reason that
+ * src/ffts_nd.c gives */
+#ifndef FFTS_REAL_ND_FOUR_ROW_BY_ROW
+#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 512)
+#endif
+
+/* The rows go to the output, and then the columns are done there. If the output has a byte in common with the input, which
+ * must be read first, the rows go to the buffer of the plan, all of them, and the columns from there to the output, but for
+ * long rows and an output that does not begin before the input. These go one by one, the last one first, through the first
+ * row of that buffer. The rows of the output are longer than those of the input, so each one then begins at or behind the
+ * end of the input rows that are still to be read. If the output begins before the input, no order has this property for
+ * every distance. */
 static void
 ffts_execute_2d_real_four(ffts_plan_t *p, const void *in, void *out)
 {
@@ -247,6 +259,16 @@ ffts_execute_2d_real_four(ffts_plan_t *p, const void *in, void *out)
     size_t i;
 
     if ((uintptr_t) in + in_bytes > (uintptr_t) out && (uintptr_t) out + out_bytes > (uintptr_t) in) {
+        if (m >= FFTS_REAL_ND_FOUR_ROW_BY_ROW && (uintptr_t) out >= (uintptr_t) in) {
+            for (i = h; i-- > 0; ) {
+                plan->transform(plan, din + (i * w), p->buf);
+                memcpy(rows + (i * m), p->buf, m * sizeof(uint64_t));
+            }
+
+            ffts_small_columns(p->plans[1], out, out, m);
+            return;
+        }
+
         rows = p->buf;
     }
 

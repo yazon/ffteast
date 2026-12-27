@@ -4,8 +4,9 @@
  */
 /* nd_bufs.c -- complex and real 2-D transforms for every relation of the two buffers, through the public API. The
  * library under test takes one of three paths. With 32 or 64 rows, up to a limit of the width, src/ffts_small.c does the
- * columns in place, four at a time, after the rows went to the output, or to the buffer of the plan if the two buffers
- * have a byte in common; in an inverse real transform the columns come first and go to the buffer. A large complex or
+ * columns four at a time, in the output after the rows went there. If the two buffers have a byte in common, long rows go
+ * there one by one, in an order that spares what is still to be read, and all others go to the buffer of the plan first;
+ * in an inverse real transform the columns come first and go to that buffer. A large complex or
  * forward real transform of another shape whose buffers have no byte in common writes the rows straight to the output
  * and then takes the columns in batches through two small parts of the plan's buffer. Every other one goes through the
  * whole buffer of the plan. A wrong choice, or a wrong batch, shows only in some of these cases.
@@ -31,13 +32,14 @@
  *   up, down  the output begins some bytes after or before the input and overlaps it in part. With the rows and the
  *             length of the buffer that begins first: by all but 4 bytes, by all but one value, half a row, a row less
  *             one value and a row, by half, by one row, one value and 4 bytes
- *   special, zeros  (32 or 64 rows, not where s1< is alone) other inputs, in and out apart: 16 with one infinity or NaN
+ *   special, zeros  (32 or 64 rows, less than 500 columns) other inputs, in and out apart: 16 with one infinity or NaN
  *             among other numbers, and two of zeros of both signs and nothing else. A NaN equals every NaN here. Only these
  *             show whether the product with the factor 1 - 0*i is done, as it is in the 1-D transforms
- *   way=<c>   how src/ffts_small.c did the columns in the case s1<: o in the output, b from another place (the buffer, or
- *             the input of an inverse real transform) to its destination, - not at all. The gate pins the shapes
- * A large shape has fewer offsets and shifts, and one that is there only for the choice of the path has the case
- * s1< alone. Flags: B an output word differs from the reference, I a byte of the input that is not part of the output
+ *   way=<cccc>  how src/ffts_small.c did the columns with the buffers apart, in place, up and down: o in the output, b from
+ *             another place (the buffer, or the input of an inverse real transform) to its destination, - not at all, x not
+ *             always the same, . no such case. The gate pins the shapes
+ * A large shape has fewer offsets and shifts, one of about 512 columns that is there for the overlap has fewer offsets but
+ * every shift, and one that is there only for the choice of the path has the case s1< alone. Flags: B an output word differs from the reference, I a byte of the input that is not part of the output
  * changed, G a byte outside both buffers changed, M a byte behind a block that the library allocated changed, P no
  * plan, N no allocation was seen, "-" none.
  *
@@ -45,9 +47,12 @@
  * bytes behind it, which must keep their value. And on ffts_small_columns, which not every build has: its calls tell the
  * way.
  *
- * usage: nd_bufs [1d|four]
- *     1d      the 1-D transforms only, for the builds without the batches
- *     four    the 2-D transforms with 32 or 64 rows only
+ * usage: nd_bufs [<part>...]    these parts, without an argument all of them
+ *     1d      the 1-D transforms, the only ones for the builds without the batches
+ *     other   the 2-D transforms with neither 32 nor 64 rows
+ *     narrow  those with 32 or 64 rows and less than 500 columns
+ *     rows    those of about 512 columns
+ *     wide    those with the case s1< alone, about the limits of the width
  *
  * The last line is "END nd_bufs lines=<n> flagged=<n>"; the exit status is 0 whenever the program reaches it. An
  * access outside a buffer that reaches an inaccessible page stops it.
@@ -68,7 +73,8 @@ static size_t page;
 static long lines, flagged;
 static size_t H, W, C;                  /* C: complex values in a row, W or W/2 + 1 */
 static size_t ib, ob;                   /* bytes of the input and of the output */
-static int real, one_d, four, sign, few;    /* four: 32 or 64 rows; few: 0 every case, 1 some offsets and shifts, 2 one case */
+/* four: 32 or 64 rows; few: 0 every case, 1 some offsets and shifts, 2 one case, 3 some offsets and every shift */
+static int real, one_d, four, sign, few;
 static unsigned char *x, *ref;
 static ffts_plan_t *p;
 
@@ -205,12 +211,18 @@ static int same(const unsigned char *out)
     return 1;
 }
 
+/* the ways for the relations of the buffers of the line way= */
+enum { APART, INPLACE, UP, DOWN };
+static char ways[5];
+
 /* one execution from in to out, which lie in the areas a and b (the same one if they share it) */
 static void run(struct area *a, unsigned char *in, struct area *b, unsigned char *out, char *chk)
 {
+    char *w = ways + (in == out ? INPLACE : in + ib <= out || out + ob <= in ? APART : in < out ? UP : DOWN);
     memcpy(in, x, ib);
     way = '-';
     ffts_execute(p, in, out);
+    *w = *w == '.' || *w == way ? way : 'x';
     if (!same(out)) flag(chk, 'B');
     if (!input_ok(in, out)) flag(chk, 'I');
     if (a != b ? !outside_ok(a, in, ib, in, ib) || !outside_ok(b, out, ob, out, ob) : !outside_ok(a, in, ib, out, ob)) flag(chk, 'G');
@@ -225,7 +237,7 @@ static void run_places(void)
         const int end = k / 3, i = k % 3;
         struct area a, b;
         char chk[8] = "", name[8];
-        if (few && k != 1 && (few > 1 || k != 5)) continue;
+        if (few && k != 1 && (few == 2 || k != 5)) continue;
         a = area(ib, end, 4 * (size_t) i);
         b = area(ob, end, 4 * (size_t) ((i + 1 + end) % 3));
         run(&a, a.b, &b, b.b, chk);
@@ -233,12 +245,7 @@ static void run_places(void)
         area_free(&b);
         snprintf(name, sizeof name, "s%d%c", i, end ? '>' : '<');
         line(name, chk);
-        if (k == 1 && !one_d) {
-            snprintf(name, sizeof name, "way=%c", way);
-            line(name, "");
-            snprintf(name, sizeof name, "s1<");
-        }
-        if (few > 1 || (few && k != 1)) continue;
+        if (few == 2 || (few && k != 1)) continue;
         a = area(max(ib, ob), end, 4 * (size_t) i);
         chk[0] = 0;
         run(&a, a.b, &a, a.b, chk);
@@ -262,7 +269,7 @@ static void run_shifts(int up)
     const size_t sh[9] = { row / 16 * 8, n - row, n - 8, 4, 8, row - 8, row, n / 16 * 8, n - 4 };
     char chk[8] = "";
     int k;
-    for (k = 0; k < (few ? 3 : 9); k++) run_shift(sh[k], up, chk);
+    for (k = 0; k < (few == 1 ? 3 : 9); k++) run_shift(sh[k], up, chk);
     line(up ? "up" : "down", chk);
     chk[0] = 0;
     run_shift(n, up, chk);
@@ -361,14 +368,16 @@ int main(int argc, char **argv)
         { 16, 16, 1, 0 }, { 128, 127, 1, 0 }, { 512, 128, 1, 0 }, { 4096, 32, 1, 0 }, { 9, 10, 1, 0 }, { 45, 50, 1, 0 },
         /* complex, in batches: 2^14 exactly; two and seven columns left, h mod 8 = 7 and 4; twelve left; wide; 2^17
          * exactly, longer; longer, one left, the two parts just fit; passes of 3 and 5 as above, six left, h mod 8 = 7; with
-         * 32 and 64 rows, but too wide for the next kind, by one column and by more */
+         * 32 and 64 rows, but too wide for the next kind, by one column */
         { 128, 128, 0, 0 }, { 127, 130, 0, 0 }, { 100, 183, 1, 0 }, { 72, 300, 1, 0 }, { 16, 1024, 1, 0 }, { 512, 256, 1, 0 },
-        { 4096, 33, 1, 0 }, { 135, 150, 1, 0 }, { 32, 3073, 2, 0 }, { 64, 4096, 2, 0 },
+        { 4096, 33, 1, 0 }, { 135, 150, 1, 0 }, { 32, 3072, 2, 0 }, { 64, 3072, 2, 0 },
         /* complex, 32 or 64 rows, the columns four at a time, w mod 4 of them left: 0, 2, 1, 3 and 0 with 32 rows, 0, 3, 2, 1
          * and 0 with 64; the smallest widths have the rest alone. Rows of 128 values do not stand an output that begins in the
-         * middle of them, all others here do. Then the widest */
+         * middle of them, all others up to 300 do. Then the widest, and those about the 512 columns from which on overlapping
+         * buffers are transformed row by row: one less, exactly so many, more with a rest of one */
         { 32, 32, 0, 0 }, { 32, 2, 1, 0 }, { 32, 5, 1, 0 }, { 32, 7, 1, 0 }, { 32, 128, 1, 0 }, { 64, 64, 1, 0 }, { 64, 3, 0, 0 },
-        { 64, 6, 1, 0 }, { 64, 9, 1, 0 }, { 64, 300, 1, 0 }, { 32, 3072, 2, 0 }, { 64, 3072, 2, 0 },
+        { 64, 6, 1, 0 }, { 64, 9, 1, 0 }, { 64, 300, 1, 0 }, { 32, 3071, 2, 0 },
+        { 32, 511, 3, 0 }, { 32, 512, 3, 0 }, { 64, 625, 3, 0 },
         /* real, through the whole buffer: small; one row too few for 2^17; h > 8 * m by one */
         { 128, 64, 1, 1 }, { 255, 1024, 2, 1 }, { 1033, 256, 2, 1 },
         /* real, forward in batches: just 2^17; wide, closer to it; h mod 8 = 7; h = 8 * m */
@@ -380,10 +389,10 @@ int main(int argc, char **argv)
         { 288, 1004, 2, 1 }, { 288, 1006, 2, 1 },
         /* real, 32 or 64 rows, the columns four at a time, m mod 4 of them left: 1, 3 (alone), 2, 3 and 0 with 32 rows, 0, 1, 2
          * and 3 with 64; m = 2560, a multiple of 512 below the limit for these, 3073 and 3328, no multiples of 512 above it, and
-         * 4097, the widest */
+         * 4097, the widest; m = 511, 512 and 513, as the last complex ones, the last with 64 rows */
         { 32, 32, 0, 1 }, { 32, 4, 1, 1 }, { 32, 10, 1, 1 }, { 32, 12, 1, 1 }, { 32, 14, 1, 1 }, { 64, 6, 0, 1 }, { 64, 64, 1, 1 },
         { 64, 34, 1, 1 }, { 64, 36, 1, 1 }, { 32, 5118, 2, 1 }, { 32, 6144, 2, 1 }, { 32, 6654, 2, 1 }, { 32, 8192, 2, 1 },
-        { 64, 8192, 2, 1 },
+        { 64, 8192, 2, 1 }, { 32, 1020, 3, 1 }, { 32, 1022, 3, 1 }, { 64, 1024, 3, 1 },
         /* real, 32 rows, not that way: m = 3072, 3584 and 4096, multiples of 512, and 4098. The first two have less than 2^17
          * values, the others are forward in batches, one with full ones and one with two columns left */
         { 32, 6142, 2, 1 }, { 32, 7166, 2, 1 }, { 32, 8190, 2, 1 }, { 32, 8194, 2, 1 },
@@ -397,8 +406,9 @@ int main(int argc, char **argv)
         { 15, 10, 0, 2 }, { 243, 9, 1, 2 }, { 225, 10, 1, 2 }, { 1125, 5, 1, 2 }, { 729, 9, 1, 2 }, { 675, 10, 1, 2 },
         { 405, 5, 1, 2 }
     };
-    const int only_1d = argc > 1 && !strcmp(argv[1], "1d"), only_four = argc > 1 && !strcmp(argv[1], "four");
+    const char *part;
     size_t k, i;
+    int a;
 
     page = (size_t) sysconf(_SC_PAGESIZE);
     for (k = 0; k < sizeof shape / sizeof *shape; k++) {
@@ -408,8 +418,10 @@ int main(int argc, char **argv)
         real = shape[k][3] == 1;
         one_d = shape[k][3] == 2;
         four = !one_d && (H == 32 || H == 64);
-        if ((only_1d && !one_d) || (only_four && !four)) continue;
-        C = real ? W / 2 + 1 : W;
+        part = one_d ? "1d" : !four ? "other" : few == 2 ? "wide" : few == 3 ? "rows" : "narrow";
+        for (a = 1; a < argc && strcmp(argv[a], part); a++) { }
+        if (argc > 1 && a == argc) continue;
+        C =real ? W / 2 + 1 : W;
         for (sign = -1; sign <= 1; sign += 2) {
             ib = real && sign < 0 ? 4 * H * W : 8 * H * C;
             ob = real && sign > 0 ? 4 * H * W : 8 * H * C;
@@ -425,14 +437,20 @@ int main(int argc, char **argv)
             if (!p || !seen || !reference()) {
                 line("plan", p && !seen ? "N" : "P");
             } else {
+                memcpy(ways, "....", sizeof ways);
                 run_places();
-                if (few < 2) {
+                if (few != 2) {
                     run_shifts(1);
                     run_shifts(0);
-                    if (four) {
-                        run_values("special", 16, 1);
-                        run_values("zeros", 2, 0);
-                    }
+                }
+                if (!one_d) {
+                    char name[16];
+                    snprintf(name, sizeof name, "way=%s", ways);
+                    line(name, "");
+                }
+                if (four && few < 2) {
+                    run_values("special", 16, 1);
+                    run_values("zeros", 2, 0);
                 }
             }
             if (p) ffts_free(p);

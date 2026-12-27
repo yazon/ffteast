@@ -861,18 +861,24 @@ right words. Two more defects are the condition of the overlap on either side. E
 defect, for the same reason as the looser condition above, and the control pins that too.
 
 **The columns of 32 and 64 values.** With 32 or 64 rows the library under test does the columns with the kernels of
-`src/ffts_small.c` for four columns at a time, in place, up to 3072 complex columns; a real transform takes them up to 4097,
-but from 3072 on not where their number is a multiple of 512. The last one to three columns go through a buffer of four.
-The rows go straight to the output, or to the plan's buffer if the two buffers have a byte in common. In an inverse real
-transform the columns come first and go to that buffer, so its input is never written. Twelve complex and fourteen real
-shapes take this way, with every number of columns left over, with fewer than four columns and on both sides of each limit.
-They run with the cases above and, but for the widest, with two more: inputs with one infinity or NaN, and inputs of zeros
+`src/ffts_small.c` for four columns at a time, in place, if a complex transform has fewer than 3072 columns; a real one
+takes them up to 4097, but from 3072 on not where their number is a multiple of 512. The last one to three columns go
+through a buffer of four. The rows go straight to the output if the two buffers have no byte in common. If they have one,
+all rows go to the plan's buffer first, and the columns from there to the output. From 512 columns on they go one by one
+instead, through one row of that buffer, and the columns are done in the output: in a complex transform from the first row,
+or from the last one if the output begins after the input, in a forward real one from the last row, and only if the output
+does not begin before the input, because its rows are longer. In an inverse real
+transform the columns come first and go to the plan's buffer, so its input is never written. Fourteen complex and seventeen
+real shapes take this way, with every number of columns left over, with fewer than four columns, on both sides of each limit
+and, with every relation of the buffers, on both sides of the 512 columns.
+Those with fewer than 500 columns run with two more cases: inputs with one infinity or NaN, and inputs of zeros
 of both signs (`special`, `zeros`; a NaN equals every NaN). Only these show whether the product with the factor 1 − 0·i is
 done as in a 1-D transform.
 
 The results do not name the way, because both give the same words. So the program is linked with
 `ld --wrap=ffts_small_columns` and reports, for each shape and direction, whether this function was called and whether it
-worked in the output or from another place. `S6.kern.nd_ways` compares the shapes with a pinned list (`NF_WAYS`), on the
+worked in the output or from another place, each for the buffers apart, in place, and overlapping on either
+side. `S6.kern.nd_ways` compares the shapes with a pinned list (`NF_WAYS`), on the
 shipped code and without a planted defect, and `S7.nd_bufs` does the same. A way that is silently not taken, and a limit that
 moves, turn it red. The control `S8.nd_four` changes one line of `src/ffts_small.c`, `src/ffts_nd.c` or `src/ffts_real_nd.c`
 each (`NF_PLANTS` in `run_gate.sh` says what each does). Pinned are the shapes, cases and flags, and the shapes that go another
@@ -880,7 +886,12 @@ way: lanes exchanged, a factor of another row, the product with 1 − 0·i left 
 exchange of the parts, a write before the input is read, rows one column too short, one column of the rest too few and one too
 many, a read and a write behind the matrix, the first row missing, the condition of the overlap looser on either side, the
 input of the inverse transform written or read too late, each limit moved in both directions, the rows always through the
-buffer, and the way never taken.
+buffer, and the way never taken; and of the rows one by one, the wrong order, a copy one value short, the number of columns
+from which on they go so moved in both directions, and the condition of the real transform on the side of the output left
+out. In place both orders of a complex transform are right, so each wrong one shows on one side only. The condition of the
+real transform is stricter by one value than the results need, so a condition that much looser would be no defect. Each
+defect runs with the shapes that it concerns (`narrow`, `rows` or `wide`, the arguments of the program), and the defects of the
+batches without those that never take them.
 
 The real 2-D shapes of all other tests are too small for the batches. Of the complex shapes of `e2e/ffts_hash.c` and
 `ab/ab_hash.c`, 16 × 1024, 256 × 256 and 160 × 192 (the last one in `e2e/ffts_hash.c` only) take the batches out of

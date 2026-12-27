@@ -42,6 +42,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ffts_small.h"
 #include "ffts_transpose.h"
 
+#include <string.h>
+
 static void
 ffts_free_nd(ffts_plan_t *p)
 {
@@ -207,15 +209,23 @@ ffts_execute_2d_columns(ffts_plan_t *p, const void *in, void *out)
     ffts_nd_columns(p->plans[1], dout, w, h, FFTS_ND_BATCH, p->buf);
 }
 
-/* The largest number of columns of 32 or 64 values that src/ffts_small.c does in place, four at a time. With longer rows a
- * column would lie in few sets of the caches where their length is a large power of two. */
-#ifndef FFTS_ND_FOUR_MAX
-#define FFTS_ND_FOUR_MAX ((size_t) 3072)
+/* Columns of 32 or 64 values are done in place, four at a time, by src/ffts_small.c if there are fewer than this. With
+ * longer rows a column would lie in few sets of the caches where their length is a large power of two. */
+#ifndef FFTS_ND_FOUR_LIMIT
+#define FFTS_ND_FOUR_LIMIT ((size_t) 3072)
 #endif
 
-/* A complex 2-D transform with such columns: the rows go straight to the output, or to the buffer of the plan if the
- * output has a byte in common with the input, which must be read first. The columns go from there to the output. No
- * transpose, and the same bits as in ffts_execute_nd. */
+/* The smallest number of columns for which overlapping buffers are transformed row by row. With longer rows the columns
+ * should not go from one matrix to another: the rows of both could lie in the same sets of the caches. */
+#ifndef FFTS_ND_FOUR_ROW_BY_ROW
+#define FFTS_ND_FOUR_ROW_BY_ROW ((size_t) 512)
+#endif
+
+/* A complex 2-D transform with such columns: the rows go to the output, and then the columns are done there. No transpose,
+ * and the same bits as in ffts_execute_nd. If the output has a byte in common with the input, which must be read first,
+ * short rows go to the buffer of the plan, all of them, and the columns from there to the output. A long row goes through
+ * the first row of that buffer. The rows of the input and the output have the same length, so no row is written over one
+ * that is still to be read if the first one comes first or, where the output begins after the input, the last one. */
 static void
 ffts_execute_2d_four(ffts_plan_t *p, const void *in, void *out)
 {
@@ -230,6 +240,18 @@ ffts_execute_2d_four(ffts_plan_t *p, const void *in, void *out)
     size_t i;
 
     if ((uintptr_t) in + bytes > (uintptr_t) out && (uintptr_t) out + bytes > (uintptr_t) in) {
+        if (w >= FFTS_ND_FOUR_ROW_BY_ROW) {
+            for (i = 0; i < h; i++) {
+                const size_t row = ((uintptr_t) out > (uintptr_t) in) ? h - 1 - i : i;
+
+                plan->transform(plan, din + (row * w), p->buf);
+                memcpy(rows + (row * w), p->buf, w * sizeof(uint64_t));
+            }
+
+            ffts_small_columns(p->plans[1], out, out, w);
+            return;
+        }
+
         rows = p->buf;
     }
 
@@ -327,7 +349,7 @@ ffts_init_nd(int rank, size_t *Ns, int sign)
         p->transform = &ffts_execute_2d_columns;
     }
 
-    if (rank == 2 && p->Ns[0] <= FFTS_ND_FOUR_MAX && ffts_small_has_columns(p->plans[1])) {
+    if (rank == 2 && p->Ns[0] < FFTS_ND_FOUR_LIMIT && ffts_small_has_columns(p->plans[1])) {
         p->transform = &ffts_execute_2d_four;
     }
 #endif
