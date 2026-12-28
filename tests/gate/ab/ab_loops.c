@@ -15,9 +15,8 @@
  * transpose of an odd width with a height that is not a multiple of 8). Here each loop sees chosen inputs directly:
  *   real  ffts_init_1d_real(N, sign) with the inner complex transform (plans[0]->transform) replaced by a copy, so
  *         ffts_execute applies exactly the post-processing loop of the forward transform (sign -1) or the
- *         pre-processing loop of the inverse (sign +1) to the input. The forward transforms of the powers of two
- *         N >= 256 run a second time with the function of the inner transform left in the plan and that function
- *         replaced by the linker ("The split transform" below).
+ *         pre-processing loop of the inverse (sign +1) to the input. The forward transforms with N a multiple of 32 run
+ *         a second time with an inner transform that has a split form ("The split transform" below).
  *   tab  the same with NaNs in the plan's table, for the loops whose operand order the source fixes, those of the
  *         library under test and of its C model (the compiler orders the factors of the generic C loops as it likes).
  *   dya   the same with tables and inputs of small multiples of 1/8, for which every operation of the generic C loops
@@ -37,8 +36,10 @@
  * The split transform. The library under test has a loop of its own for the forward transforms whose inner transform is
  * ffts_static_transform_f_32f: it calls ffts_static_transform_f_split_32f in its place, whose output has four re and
  * then four im. ld --wrap puts copies in the place of both functions, one that keeps the layout and one that splits it.
- * The other libraries call the first one only, so the same lines compare. With the inner transform replaced in the plan
- * the library under test must not call the split one.
+ * The other libraries call the first one only, so the same lines compare. The library has this inner transform for the
+ * powers of two N >= 256, and there the plan stays as it is. For the other multiples of 32 the harness puts it there, so
+ * that the loop also runs with one, two and three iterations. With any other inner transform the library under test must
+ * not call the split one.
  *
  * Build: the plan structure depends on the library's definitions, so compile with the C defines, include directories
  * (the library's include/ and src/) and C flags with which CMake compiles the library (in a CMake build:
@@ -70,7 +71,7 @@
  *     real_ip ...  (in place: ffts_execute(p, buf, buf); the same fields)
  *     real_ov ...  (o=up or down: the output 1 ... N + 2 floats after or before the input, every shift up to N = 64, a
  *                  choice of them above; most of these buffers overlap in part)
- *     sp, sp_ip, sp_ov ...  the same three with the inner transform left in the plan (sign -1, powers of two N >= 256)
+ *     sp, sp_ip, sp_ov ...  the same three with an inner transform that has a split form (sign -1, N a multiple of 32)
  *     tr <w>x<h> +0 f=<mode> o=<placement> words <hash> bad=<wrong output words> chk=<flags>
  *     trs ...  (in+<a>,out+<b> in the place of words; the hash takes the words between the output rows too)
  * hash: 128 bits of the raw bit patterns, as in ab_hash.c, over every execution of the line: real, the user output
@@ -89,7 +90,8 @@
  * line "SPLIT <lines> <N>..." does the same for the lines whose inner transform was the split one in every execution.
  *
  * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 512, 1024 and 4096, with -e the even N = 6 ... 70 that are no power of
- * two, 254, 258, 480, 502, 1000 and 2046. In the library under test N = 4 is scalar code. The other sizes take P/8 times
+ * two, 96, 254, 258, 480, 502, 1000 and 2046. N = 32, 64 and 96 have one, two and three iterations of two groups and
+ * nothing else. In the library under test N = 4 is scalar code. The other sizes take P/8 times
  * two groups of four pairs, and then a group of four, one of two and a single pair, as the last three bits of P say: a
  * power of two has one of these alone (N = 8 the group of two, 16 that of four, the others P/8 = N/32 times two groups).
  * The sizes of -e have every P mod 8, below and above 8, and both odd and even N/2: only an even N/2 has a middle output.
@@ -346,7 +348,7 @@ static const char *const real_place[NPLACE] = { "0", "4", "16", "e" };
 struct real {
     ffts_plan_t *p;
     int N, sign, mx, ip, pl;
-    int sp;                                 /* the inner transform is left in the plan */
+    int sp;                                 /* the inner transform is the one with a split form */
     size_t nin, nout, nbuf;                 /* floats: user input, user output, the in-place buffer */
     struct region rin, rout, rbuf, ra, rb;
     float *x, *y, *A0, *B0;                 /* x, y: the user input and output buffers; A0, B0: the plan's tables */
@@ -572,7 +574,7 @@ static void real_shift(struct real *r, int up, float *input)
 /* part: the pattern of the part tab or dya, NULL for the part real; even: the even sizes that are no power of two */
 static void real_all(int mx, const char *part, int even)
 {
-    static const int pow2[] = { 4, 8, 16, 32, 64, 128, 256, 512, 1024, MAXN }, large[] = { 254, 258, 480, 502, 1000, 2046 };
+    static const int pow2[] = { 4, 8, 16, 32, 64, 128, 256, 512, 1024, MAXN }, large[] = { 96, 254, 258, 480, 502, 1000, 2046 };
     int Ns[64];
     size_t a, count = 0;
     int s;
@@ -614,10 +616,10 @@ static void real_all(int mx, const char *part, int even)
         input = malloc(r.nbuf * 4);
         r.tA = malloc(r.nt * 4); r.tB = malloc(r.nt * 4);
         if (!input || !r.tA || !r.tB) oom();
-        /* the inner transform replaced in the plan, then, for the sizes with a split one, left there. For smaller ones the
-         * libraries have different inner transforms */
-        for (r.sp = 0; r.sp <= (s < 0 && r.N >= 256 && inner_transform == __wrap_ffts_static_transform_f_32f); r.sp++) {
-            inner->transform = r.sp ? inner_transform : stub_copy;
+        /* the inner transform replaced by a copy, then by the one with a split form. The powers of two N >= 256 have that
+         * one already: it stays, so that the plan of the library decides */
+        for (r.sp = 0; r.sp <= (s < 0 && r.N % 32 == 0); r.sp++) {
+            inner->transform = !r.sp ? stub_copy : r.N >= 256 && !(r.N & (r.N - 1)) ? inner_transform : __wrap_ffts_static_transform_f_32f;
             if (part) real_line(&r, part, 32, input);
             else for (r.pl = 0; r.pl < NPLACE; r.pl++) for (r.ip = 0; r.ip <= 1; r.ip++) {
                 for (px = 0; px < NPAT; px++) real_line(&r, pat_names[px], 1, input);

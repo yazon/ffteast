@@ -216,8 +216,8 @@
 #       bionic: clang compiles the C paths and may order the operands of commutative operations otherwise. The loop
 #       harness ab/ab_loops.c, built with each library's definitions and flags, isolates the real 1-D pre- and
 #       post-processing loops (the inner transform replaced by a copy, which flags an output that overlaps its input; for
-#       the forward powers of two N >= 256 a second time by ld --wrap, where the library under test calls the transform
-#       with split output and no other library does; the powers of two N = 4...4096 and, but for base, 35 other even sizes (-e), both directions, in place, out of place
+#       the forward transforms with N a multiple of 32 a second time by ld --wrap, where the library under test calls the
+#       transform with split output and no other library does; the powers of two N = 4...4096 and, but for base, 36 other even sizes (-e), both directions, in place, out of place
 #       and with buffers that overlap in part, ordinary patterns and NaN-pair sweeps over every pair of inputs of each output word) and the transposes (w, h = 1...40 and larger shapes, checked word by word
 #       against their definition), every buffer next to a PROT_NONE page, so an over-read faults: no line flagged, under
 #       FPCR = 0, FZ|DN and RM (glibc; the transposes FPCR = 0) and FPCR = 0 (NDK), and byte-identical, NaN payloads
@@ -227,13 +227,16 @@
 #       for which no operation rounds, the real loops of the model and of the library under test give the numbers of
 #       those of plain, the generic C ones, which add in another order; with one sign of the model wrong (ABX_PLANTS)
 #       they do not. The forward transform of the library under test goes straight to the output exactly for N <= 256
-#       out of place, and its inner transform is the split one exactly for the powers of two N >= 256 where the plan has
-#       ffts_static_transform_f_32f. Its self-test: copies of
+#       out of place, and its inner transform is the split one exactly where the plan has ffts_static_transform_f_32f,
+#       as it has for every power of two N >= 256. Its self-test: copies of
 #       src/ffts_real.c and src/ffts_transpose.c with exact lines replaced (ABL_PLANTS), compiled with the flags of the
 #       library under test into a copy of its libffts.a: each unchanged copy (the library's own object) gives the lines
-#       of the model or of base; 34 defects of the real transforms (the wrong product rounded, a product not fused,
-#       fmls for fmla, an operand of the other group, one wrong vector of lanes for tbl, five times, the pointer of c
-#       stepped by one group instead of two, of the loop for split input the block that goes from one iteration to the
+#       of the model or of base; 37 defects of the real transforms (the wrong product rounded, a product not fused,
+#       fmls for fmla, an operand of the other group, a wrong order of lanes in tbl, a pointer of c that is not stepped, of
+#       the overlapped iterations a step missing after the first one, the middle piece run once too seldom, once too often
+#       or although there is one iteration only, which both end in a fault, a wrong register at the start of the last piece
+#       and a store over elements that the next iteration still has to load, of the loop for split input a wrong ext, the
+#       block that goes from one iteration to the
 #       next not updated or wrong at the start, the middle output written too early and the loop taken for the wrong
 #       inner transform, one defect each in the groups of four and of two lanes, in the single pair and in the code that only N = 4
 #       runs, the single pair not fused, a wrong number of pairs, no single pair, a wrong place of the groups or of their
@@ -359,9 +362,10 @@
 #       ARM32 shows; the mutant round01 in the library under test breaks the identities of e2e/symmetry.c and differs
 #       from the model; full tier: the two controls of the special-value mode. The fused real loops: the model and the
 #       plain library built without patches/plain.patch, so with the AdvSIMD loop, fail each number of S2; defects of
-#       the inline assembly of src/ffts_real.c (ASM_PLANTS: v8 used, undeclared and declared, v0-v7, v25 or "memory"
-#       missing from the clobbers, a pointer that is only an input, x18 or sp written, a register read before it is written, an
-#       instruction outside the vocabulary, a loop without its branch, a statement missing) are refused by
+#       the inline assembly of src/ffts_real.c (ASM_PLANTS: v8 used, undeclared and declared, v0-v7, v28 or "memory"
+#       missing from the clobbers, a pointer that is only an input, x18 or sp written, a register read before it is written,
+#       in every case or only if the loop is left out, an instruction outside the vocabulary, a loop without its branch or
+#       without the one that leaves it out, a statement missing) are refused by
 #       elf/inline_asm.py. Twelve defects of the pairs, the table, the middle output, the copy, the path and the layout of
 #       the split transform (RB_PLANTS) are
 #       seen by e2e/real_bufs.c, and five of the real transforms of the SSE, ARM32 and portable code at the even sizes that
@@ -625,10 +629,11 @@ PLAIN_SHA=70bc8254f2acbc1d942f08817f6a8feb1da3d749b3f4cac767839dd24db27e88
 # v0.12.0, but for that comment
 ONE_SHA=acc0c108473e8e6cfe6cd039ce37bd1fd8ea22bf9279e9dbfcab4cf2d83d06d8
 # the fused operations of the library under test (S2): FUSED_FN fmla and as many fmls in each function of the x object,
-# FUSED_OPS in all; FUSED_REAL in the object of src/ffts_real.c, whose asm has in each direction the loop of two groups
-# of four pairs and, for the pairs that are left, a group of four, one of two and a single pair, with 4 for a group in the
-# forward transform and 2 in the inverse one: 5 * (4 + 2), and in the forward direction the loop of two groups once more
-# for split input: 2 * 4. Each is there once, because the loops are inlined into both callers with
+# FUSED_OPS in all; FUSED_REAL in the object of src/ffts_real.c, with 4 for a group of pairs in the forward transform and 2
+# in the inverse one. Its loops of two groups have the fused operations in the second part of an iteration, which is in two
+# pieces of the loop, the middle and the last one, so 2 * 2 groups each: 16 forward, 16 forward for split input and 8
+# inverse, together 40. The pairs that are left have a group of four, one of two and a single pair in each direction:
+# 3 * (4 + 2) = 18. Each loop is there once, because the loops are inlined into both callers with
 # one direction, the same number with GCC and with the NDK's clang; none in any other object but those of
 # src/ffts_small.c and src/ffts_mixed.c. FUSED_SMALL is in the former, in each direction: for 32 points 2 for each of the
 # 2 * 3 twiddle products and 8 in the butterfly of 8, together 20; for 64 points 2 for each of 7 products and 8 in the
@@ -647,7 +652,7 @@ ONE_SHA=acc0c108473e8e6cfe6cd039ce37bd1fd8ea22bf9279e9dbfcab4cf2d83d06d8
 # FUSED_OBJ as lib.sh fused_in prints them, FUSED_LIB in one library, both with GCC 13 (g) and the NDK's clang (c)
 FUSED_FN="x4_f:2 x4_i:2 x8_f:6 x8_i:6 x8_t_f:6 x8_t_i:6"
 FUSED_OPS=56
-FUSED_REAL=38
+FUSED_REAL=58
 FUSED_FOUR=$((2 * (14 + 30)))
 FUSED_SMALL=$((2 * (20 + 38) + FUSED_FOUR))
 FUSED_SMALL_64="30 38 52 60"
@@ -757,25 +762,28 @@ hidden|bti|neon_static_x4_f|head|.global neon_static_x4_f;.type neon_static_x4_f
 # planted defects of the inline assembly of src/ffts_real.c (S8), one line each: <name>|<what elf/inline_asm.py must
 # print>{|<line>|<replacement>}..., exact lines of a copy of the source, each of which must occur once. v8: the loop of
 # two groups keeps one of its values in v8, otherwise right, so no result changes and only the caller's v8 is lost;
-# v8_declared: v8 written and in the clobber list; clobbers: v0-v7 not in it; lanes: v25, which has lanes for tbl or the
-# next block of split input, not in it; input: the pointer of c an input operand; stale: v16 used without
-# its load; vocabulary: another instruction with the same result; loop: no branch back, so one iteration only; single: v8
+# v8_declared: v8 written and in the clobber list; clobbers: v0-v7 not in it; reverse: v28, which has the lanes for tbl in
+# one loop, not in it; input: the pointer of c an input operand; stale: v16 used without its load; skip: a register read
+# behind the loop that only the loop has written; vocabulary: another instruction with the same result; loop: no branch
+# back, so one iteration only; cbz: no branch around the loop, so one iteration becomes many; single: v8
 # in the load of the single pair, which has instructions of its own; lost: the two statements of the single pair missing,
 # which only the pinned number of statements shows. null: no change
 ASM_PLANTS='null|0 finding(s)
-v8|: v8 is written|    "fadd  v30.4s, v0.4s, v26.4s\n\t"            "fadd  v31.4s, v2.4s, v28.4s\n\t"             /* sr = br + cr */ \|    "fadd  v8.4s, v0.4s, v26.4s\n\t"             "fadd  v31.4s, v2.4s, v28.4s\n\t" \|    FFTS_REAL_SR_##DIR("4s", "v30")              FFTS_REAL_SR_##DIR("4s", "v31")               /* h*sr */ \|    FFTS_REAL_SR_##DIR("4s", "v8")               FFTS_REAL_SR_##DIR("4s", "v31") \|    "fadd  v20.4s, v30.4s, v27.4s\n\t"           "fadd  v23.4s, v31.4s, v29.4s\n\t"            /* re out[k] */ \|    "fadd  v20.4s, v8.4s, v27.4s\n\t"            "fadd  v23.4s, v31.4s, v29.4s\n\t" \|    "fsub  v0.4s, v30.4s, v27.4s\n\t"            "fsub  v2.4s, v31.4s, v29.4s\n\t"             /* re out[M - k] */ \|    "fsub  v0.4s, v8.4s, v27.4s\n\t"             "fsub  v2.4s, v31.4s, v29.4s\n\t" \
-v8_declared|: v8 is written|    "fadd  v30.4s, v0.4s, v26.4s\n\t"            "fadd  v31.4s, v2.4s, v28.4s\n\t"             /* sr = br + cr */ \|    "fadd  v8.4s, v0.4s, v26.4s\n\t"             "fadd  v31.4s, v2.4s, v28.4s\n\t" \|          "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31")|          "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v8")
-clobbers|: v0 is written and not in the clobber list|        : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \|        : "memory", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \
-lanes|: v25 is written and not in the clobber list|          "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31")|          "v23", "v24", "v26", "v27", "v28", "v29", "v30", "v31")
-memory|: "memory" is not in the clobber list|        : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \|        : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \
-input|: %[xc] is written and its constraint is "r", not "+r"|        : [xb] "+r" (xb), [xc] "+r" (xc), [pt] "+r" (pt), [po] "+r" (po), [pm] "+r" (pm), [n] "+r" (n) \|        : [xb] "+r" (xb), [pt] "+r" (pt), [po] "+r" (po), [pm] "+r" (pm), [n] "+r" (n) \|        : INPUT \|        : [xc] "r" (xc) \
-x18|: x18 is written|    "ldp   q20, q21, [%[xc]]\n\t"                "ldp   q22, q23, [%[xc], #-32]\n\t"           /* c, left and right */ \|    "ldp   q20, q21, [%[xc]]\n\t"                "sub   x18, %[xc], #32\n\t" "ldp   q22, q23, [x18]\n\t" \
-sp|: sp is written|    "ldp   q20, q21, [%[xc]]\n\t"                "ldp   q22, q23, [%[xc], #-32]\n\t"           /* c, left and right */ \|    "ldp   q20, q21, [%[xc]]\n\t"                "ldp   q22, q23, [%[xc], #-32]\n\t"  "sub   sp, sp, #32\n\t" \
-stale|: v16 is read before the statement writes it|    "ldp   q18, q19, [%[pt], #32]\n\t"           "ldp   q16, q17, [%[pt]], #64\n\t"            /* t, right and left */ \|    "ldp   q18, q19, [%[pt], #32]\n\t" \
+v8|: v8 is written|    SECOND("fmul  v6.4s, v4.4s, v31.4s")                      /* hs1 = sr1*h */ \|    SECOND("fmul  v8.4s, v4.4s, v31.4s") \|    SECOND("fadd  v16.4s, v6.4s, v18.4s")                     /* or1 = hs1 + p1 */ \|    SECOND("fadd  v16.4s, v8.4s, v18.4s") \|    SECOND("fsub  v6.4s, v6.4s, v18.4s")                      /* ur1 = hs1 - p1 */ \|    SECOND("fsub  v6.4s, v8.4s, v18.4s") \
+v8_declared|: v8 is written|    SECOND("fmul  v6.4s, v4.4s, v31.4s")                      /* hs1 = sr1*h */ \|    SECOND("fmul  v8.4s, v4.4s, v31.4s") \|    "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31"|    "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v8"
+clobbers|: v0 is written and not in the clobber list|    "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", \|    "memory", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", \
+reverse|: v28 is written and not in the clobber list|    "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31"|    "v24", "v25", "v26", "v27", "v29", "v30", "v31"
+memory|: "memory" is not in the clobber list|    "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", \|    "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", \
+input|: %[xc] is written and its constraint is "r", not "+r"|        : [xb] "+r" (xb), [xc] "+r" (xc), [pt] "+r" (pt), [po] "+r" (po), [pm] "+r" (pm), [n] "+r" (n) \|        : [xb] "+r" (xb), [pt] "+r" (pt), [po] "+r" (po), [pm] "+r" (pm), [n] "+r" (n) \|        : \|        : [xc] "r" (xc) \
+x18|: x18 is written|    FIRST("ldp   q5, q30, [%[xc], #-32]")                     /* fr, fi */ \|    FIRST("sub   x18, %[xc], #32") FIRST("ldp   q5, q30, [x18]") \
+sp|: sp is written|    FIRST("ldp   q5, q30, [%[xc], #-32]")                     /* fr, fi */ \|    FIRST("ldp   q5, q30, [%[xc], #-32]") FIRST("sub   sp, sp, #32") \
+stale|: v16 is read before the statement writes it|    FIRST("ldp   q16, q17, [%[pt]]")                          /* tr0, ti0 */ \|    "" \
+skip|: v6 is read before the statement writes it if the loop is left out|        "2:\n\t" \|        "2:\n\t" "mov   v6.16b, v6.16b\n\t" \
 vocabulary|: outside the vocabulary: movi v7.4s, #63, lsl #24|#define FFTS_REAL_INIT_FWD "fmov  v7.4s, #0.5\n\t"|#define FFTS_REAL_INIT_FWD "movi  v7.4s, #63, lsl #24\n\t"
-loop|: not one loop: label 1 in 1 place(s), cbnz in 0, which must be the end|        "cbnz  %[n], 1b\n\t" \|        "" \
+loop|: not one loop: label 1 in 1 place(s), cbnz in 0, cbz in 0, label 2 in 0|        "cbnz  %[n], 1b\n\t" \|        "" \
+cbz|: not one loop: label 1 in 1 place(s), cbnz in 1, cbz in 0, label 2 in 1|        "sub   %[n], %[n], #1\n\t" "cbz   %[n], 2f\n\t"                     /* there is none */ \|        "sub   %[n], %[n], #1\n\t" \
 single|: v8 is written|#define FFTS_REAL_LD_1(RE, IM) "ldp   s" RE ", s" IM ", "|#define FFTS_REAL_LD_1(RE, IM) "ldp   s8, s" IM ", "
-lost|inline_asm: 7 statements, |        FFTS_REAL_RUN(1, 1, FFTS_REAL_ASM_ONE(1, FWD), FFTS_REAL_ASM_ONE(1, INV));|        ;'
+lost|inline_asm: 7 statements, |        FFTS_REAL_RUN(1, 1);|        ;'
 # the preconditions that the final-state mode of check_x48.py must print in its EQUIVALENT line (S1, S8)
 XFS_PRE="x4: ws[0,32) disjoint from data[0,128); x8, x8_t: n >= 32 and n = 0 mod 32, the eight rows data + k*n + [0,n) (k = 0..7) pairwise disjoint, ws[0,3n) disjoint from data[0,8n)"
 # the fixtures and plants of that mode (S8), each derived from the plain x source or from the 1:1 form (ONE_SHA) by
@@ -1143,23 +1151,34 @@ AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4
 # compiled with the flags of the library under test into a copy of its libffts.a in place of its object, and run on one
 # part of the harness under FPCR = 0, the real loops at both corpora of N, the powers of two and the other even sizes (-e)
 # (ABL_PLANTS: <name>|<source>|<part>|<the sizes N of the real loops that must differ, those and no other: a condition as
-# lib.sh sizes_where takes it, with M = N/2 and the number of pairs P = (M + 1)/2, or ->{|<line>|<replacement>}...; the
-# null controls replace no line). The defects of the real transforms, "two groups" being the loop of P >= 8, whose P/8
-# iterations leave the last three bits of P to a group of four pairs, one of two and a single pair:
-#   round   two groups, right: q with dr*ti rounded and di*tr fused
-#   unfused two groups, left: di*ti rounded too, then subtracted
-#   sign    two groups, left: dr*ti subtracted from q (fmls for fmla)
-#   group   two groups, right: dr*ti with the dr of the left group
-#   tbl_re  two groups: two lanes exchanged in the vector for tbl that reverses the real parts of c
-#   tbl_im  the same in that for the imaginary parts
-#   tbl_hi  the same in that for the outputs M - k of the lanes 3 and 2, tbl_lo in that of the lanes 1 and 0
-#   tbl_split  the same in that for the elements of c in two blocks of split input
-#   carry   two groups, split input: the next block not updated after an iteration (the first iteration stays right)
+# lib.sh sizes_where takes it, with M = N/2 and the number of pairs P = (M + 1)/2, or "fault <line>", the line of the
+# harness in which the program must stop with a fault, or ->{|<line>|<replacement>}...; the null controls replace no line). The defects of the real transforms, "two groups" being the loop of P >= 8, whose P/8
+# iterations leave the last three bits of P to a group of four pairs, one of two and a single pair. There are three such
+# loops, forward, inverse and forward for split input, which the harness runs for every N that is a multiple of 32:
+#   round   two groups, forward: q0 with dr*ti rounded and di*tr fused
+#   unfused two groups, split input: di*ti rounded too, then subtracted
+#   sign    two groups, inverse: dr*ti subtracted from q1 (fmls for fmla)
+#   group   two groups, forward: dr*ti of the second group with the dr of the first one
+#   reverse the vector for tbl that turns four lanes around has two of them exchanged, for all three loops
+#   ext     two groups, split input: xr0 taken from the two blocks one element too late
+#   carry   the same loop: the next block not updated after an iteration (the first iteration stays right)
 #   carry0  the same loop: the next block of the first iteration is the last one of the input and not the first one
-#   early   the same loop: the output M/2 written before it, where output and input are one buffer (N = 256) over an input
+#   early   the same loop: the output M/2 written before it, where output and input are one buffer (N <= 256) over an input
 #           of the last iteration
 #   path    the loop for split input for every N >= 256, whatever the inner transform is
-#   cstep   two groups: the pointer of c stepped by one group per iteration instead of two (one iteration stays right)
+#   cstep   two groups, not split: one of the two pointers of c not stepped (one iteration stays right)
+# and of the pieces of these loops, the first part of the first iteration, the middle piece of two iterations and the
+# second part of the last one:
+#   prestep no step of the input pointers after the first piece, so the first iteration is loaded twice
+#   seldom  the middle piece once too seldom
+#   often   the middle piece once too often: it loads behind the end of the table, a fault where the table ends at an
+#           inaccessible page
+#   noskip  the middle piece not left out for one iteration: the counter passes 0 and the loop runs into a fault
+#   post    a register that the first part has left for the second one changed before the last piece only
+#   ahead   a store in the middle piece, before its loads, to the place of the first output of the next iteration, which is
+#           right in the end: it destroys an element that is still to be loaded where output and input are one buffer
+#           (N <= 256). The stores that the loop has are no such plants wherever they are in the middle piece, because
+#           what an iteration stores and what the next one loads have no place in common
 #   group4  the group of four lanes without the exchange of the halves of c and its outputs
 #   group2  the group of two lanes with that exchange, which it must not have
 #   group1  the single pair: re and im of b, c and t exchanged when they are loaded
@@ -1169,9 +1188,9 @@ AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4
 #   next    the pairs after the group of four begin two too early
 #   tindex  the table read from the place k and not 2k floats on: right for the first group only
 #   block4  the scalar code (N = 4 alone runs it): di*ti added instead of subtracted
-#   nan     two groups, left: the factors of one fmls swapped, so the table value is negated and not di: only the sign of
-#           a NaN can differ
-#   factors two groups, left: the factors of dr*ti swapped in its fmla: only NaNs of both, so of the table too, show it
+#   nan     two groups, split input: the factors of one fmls swapped, so the table value is negated and not di: only the
+#           sign of a NaN can differ
+#   factors two groups, inverse: the factors of dr*ti swapped in its fmla: only NaNs of both, so of the table too, show it
 #   split   the table split for the group of four too, which reads it interleaved
 #   conj    the table of a size that is no power of two with the other sign of the sine
 #   angle   the same table with the angles of N + 2
@@ -1187,31 +1206,34 @@ AB_ULP="ulp01 | neon_static_x4_f | 858 | fadd v23.4s, v0.4s, v20.4s | fadd v23.4
 # h mod 8 != 0 reaches it, which no transform shape of the corpus has); tr_zip: one stp of the 8 x 2 block stores a zip2
 # result in the place of a zip1 result
 ABL_PLANTS='null|ffts_real.c|real|-
-round|ffts_real.c|real|P >= 8|    "fmul  v21.4s, v1.4s, v16.4s\n\t"            "fmul  v24.4s, v3.4s, v18.4s\n\t"             /* q = di*tr */ \|    "fmul  v21.4s, v1.4s, v16.4s\n\t"            "fmul  v24.4s, v2.4s, v19.4s\n\t" \|    "fmla  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v2.4s, v19.4s\n\t"             /* q + dr*ti */ \|    "fmla  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v3.4s, v18.4s\n\t" \
-unfused|ffts_real.c|real|P >= 8|    "fmls  v27.4s, v1.4s, v17.4s\n\t"            "fmls  v29.4s, v3.4s, v19.4s\n\t"             /* p - di*ti */ \|    "fmul  v20.4s, v1.4s, v17.4s\n\t" "fsub  v27.4s, v27.4s, v20.4s\n\t" "fmls  v29.4s, v3.4s, v19.4s\n\t" \
-sign|ffts_real.c|real|P >= 8|    "fmla  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v2.4s, v19.4s\n\t"             /* q + dr*ti */ \|    "fmls  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v2.4s, v19.4s\n\t" \
-group|ffts_real.c|real|P >= 8|    "fmla  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v2.4s, v19.4s\n\t"             /* q + dr*ti */ \|    "fmla  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v0.4s, v19.4s\n\t" \
-tbl_re|ffts_real.c|real|P >= 8|    FFTS_REAL_LANES(6, 4, 2, 0),|    FFTS_REAL_LANES(6, 4, 0, 2),
-tbl_im|ffts_real.c|real|P >= 8|    FFTS_REAL_LANES(7, 5, 3, 1),|    FFTS_REAL_LANES(5, 7, 3, 1),
-tbl_hi|ffts_real.c|real|P >= 8|    FFTS_REAL_LANES(3, 7, 2, 6),|    FFTS_REAL_LANES(3, 6, 2, 7),
-tbl_lo|ffts_real.c|real|P >= 8|    FFTS_REAL_LANES(1, 5, 0, 4),|    FFTS_REAL_LANES(0, 5, 1, 4),
-tbl_split|ffts_real.c|real|N >= 256 && !(N & (N - 1))|    FFTS_REAL_LANES(4, 3, 2, 1)|    FFTS_REAL_LANES(4, 3, 1, 2)
-carry|ffts_real.c|real|N >= 256 && !(N & (N - 1))|    "mov   v22.16b, v20.16b\n\t"                 "mov   v25.16b, v23.16b\n\t"                  /* n of the next iteration */|    ""
-carry0|ffts_real.c|real|N >= 256 && !(N & (N - 1))|    "ldp   q22, q25, [%[xb]]\n\t"                                                              /* n of k = 0 */|    "ldp   q22, q25, [%[xc]]\n\t"
-early|ffts_real.c|real|N == 256|    const float mi = z[M + 4];|    const float mi = z[M + 4]; lo[M + 0] = mr; lo[M + 1] = -mi;|    lo[M + 1] = -mi;|
+round|ffts_real.c|real|P >= 8|    SECOND("fmul  v25.4s, v0.4s, v1.4s")                      /* q0 = di0*tr0 */ \|    SECOND("fmul  v25.4s, v21.4s, v20.4s") \|    SECOND("fmla  v25.4s, v21.4s, v20.4s")                    /* q0 += dr0*ti0 */ \|    SECOND("fmla  v25.4s, v0.4s, v1.4s") \
+unfused|ffts_real.c|real|N % 32 == 0|    SECOND("fmls  v24.4s, v4.4s, v17.4s")                     /* p0 -= di0*ti0 */ \|    SECOND("fmul  v4.4s, v4.4s, v17.4s") SECOND("fsub  v24.4s, v24.4s, v4.4s") \
+sign|ffts_real.c|real|P >= 8|    SECOND("fmla  v21.4s, v22.4s, v7.4s")                     /* q1 += dr1*ti1 */ \|    SECOND("fmls  v21.4s, v22.4s, v7.4s") \
+group|ffts_real.c|real|P >= 8|    SECOND("fmla  v17.4s, v29.4s, v26.4s")                    /* q1 += dr1*ti1 */ \|    SECOND("fmla  v17.4s, v21.4s, v26.4s") \
+reverse|ffts_real.c|real|P >= 8|static const FFTS_ALIGN(16) uint8_t ffts_real_reverse[16] = { 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3 };|static const FFTS_ALIGN(16) uint8_t ffts_real_reverse[16] = { 12, 13, 14, 15, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7 };
+ext|ffts_real.c|real|N % 32 == 0|    FIRST("ext   v4.16b, v26.16b, v7.16b, #4")                /* xr0 = er[1], er[2], er[3], nr[0] */ \|    FIRST("ext   v4.16b, v26.16b, v7.16b, #8") \
+carry|ffts_real.c|real|N % 32 == 0 && N >= 64|    FIRST("mov   v1.16b, v30.16b")                            /* ni = fi, for the next iteration */ \||    FIRST("mov   v7.16b, v5.16b")                             /* nr = fr, for the next iteration */|
+carry0|ffts_real.c|real|N % 32 == 0|    "ldp   q7, q1, [%[xb]]\n\t"                               /* nr, ni */|    "ldp   q7, q1, [%[xc]]\n\t"
+prestep|ffts_real.c|real|P >= 16|        FFTS_REAL_STEP_##IN                                                 /* to the input of the second one */ \|
+seldom|ffts_real.c|real|P >= 16|        "sub   %[n], %[n], #1\n\t" "cbz   %[n], 2f\n\t"                     /* there is none */ \|        "sub   %[n], %[n], #1\n\t" "cbz   %[n], 2f\n\t" "sub   %[n], %[n], #1\n\t" "cbz   %[n], 2f\n\t" \
+often|ffts_real.c|real|fault real 32 -1 f=0 o=e uni|        "sub   %[n], %[n], #1\n\t" "cbz   %[n], 2f\n\t"                     /* there is none */ \|        "cbz   %[n], 2f\n\t" \
+noskip|ffts_real.c|real|fault real 32 -1 f=0 o=0 uni|        "sub   %[n], %[n], #1\n\t" "cbz   %[n], 2f\n\t"                     /* there is none */ \|        "sub   %[n], %[n], #1\n\t" \
+post|ffts_real.c|real|P >= 8|        "2:\n\t" \|        "2:\n\t" "mov   v4.16b, v0.16b\n\t" \
+ahead|ffts_real.c|real|P >= 16 && N <= 256|        FFTS_REAL_TWO_##IN##_##DIR(FFTS_REAL_KEEP, FFTS_REAL_KEEP)          /* one iteration and the next one */ \|        "stp   q0, q0, [%[po], #64]\n\t" FFTS_REAL_TWO_##IN##_##DIR(FFTS_REAL_KEEP, FFTS_REAL_KEEP) \
+early|ffts_real.c|real|N % 32 == 0 && N <= 256|    const float mi = z[M + 4];|    const float mi = z[M + 4]; lo[M + 0] = mr; lo[M + 1] = -mi;|    lo[M + 1] = -mi;|
 path|ffts_real.c|real|N >= 256|    if (inner->transform == ffts_static_transform_f_32f) {|    if (N >= 256) {
-cstep|ffts_real.c|real|P >= 16|    "ldp   q20, q21, [%[xc]]\n\t"                "ldp   q22, q23, [%[xc], #-32]\n\t"           /* c, left and right */ \|    "ldp   q20, q21, [%[xc]]\n\t"                "ldp   q22, q23, [%[xc], #-32]\n\t"           "add   %[xc], %[xc], #32\n\t" \
+cstep|ffts_real.c|real|P >= 16|    "add   %[xb2], %[xb2], #64\n\t"  "sub   %[xc2], %[xc2], #64\n\t"|    "add   %[xb2], %[xb2], #64\n\t"
 group4|ffts_real.c|real|P & 4|#define FFTS_REAL_EXT_4(V) "ext   " V ".16b, " V ".16b, " V ".16b, #8\n\t"|#define FFTS_REAL_EXT_4(V) ""
 group2|ffts_real.c|real|P & 2|#define FFTS_REAL_EXT_2(V) ""|#define FFTS_REAL_EXT_2(V) "ext   " V ".16b, " V ".16b, " V ".16b, #8\n\t"
 group1|ffts_real.c|real|P & 1 && N > 4|#define FFTS_REAL_LD_1(RE, IM) "ldp   s" RE ", s" IM ", "|#define FFTS_REAL_LD_1(RE, IM) "ldp   s" IM ", s" RE ", "
-single|ffts_real.c|real|P & 1 && N > 4|        FFTS_REAL_RUN(1, 1, FFTS_REAL_ASM_ONE(1, FWD), FFTS_REAL_ASM_ONE(1, INV));|        { const float *b = x + 2*k, *c = x + 2*(M - k), *w = t + 2*k; const float h = inv ? 1.0f : 0.5f, sr = h*(b[0] + c[0]), si = h*(b[1] - c[1]), dr = b[0] - c[0], di = b[1] + c[1], p = dr*w[0] - di*w[1], q = di*w[0] + dr*w[1]; lo[2*k] = sr + p; lo[2*k + 1] = q + si; hi[2*(M - k)] = sr - p; hi[2*(M - k) + 1] = q - si; }
+single|ffts_real.c|real|P & 1 && N > 4|        FFTS_REAL_RUN(1, 1);|        { const float *b = x + 2*k, *c = x + 2*(M - k), *w = t + 2*k; const float h = inv ? 1.0f : 0.5f, sr = h*(b[0] + c[0]), si = h*(b[1] - c[1]), dr = b[0] - c[0], di = b[1] + c[1], p = dr*w[0] - di*w[1], q = di*w[0] + dr*w[1]; lo[2*k] = sr + p; lo[2*k + 1] = q + si; hi[2*(M - k)] = sr - p; hi[2*(M - k) + 1] = q - si; }
 pairs|ffts_real.c|real|M & 1|#define FFTS_REAL_PAIR_COUNT(M) (((M) + 1) / 2)|#define FFTS_REAL_PAIR_COUNT(M) ((M) / 2)
 last|ffts_real.c|real|P & 1 && N > 4|    if (pairs & 1) {|    if (0) {
 next|ffts_real.c|real|P & 4 && P & 3|        k += 4;|        k += 2;
 tindex|ffts_real.c|real|P & 7 && P & (P - 1)|        const float *xb = x + 2 * k, *xc = x + 2 * (M - k - (L) + 1), *pt = t + 2 * k; \|        const float *xb = x + 2 * k, *xc = x + 2 * (M - k - (L) + 1), *pt = t + k; \
 block4|ffts_real.c|real|N == 4|        const float p  = dr * t[0] - di * t[1];|        const float p  = dr * t[0] + di * t[1];
-nan|ffts_real.c|real|P >= 8|    "fmls  v27.4s, v1.4s, v17.4s\n\t"            "fmls  v29.4s, v3.4s, v19.4s\n\t"             /* p - di*ti */ \|    "fmls  v27.4s, v17.4s, v1.4s\n\t"            "fmls  v29.4s, v3.4s, v19.4s\n\t" \
-factors|ffts_real.c|tab|P >= 8|    "fmla  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v2.4s, v19.4s\n\t"             /* q + dr*ti */ \|    "fmla  v21.4s, v17.4s, v0.4s\n\t"            "fmla  v24.4s, v2.4s, v19.4s\n\t" \
+nan|ffts_real.c|real|N % 32 == 0|    SECOND("fmls  v29.4s, v31.4s, v0.4s")                     /* p1 -= di1*ti1 */ \|    SECOND("fmls  v29.4s, v0.4s, v31.4s") \
+factors|ffts_real.c|tab|P >= 8|    SECOND("fmla  v6.4s, v20.4s, v0.4s")                      /* q0 += dr0*ti0 */ \|    SECOND("fmla  v6.4s, v0.4s, v20.4s") \
 split|ffts_real.c|real|P & 4|    for (k = 0; k < 2 * FFTS_REAL_PAIR_SPLIT(N/2); k += 8) {|    for (k = 0; k < 2 * (pairs & ~(size_t) 3); k += 8) {
 conj|ffts_real.c|real|N & (N - 1)|            t[2*k + 1] = -t[2*k + 1];|
 angle|ffts_real.c|real|N & (N - 1)|            if (ffts_cexp_32f(k, N, t + 2*k)) {|            if (ffts_cexp_32f(k, N + 2, t + 2*k)) {
@@ -4171,14 +4193,15 @@ if on AB; then
     w=$(real_sizes -2 "$WORK/res/x/abl_model_0.txt" "$WORK/res/x/abl_model_0_e.txt" | sizes_where 'N <= 256')
     st=0; { [ -n "$w" ] && [ "${r#* }" = "$w" ] && [ "$r" = "$r1" ] && [ "$r2" = '0 0 0 ' ]; } || st=1
     verdict AB.real_path "${r%% *}" "$st" "loop harness ab/ab_loops.c, FPCR = 0: lines whose inner transform wrote straight to the output, with their sizes N: the library under test ${r:-none}, its NDK build ${r1:-none} (expected every N <= 256 of the harness, forward and out of place); the model and the plain library: ${r2:-none}"
-    # the split transform: the library under test calls it for every power of two N >= 256 whose inner transform is left in
-    # the plan, the other libraries never. The results are the same without it, so its loss shows here only
+    # the split transform: the library under test calls it for every N with the inner transform that has that form, among
+    # them the powers of two N >= 256, whose plan is as the library made it; the other libraries never. The results are the
+    # same without it, so its loss shows here only
     r=$(abl_path kern SPLIT || true); r1=$(abl_path nkern SPLIT || true)
     r2=$(cat "$WORK"/res/x/abl_{model_0,model_0_e,plain_0}.err 2> /dev/null | sed -n 's/^SPLIT //p' | tr '\n' ' ' || true)
-    w=$(real_sizes -2 "$WORK/res/x/abl_model_0.txt" "$WORK/res/x/abl_model_0_e.txt" | sizes_where 'N >= 256 && !(N & (N - 1))')
+    w=$(real_sizes -2 "$WORK/res/x/abl_model_0.txt" "$WORK/res/x/abl_model_0_e.txt" | sizes_where 'N % 32 == 0')
     n=$(cat "$WORK/res/x/abl_kern_0.txt" "$WORK/res/x/abl_kern_0_e.txt" 2> /dev/null | grep -cE '^sp(_ip)? ' || true)
     st=0; { [ -n "$w" ] && [ "$r" = "$n $w" ] && [ "$r" = "$r1" ] && [ "$r2" = '0 0 0 ' ]; } || st=1
-    verdict AB.real_split "${r%% *}" "$st" "loop harness ab/ab_loops.c, FPCR = 0: lines whose inner transform was ffts_static_transform_f_split_32f, with their sizes N: the library under test ${r:-none}, its NDK build ${r1:-none} (expected the $n lines sp and sp_ip, at every power of two N >= 256 of the harness); the model and the plain library: ${r2:-none}"
+    verdict AB.real_split "${r%% *}" "$st" "loop harness ab/ab_loops.c, FPCR = 0: lines whose inner transform was ffts_static_transform_f_split_32f, with their sizes N: the library under test ${r:-none}, its NDK build ${r1:-none} (expected the $n lines sp and sp_ip, at every N of the harness that is a multiple of 32); the model and the plain library: ${r2:-none}"
     # abl_both <name>: the outputs abl_<name> and abl_<name>_e, the powers of two and the other even sizes
     abl_both() { cat "$WORK/res/x/abl_$1.txt" "$WORK/res/x/abl_$1_e.txt" 2> /dev/null || true; }
     # the controls of AB.model_exact and AB.real_exact (ABX_PLANTS): the transforms of one sign must differ, at every size
@@ -4240,6 +4263,17 @@ if on AB; then
     while IFS='|' read -r p s q ws _; do
         f=$WORK/res/x/abl_c$p.txt
         pst=$(cat "$WORK/ab/c$p/prep" 2> /dev/null || echo missing); nr=$(cat "$WORK/ab/c$p/replaced" 2> /dev/null || echo -)
+        case $ws in
+            fault*) # the program must stop at the pinned line
+                  case $p in
+                      often) dt="the middle piece of a loop of two groups run once too often" ;;
+                      *) dt="the middle piece of a loop of two groups not left out for one iteration" ;;
+                  esac
+                  st=0; e=$(cat "${f%.txt}.rc" 2> /dev/null || echo missing); r=$(sed -n 's/^ab_loops: //p' "${f%.txt}.err" 2> /dev/null | head -n 1)
+                  { [ "$pst" = ok ] && [ "$e" = 139 ] && [ "$r" = "fault in ${ws#fault }" ]; } || st=1
+                  verdict "AB.cplant_$p" 1 "$st" "planted in the real transforms: $dt ($nr edit(s) of src/ffts_real.c; preparation: $pst): the harness stops with exit $e, ${r:-no fault}, expected 139 and '$ws'"
+                  continue ;;
+        esac
         st=0; ab_done "$f" ab_loops > /dev/null || st=1
         [ "$pst" = ok ] || st=1
         case $q in
@@ -4267,31 +4301,32 @@ if on AB; then
         case $p in
             null) { [ "${nd:-1}" = 0 ] && [ "$tx" = equal ]; } || st=1
                   verdict AB.cplant_null "${nl:--}" "$st" "self-test control of the loop harness: the libffts.a of the library under test with ffts_real.c.o compiled again from an unchanged copy of src/ffts_real.c with the flags of its ffts_static target (preparation: $pst; its .text $tx to the library's), the real loops under FPCR = 0: equal to the C model, line by line: $r" ;;
-            round | unfused | sign | group | tbl_re | tbl_im | tbl_hi | tbl_lo | tbl_split | carry | carry0 | early | path | cstep | \
+            round | unfused | sign | group | reverse | ext | carry | carry0 | prestep | seldom | post | ahead | early | path | cstep | \
             group4 | group2 | group1 | single | pairs | last | next | tindex | block4 | nan | factors | split | conj | angle | middle | nomiddle | oddmiddle | copy | first | overlap | edge)
                   { [ -n "$nd" ] && [ "$nd" -gt 0 ] && [ -n "$ws" ] && [ "$ns" = "$ws" ]; } || st=1
                   dx=""
                   case $p in
-                      round) dt="the wrong product of one sum rounded and the other one fused (the right one of two groups)" ;;
+                      round) dt="the wrong product of one sum rounded and the other one fused (the first one of two groups, forward)" ;;
                       unfused | single)
-                           dt="one fused product rounded before it is subtracted (the left one of two groups)"
+                           dt="one fused product rounded before it is subtracted (the first one of two groups, split input)"
                            [ "$p" = unfused ] || dt="the single pair in C without a fused operation"
                            # S2.neon_fused must see it as well
                            a=$(fused_in "$WORK/ab/c$p/libffts.a")
                            case " $a " in *" ffts_real.c.o:$FUSED_REAL "*) st=1 ;; *" ffts_real.c.o:"*) ;; *) st=1 ;; esac
                            dx="; the count of S2.neon_fused on it: $a (pinned ffts_real.c.o:$FUSED_REAL)" ;;
-                      sign) dt="one fmls in the place of an fmla (the left one of two groups)" ;;
-                      group) dt="an operand of the right one of two groups taken from the left one" ;;
-                      tbl_re) dt="two lanes exchanged in the vector for tbl that reverses the real parts of the mirrored elements" ;;
-                      tbl_im) dt="two lanes exchanged in the vector for tbl that reverses their imaginary parts" ;;
-                      tbl_hi) dt="two lanes exchanged in the vector for tbl that joins the lanes 3 and 2 of the mirrored outputs" ;;
-                      tbl_lo) dt="two lanes exchanged in the vector for tbl that joins their lanes 1 and 0" ;;
-                      tbl_split) dt="two lanes exchanged in the vector for tbl that takes the mirrored elements from two blocks of split input" ;;
+                      sign) dt="one fmls in the place of an fmla (the second one of two groups, inverse)" ;;
+                      group) dt="an operand of the second one of two groups taken from the first one (forward)" ;;
+                      reverse) dt="two lanes exchanged in the vector for tbl that turns four lanes around" ;;
+                      ext) dt="the real parts of the mirrored elements taken from the two blocks of split input one element too late" ;;
+                      prestep) dt="no step of the input pointers after the first piece of a loop of two groups" ;;
+                      seldom) dt="the middle piece of a loop of two groups run once too seldom" ;;
+                      post) dt="a register changed between the first part of the last iteration and its second part" ;;
+                      ahead) dt="a store to the place of the next output before the element there is loaded, where output and input are one buffer" ;;
                       carry) dt="the next block of split input not updated after an iteration" ;;
                       carry0) dt="the wrong next block of split input in the first iteration" ;;
                       early) dt="the output M/2 of the loop for split input written before the loop, over an input where output and input are one buffer" ;;
                       path) dt="the split transform called whatever the inner transform is, which the harness flags" ;;
-                      cstep) dt="the pointer of c stepped by one group per iteration of two groups instead of two (one iteration stays right)" ;;
+                      cstep) dt="one of the two pointers of c not stepped in a loop of two groups (one iteration stays right)" ;;
                       group4) dt="the group of four lanes without the exchange of the halves of the mirrored elements" ;;
                       group2) dt="the group of two lanes with that exchange" ;;
                       group1) dt="the single pair with re and im exchanged in its loads" ;;

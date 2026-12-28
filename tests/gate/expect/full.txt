@@ -64,7 +64,7 @@ S2.neon_nm      30    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a 
 S2.neon_kern    12    kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 21 and 37 clang, the BTI build; e, o, x) clean by the kernel scans
 S2.neon_text    9     the kernel objects of the builds without branch protection whose .text has the pinned size and sha256 of S1
 S2.neon_scan    42    objects of libffts.a and libffts.so of the NEON builds (glibc 14, NDK API 21 and 37 28) without FPCR/FPSR access and (NDK) x18 use, with the pinned number of fused multiply-adds per file
-S2.neon_fused   7428  fused operations of the NEON builds (libffts.a and libffts.so; glibc 730 each, NDK API 21 and 37 and both BTI builds 746 each): 56 in the x object, in their exact number per function, 38 in that of ffts_real.c, 432 (GCC) or 448 (clang) in that of ffts_mixed.c, 204 in that of ffts_small.c (116 for one transform, 88 for four columns), none in any other
+S2.neon_fused   7628  fused operations of the NEON builds (libffts.a and libffts.so; glibc 750 each, NDK API 21 and 37 and both BTI builds 766 each): 56 in the x object, in their exact number per function, 58 in that of ffts_real.c, 432 (GCC) or 448 (clang) in that of ffts_mixed.c, 204 in that of ffts_small.c (116 for one transform, 88 for four columns), none in any other
 S2.neon_warn    23    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK clang 9 at API 21 and 9 at API 37)
 S2.neon_dynsym  6     shared libraries of the NEON builds (scaffold, glibc, NDK API 21 and 37, both BTI builds) that export exactly the 8 API functions, no kernel
 S2.neon_stack   12    libffts.so and ffts_test of the same six builds with a non-executable stack (GNU_STACK RW)
@@ -265,43 +265,46 @@ AB.plant_null   788   lines of the self-test subset (complex 1-D N <= 4096 and t
 AB.plant_ulp    128   lines of the self-test subset that differ from base with lane 0 of one x4_f sum one ulp larger
 AB.plant_swap   9     lines of the self-test subset that differ from base with mutant lib02 (x4_f: the operands of one fadd swapped)
 AB.objects      59    objects of the plain library compared with those of the library under test by .text (glibc 29, NDK API 37 30): exactly ffts_mixed.c, ffts_real.c, ffts_small.c and the x kernels differ
-AB.loops_fpcr0  7892  loop harness ab/ab_loops.c under FPCR = 0: the real loops of the plain library (1432 lines: N = 4...4096, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps, and buffers that overlap in part; 232 of them the forward transforms of N >= 256 with the inner transform left in the plan) and the transposes of the library under test (6460 lines): byte-identical to base, no line flagged
-AB.loops_fzdn   1432  loop harness lines of the real loops of the plain library under FPCR = FZ|DN: byte-identical to base, no line flagged
-AB.loops_rm     1432  loop harness lines of the real loops of the plain library under RMode = RM: byte-identical to base, no line flagged
-AB.loops_ndk_fpcr0 7892 the lines of AB.loops_fpcr0 from the NDK API 37 builds (the harness static against bionic): byte-identical to base, no line flagged
-AB.real_fpcr0   5588  loop harness lines of the real loops of the library under test under FPCR = 0 (1432 of the powers of two N = 4...4096, 232 of them with split input, 4156 of the other even sizes): byte-identical to its C model, NaN payloads included for every N but 4, no line flagged
-AB.real_fzdn    5588  the same under FPCR = FZ|DN
-AB.real_rm      5588  the same under RMode = RM
-AB.real_ndk_fpcr0 5588 the same under FPCR = 0 from the NDK API 37 builds
-AB.real_tables  94    the same under FPCR = 0 with NaNs in the plan's table (the 45 sizes, both directions, and 4 with split input)
-AB.real_ndk_tables 94 the same from the NDK API 37 builds
-AB.model_exact  94    loop harness lines (the 45 sizes, both directions, and 4 with the inner transform left in the plan, 32 executions each) of the real loops of the C model with tables and inputs for which no operation rounds: the numbers of the plain library, whose loops are the generic C ones
-AB.real_exact   94    the same for the library under test
-AB.real_ndk_exact 94  the same for its NDK API 37 build, against that of the plain library
-AB.real_path    1132  loop harness lines whose inner transform writes straight to the output, in the library under test and in its NDK build: the forward ones out of place with N <= 256, no other
-AB.real_split   224   loop harness lines whose inner transform is the one with split output, in the library under test and in its NDK build: the forward ones of the powers of two N >= 256 with the inner transform left in the plan, no other
-AB.cplant_exact_fwd 48 lines of AB.model_exact that differ with one sign of the model's forward formulas wrong: forward transforms of every N but 4, no inverse one
-AB.cplant_exact_inv 45 the same for the inverse formulas: inverse transforms of every N, no forward one
+AB.loops_fpcr0  8074  loop harness ab/ab_loops.c under FPCR = 0: the real loops of the plain library (1614 lines: N = 4...4096, both signs, four placements, in place and out of place, patterns and NaN-pair sweeps, and buffers that overlap in part; 414 of them the forward transforms of N >= 32 with the inner transform that has a split form) and the transposes of the library under test (6460 lines): byte-identical to base, no line flagged
+AB.loops_fzdn   1614  loop harness lines of the real loops of the plain library under FPCR = FZ|DN: byte-identical to base, no line flagged
+AB.loops_rm     1614  loop harness lines of the real loops of the plain library under RMode = RM: byte-identical to base, no line flagged
+AB.loops_ndk_fpcr0 8074 the lines of AB.loops_fpcr0 from the NDK API 37 builds (the harness static against bionic): byte-identical to base, no line flagged
+AB.real_fpcr0   6002  loop harness lines of the real loops of the library under test under FPCR = 0 (1614 of the powers of two N = 4...4096, 414 of them with split input, 4388 of the other even sizes, 116 of them with split input): byte-identical to its C model, NaN payloads included for every N but 4, no line flagged
+AB.real_fzdn    6002  the same under FPCR = FZ|DN
+AB.real_rm      6002  the same under RMode = RM
+AB.real_ndk_fpcr0 6002 the same under FPCR = 0 from the NDK API 37 builds
+AB.real_tables  101   the same under FPCR = 0 with NaNs in the plan's table (the 46 sizes, both directions, and 9 with split input)
+AB.real_ndk_tables 101 the same from the NDK API 37 builds
+AB.model_exact  101   loop harness lines (the 46 sizes, both directions, and 9 with the inner transform that has a split form, 32 executions each) of the real loops of the C model with tables and inputs for which no operation rounds: the numbers of the plain library, whose loops are the generic C ones
+AB.real_exact   101   the same for the library under test
+AB.real_ndk_exact 101 the same for its NDK API 37 build, against that of the plain library
+AB.real_path    1280  loop harness lines whose inner transform writes straight to the output, in the library under test and in its NDK build: the forward ones out of place with N <= 256, no other
+AB.real_split   512   loop harness lines whose inner transform is the one with split output, in the library under test and in its NDK build: the forward ones with N a multiple of 32 and the inner transform that has this form, no other
+AB.cplant_exact_fwd 54 lines of AB.model_exact that differ with one sign of the model's forward formulas wrong: forward transforms of every N but 4, no inverse one
+AB.cplant_exact_inv 46 the same for the inverse formulas: inverse transforms of every N, no forward one
 AB.loops_tr_self 25840 transposes of the loop harness equal to their definition, input and surrounding bytes unchanged (6460 lines in each of base, the library under test, and their NDK builds)
 AB.strides_self 38760 transposes of the loop harness with words between the rows of the input and of the output, equal to their definition, those words, the input and the surrounding bytes unchanged (19380 lines in each of the library under test and its NDK build)
 AB.cplant_strides 7   planted defects of the transpose, the length of the row in the place of one row stride, each flagged in the lines with words between the rows and in no other
-AB.cplant_null  5588  loop harness lines of the real loops (FPCR = 0) on the library under test with ffts_real.c.o compiled again from an unchanged copy (the same .text): equal to the C model
-AB.cplant_round 2406  loop harness lines of the real loops that differ from the C model, for exactly the N with P = (N/2 + 1)/2 >= 8, with the wrong product of one sum rounded in the loop of two groups
-AB.cplant_unfused 1696 the same with one product of that loop rounded before it is subtracted; the count of S2.neon_fused sees it too
-AB.cplant_sign  3424  the same with fmls for fmla in that loop
-AB.cplant_group 3408  the same with an operand of the right group taken from the left one
-AB.cplant_tbl_re 3536 the same with two lanes exchanged in the vector for tbl that reverses the real parts of the mirrored elements
-AB.cplant_tbl_im 3544 the same in the vector that reverses their imaginary parts
-AB.cplant_tbl_hi 3896 the same in the vector that joins the lanes 3 and 2 of the mirrored outputs
-AB.cplant_tbl_lo 3880 the same in the vector that joins their lanes 1 and 0
-AB.cplant_tbl_split 232 loop harness lines that differ, for exactly the powers of two N >= 256, with two lanes exchanged in the vector that takes the mirrored elements from two blocks of split input
-AB.cplant_carry 232   the same N with the next block of split input not updated after an iteration
-AB.cplant_carry0 192  the same N with the wrong next block of split input in the first iteration
-AB.cplant_early 14    loop harness lines that differ, for exactly N = 256, with the output M/2 written before the loop for split input
+AB.cplant_null  6002  loop harness lines of the real loops (FPCR = 0) on the library under test with ffts_real.c.o compiled again from an unchanged copy (the same .text): equal to the C model
+AB.cplant_round 1106  loop harness lines of the real loops that differ from the C model, for exactly the N with P = (N/2 + 1)/2 >= 8, with the wrong product of one sum rounded in the forward loop of two groups
+AB.cplant_sign  1666  the same with fmls for fmla in the inverse loop of two groups
+AB.cplant_group 1658  the same with an operand of the second group taken from the first one in the forward loop
+AB.cplant_reverse 4374 the same with two lanes exchanged in the vector for tbl that turns four lanes around, which all three loops of two groups have
+AB.cplant_post  3806  the same with a register changed between the first and the second part of the last iteration of these loops
+AB.cplant_prestep 2448 loop harness lines that differ, for exactly the N with P >= 16, with no step of the input pointers after the first piece of these loops
+AB.cplant_seldom 2448 the same N with their middle piece run once too seldom
+AB.cplant_cstep 1972  the same N with one of the two pointers of c not stepped in the two loops that are not split
+AB.cplant_ahead 398   loop harness lines that differ, for exactly the N <= 256 with P >= 16, with a store to the place of the next output before the element there is loaded
+AB.cplant_often 1     the loop harness stops with a fault behind the end of the table, at the pinned line, with the middle piece run once too often
+AB.cplant_noskip 1    the same with that piece not left out for one iteration
+AB.cplant_unfused 282 loop harness lines that differ, for exactly the N that are a multiple of 32, with one product of the loop for split input rounded before it is subtracted; the count of S2.neon_fused sees it too
+AB.cplant_ext   530   the same N with the real parts of the mirrored elements taken from two blocks of split input one element too late
+AB.cplant_carry0 434  the same N with the wrong next block of split input in the first iteration
+AB.cplant_nan   112   the same N with the factors of one fmls of that loop swapped: only the sign of a NaN differs
+AB.cplant_carry 460   the same N but 32 with the next block of split input not updated after an iteration
+AB.cplant_early 118   the same N up to 256 with the output M/2 written before the loop for split input
 AB.cplant_path  522   loop harness lines that differ (the flag of the split transform), for exactly the N >= 256, with that transform called whatever the inner transform is
-AB.cplant_nan   776   the lines as in AB.cplant_round with the factors of one fmls swapped: only the sign of a NaN differs
-AB.cplant_factors 68  the lines of AB.real_tables that differ, for exactly these N, with the factors of one fmla swapped: only the choice between two NaNs differs
-AB.cplant_cstep 1864  loop harness lines that differ for exactly the N with P >= 16 with the pointer of c stepped by one group per iteration of two groups instead of two
+AB.cplant_factors 33  the lines of AB.real_tables that differ, for exactly the N with P >= 8, with the factors of one fmla of the inverse loop swapped: only the choice between two NaNs differs
 AB.cplant_group4 2020 loop harness lines that differ for exactly the N with a group of four lanes (P & 4) with a defect of that group
 AB.cplant_group2 2180 the same for the group of two lanes (P & 2)
 AB.cplant_group1 1964 the same for the single pair (P & 1, but for N = 4)
@@ -312,15 +315,15 @@ AB.cplant_next  1548  loop harness lines that differ for exactly the N with pair
 AB.cplant_tindex 2120 loop harness lines that differ for exactly the N with a second group behind the loop or another one with the table read at half of its place
 AB.cplant_block4 76   loop harness lines that differ for exactly N = 4 with a defect of the scalar code
 AB.cplant_split 1476  loop harness lines that differ for exactly the N with a group of four lanes with its part of the table split too
-AB.cplant_conj  3028  loop harness lines that differ for exactly the N that are no power of two with the sign of the sine in their table wrong
-AB.cplant_angle 2876  the same with the angles of N + 2 in their table
-AB.cplant_middle 1652 loop harness lines that differ, for exactly the N with an even N/2, with the middle output of the forward transform not conjugated, for split input too
-AB.cplant_nomiddle 2848 the same in both directions with that output not written, but not for split input
+AB.cplant_conj  3196  loop harness lines that differ for exactly the N that are no power of two with the sign of the sine in their table wrong
+AB.cplant_angle 3044  the same with the angles of N + 2 in their table
+AB.cplant_middle 2008 loop harness lines that differ, for exactly the N with an even N/2, with the middle output of the forward transform not conjugated, for split input too
+AB.cplant_nomiddle 2964 the same in both directions with that output not written, but not for split input
 AB.cplant_oddmiddle 412 loop harness lines that differ for exactly the N <= 256 with an odd N/2, which have no such output, with one written
-AB.cplant_copy  1614  loop harness lines that differ, for every N, with the copy of the upper half of the forward output two floats short
+AB.cplant_copy  1802  loop harness lines that differ, for every N, with the copy of the upper half of the forward output two floats short
 AB.cplant_first 670   loop harness lines that differ for exactly the N with an odd N/2 with that copy begun one float too late
-AB.cplant_overlap 1140 loop harness lines that differ (the flag of the inner transform), for exactly N <= 256, with the forward transform straight to the output although the buffers overlap
-AB.cplant_edge  38    the same with an output that begins at the last word of the input
+AB.cplant_overlap 1290 loop harness lines that differ (the flag of the inner transform), for exactly N <= 256, with the forward transform straight to the output although the buffers overlap
+AB.cplant_edge  43    the same with an output that begins at the last word of the input
 AB.cplant_tr_null 6460 loop harness lines of the transposes on the library under test with ffts_transpose.c.o compiled again from an unchanged copy (the same .text): equal to base, every definition check passed
 AB.cplant_tr_col 2820 loop harness lines of the transposes that differ from base (and fail the definition check) with the last h mod 8 rows without the last column of an odd w
 AB.cplant_tr_zip 5196 loop harness lines of the transposes that differ from base (and fail the definition check) with one stp of the 8 x 2 block storing a zip2 result for a zip1 result
@@ -403,7 +406,7 @@ S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning) in the logs of the default builds (glibc, NDK API 37)
 S8.model.real_c 6     numbers of S2.model.real_c over their pins without patches/plain.patch, so with the AdvSIMD loop: three of the model, three of the plain library
-S8.inline_asm   14    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: thirteen planted defects of its inline assembly (v8, v8 declared, v0-v7 or v25 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a loop without its branch, v8 in the load of the single pair, two missing statements) red, the unchanged copy clean
+S8.inline_asm   16    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: fifteen planted defects of its inline assembly (v8, v8 declared, v0-v7 or v28 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, one that is stale only if the loop is left out, an unknown instruction, a loop without its branch or without the way around it, v8 in the load of the single pair, two missing statements) red, the unchanged copy clean
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)

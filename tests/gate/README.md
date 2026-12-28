@@ -217,7 +217,8 @@ the API, and every linked file has a non-executable stack. `elf/inline_asm.py` c
 the output of the compiler's preprocessor and takes the registers that every instruction reads and writes from a closed
 vocabulary. Each written register must be in the clobber list and none may be v8–v15, x18 or sp; `"memory"` must be
 there; a written operand must be `"+r"`; no register may be read before the statement writes it; and a statement has no
-branch but one `cbnz` at its end, back to its one label. A result cannot
+branch but those of one loop, a `cbnz` back to its label and, if instructions follow the loop, a `cbz` before it that
+leaves it out. Then the registers are followed on both ways, with the loop and without it. A result cannot
 show most of these defects: a loop that destroys the caller's v8 computes the right output. The number of statements and
 of their `fmla` and `fmls` is pinned. S8 plants a defect for each rule in copies of `src/ffts_real.c` (`ASM_PLANTS`,
 `S8.inline_asm`).
@@ -710,10 +711,12 @@ model and the library under test:
 * **The real 1-D loops.** `ffts_init_1d_real` with the inner complex transform replaced by a copy, so that
   `ffts_execute` applies exactly the post-processing loop of the forward transform or the pre-processing loop of the
   inverse to the input. The corpus has the powers of two N = 4…4096 except 2048 and, with the option `-e`, which only the
-  library under test, its model and plain run, 35 other even sizes. In the library under test N = 4 is
+  library under test, its model and plain run, 36 other even sizes. In the library under test N = 4 is
   scalar code, which no shape of `ab_hash.c` reaches. The other sizes have P = (N/2 + 1)/2 pairs of outputs: P/8 times two
   groups of four and then a group of four, one of two and a single pair, as the last three bits of P say, so N = 8 is one
-  group of two lanes, N = 16 one of four, and every larger power of two has pairs of groups only. Both directions, out of
+  group of two lanes, N = 16 one of four, and every larger power of two has pairs of groups only. The loop of two groups
+  has a first piece, a middle piece that runs P/8 − 1 times and a last piece; N = 32, 64 and 96 have one, two and three
+  iterations and nothing else. Both directions, out of
   place and in place, six ordinary patterns
   (uniform, exact small values with signed zeros, sparse ±0, subnormals, infinities, all NaNs with their own payloads)
   and two NaN-pair sweeps: `groups` puts, in 18 executions, a pair of NaNs with their own payloads, quiet or
@@ -729,9 +732,10 @@ model and the library under test:
   power of two N ≥ 256, the library under test calls `ffts_static_transform_f_split_32f` instead, which leaves its output
   in blocks of four re and four im, and has a loop for that input. With the inner transform replaced in the plan it must
   take the other loop, so that the harness runs this one at every size. For the split one the same corpus runs a second
-  time at the powers of two N ≥ 256 (the lines `sp`, `sp_ip` and `sp_ov`): the plan stays as it is, and `ld --wrap` puts
-  copies in the place of the two functions, one of which splits its output. A call of the split one for a plan with
-  another transform is flagged. The model, plain and base have no such call and give the lines to compare with. The
+  time at every N that is a multiple of 32 (the lines `sp`, `sp_ip` and `sp_ov`), and `ld --wrap` puts
+  copies in the place of the two functions, one of which splits its output. The plans of the powers of two N ≥ 256 stay as
+  they are; the others get the first function as their inner transform, because the library itself never has this loop
+  with fewer than eight iterations. A call of the split one for a plan with another transform is flagged. The model, plain and base have no such call and give the lines to compare with. The
   library under test must call it in every line `sp` and `sp_ip`, and the others in none (`AB.real_split`): no result
   would show its loss.
 * **NaNs in the tables** (part `tab`). The same loops with NaNs in the plan's table as well as in the
@@ -772,20 +776,27 @@ model's lines (`AB.cplant_null`). Each defect must differ from the model for exa
 pinned as a condition on N, M = N/2 and the number of pairs P = (M + 1)/2, which the gate evaluates at every size of both
 corpora:
 
-* in the loop of two groups (P ≥ 8) the wrong product of a sum rounded (`AB.cplant_round`), a product not fused
-  (`AB.cplant_unfused`), `fmls` for `fmla` (`AB.cplant_sign`), an operand of the right group taken from the left one
-  (`AB.cplant_group`), two lanes exchanged in one of the vectors for `tbl`, those that reverse the real and the imaginary
-  parts of the mirrored elements (`AB.cplant_tbl_re`, `AB.cplant_tbl_im`) and those that join and reverse the mirrored
-  outputs (`AB.cplant_tbl_hi`, `AB.cplant_tbl_lo`), swapped factors of an `fmls`, which
-  change only the sign of a NaN (`AB.cplant_nan`), swapped
-  factors of an `fmla`, which only the part with NaNs in the tables sees (`AB.cplant_factors`), and the pointer of c
-  stepped by one group per iteration instead of two (`AB.cplant_cstep`, P ≥ 16: one iteration stays right);
-* in the same loop for split input (powers of two N ≥ 256, the lines `sp`) two lanes exchanged in the vector that takes
-  the mirrored elements from two blocks (`AB.cplant_tbl_split`), the block that goes from one iteration to the next not
-  updated (`AB.cplant_carry`) or the wrong one for the first iteration (`AB.cplant_carry0`), and the middle output
-  written before the loop (`AB.cplant_early`: only N = 256, where output and input are one buffer and it falls on an input
-  of the last iteration); and this loop taken for every N ≥ 256, whatever the inner transform is (`AB.cplant_path`), which
-  the harness flags;
+* in the three loops of two groups (P ≥ 8), forward, inverse and forward for split input (the lines `sp`, N a multiple of
+  32), each defect of an operation in one of them: the wrong product of a sum rounded (`AB.cplant_round`, forward), a
+  product not fused (`AB.cplant_unfused`, split), `fmls` for `fmla` (`AB.cplant_sign`, inverse), an operand of the second
+  group taken from the first one (`AB.cplant_group`, forward), swapped factors of an `fmls`, which change only the sign of a
+  NaN (`AB.cplant_nan`, split), and swapped factors of an `fmla`, which only the part with NaNs in the tables sees
+  (`AB.cplant_factors`, inverse); in all of them two lanes exchanged in the vector for `tbl` that turns four lanes around
+  (`AB.cplant_reverse`); in the two that are not split one pointer of c not stepped (`AB.cplant_cstep`, P ≥ 16: one
+  iteration stays right);
+* in what only overlapped iterations have, in all three loops: no step of the pointers after the first piece
+  (`AB.cplant_prestep`), the middle piece run once too seldom (`AB.cplant_seldom`, both P ≥ 16) or once too often
+  (`AB.cplant_often`), or not left out for one iteration (`AB.cplant_noskip`), a register changed between the first and the
+  second part of the last iteration (`AB.cplant_post`), and a store to the place of the next output before the element
+  there is loaded (`AB.cplant_ahead`: N ≤ 256, where output and input can be one buffer). The harness must stop with a fault
+  in two of these copies, at a pinned line: the middle piece once too often reads behind the end of the table, and
+  without the way around the loop its counter passes 0. The loop's own stores may stand anywhere in the middle piece: what
+  an iteration stores and what the next one loads have no place in common;
+* in the loop for split input also the elements in two blocks taken one element too late (`AB.cplant_ext`), the block that
+  goes from one iteration to the next not updated (`AB.cplant_carry`, N ≥ 64) or the wrong one for the first iteration
+  (`AB.cplant_carry0`), and the middle output written before the loop (`AB.cplant_early`: only N ≤ 256, where output and
+  input are one buffer and it falls on an input of the last iteration); and this loop taken for every N ≥ 256, whatever the
+  inner transform is (`AB.cplant_path`), which the harness flags;
 * a defect in the group of four lanes (`AB.cplant_group4`), in that of two (`AB.cplant_group2`) and in the single pair
   (`AB.cplant_group1`), the single pair with no fused operation (`AB.cplant_single`), and one in the scalar code
   (`AB.cplant_block4`, N = 4 only);
