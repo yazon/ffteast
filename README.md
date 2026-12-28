@@ -167,6 +167,10 @@ Notes
   can have another payload, in a transform of 32 or 64 points or of those other sizes, in one that contains such a
   transform, and in a real one of N = 4. The portable C build and the 32-bit ARM NEON build round differently, so their
   results differ from these in the last bits.
+* For the sizes with a prime factor above 5, Bluestein's algorithm does two complex transforms of at least 2N − 1 points.
+  The AArch64 NEON build takes the shortest of 2^k, 9 · 2^k from 288 on, 5 · 2^k from 80 on and 3 · 2^k from 1536 on, every
+  other build a power of two. This is one more reason why the results differ in the last bits. With a length that is no
+  power of two they have a slightly larger rounding error, about that of the sizes just below a power of two.
 * On AArch64 the library runs under the caller's FPCR and never changes it. In the default IEEE mode subnormals are
   kept, whereas the 32-bit ARM NEON code always flushes them to zero. A program linked by GCC with `-ffast-math` or
   `-Ofast` starts with flush-to-zero on.

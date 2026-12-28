@@ -179,8 +179,9 @@ four of them on glibc:
   of the copy must fail the check of S2, and its four default configures of R the check of R. Another copy without the
   Apple and Windows exclusions must fail R's check in its Apple and Windows configures;
 * plain (every tier): the committed e and o kernels with the plain x source, the generic C real 1-D loops and the passes
-  of 3 and 5 with every product rounded, and the kernels of `src/ffts_small.c` for 32 and 64 points switched off
-  (`patches/plain.patch`), so that these sizes run the assembly kernels too. No operation of this library is fused, and it
+  of 3 and 5 with every product rounded, powers of two only inside Bluestein's algorithm, and the kernels of
+  `src/ffts_small.c` for 32 and 64 points switched off (`patches/plain.patch`), so that these sizes run the assembly kernels
+  too. No operation of this library is fused, and it
   equals the ARM32 references;
 * model (every tier): `scaffold/ref_kernels.c` and `oracle/ref.c` built with `-DREF_FUSED`, C stand-ins with the
   kernels' signatures, the real 1-D loops of the library under test in plain C with `fmaf` (`patches/model.patch`,
@@ -401,7 +402,7 @@ to:
    work directory; its sha256 is pinned (`PLAIN_SHA`) and it is never committed. The x kernels were committed in this
    form before they were fused. With the committed e and o kernels, the generic C real loops with their two tables and
    the passes of 3 and 5 without fused operations (`patches/plain.patch` turns off the condition that selects the
-   AdvSIMD loops, the one that selects the fused operations and the switch of `src/ffts_small.c`, and turns on a line that only the C loops need) it gives the ARM32 results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
+   AdvSIMD loops, the one that selects the fused operations, the switch of `src/ffts_small.c` and that of the lengths inside Bluestein's algorithm, and turns on a line that only the C loops need) it gives the ARM32 results bit for bit, kernel by kernel (S3, S4, S5) and as a library (S5, S6, AB). Criteria: `S<n>.plain.*`.
 2. **The rule.** The committed x kernels compute the expressions of the ARM32 source, each twiddle sum fused at its
    place and in the way that the rule says. `check_x48.py --form fused` proves it symbolically; it derives the fused
    expressions itself (S1). `S8.fused.*` are the mutants and controls of this form.
@@ -574,10 +575,50 @@ buffer after an odd and after an even number of passes, the parts, a missing sec
 write to the output. Pinned are the sizes N at which the results differ from the model, whether the error bound sees it
 (it does not see the fused form), and the sizes and cases of the buffers that are flagged. The sizes are conditions on
 what `lib.sh` (`mixed_where`) derives from N, not lists taken from a run; only the control that needs special values has a
-list, which the model gives. The kind `bluestein` must stay as it is. `S8.mem` has two more, a list of places and a copy
+list, which the model gives. The kind `bluestein` must differ from the model at exactly the sizes whose transforms inside
+satisfy the same condition ("The lengths inside Bluestein's algorithm" below). `S8.mem` has two more, a list of places and a copy
 that are too short for three transforms, which the sanitizers see. `S8.mixed_sse` lets the SSE code of x86-64 write a
 power-of-two transform to an output without alignment, which stops it. `FFTS_MIXED_PART`, the size up to which the passes
 are done part by part, changes no result, so no check can pin its value; the sizes of `mixed` lie on both sides of it.
+
+### The lengths inside Bluestein's algorithm
+
+A size N with a prime factor above 5 goes through two transforms of M ≥ 2N − 1 points (`src/ffts_chirp_z.c`). M is the
+next power of two, but in the AArch64 NEON build the shortest of 2^k, 9 · 2^k from 288 on, 5 · 2^k from 80 on and 3 · 2^k
+from 1536 on, whose transforms are those of `src/ffts_mixed.c`. The function `ffts_mixed_chirp_size` there makes the choice,
+and a macro switches it off, `FFTS_MIXED_CHIRP`. So `src/ffts_chirp_z.c` has the same object in plain and kern
+(`AB.objects`): what plain proves about it against ARM32, with powers of two, holds for the library under test, and the
+model says what the other lengths must give.
+
+* **The model** has the rule in its own words, a search from 2N − 1 upwards, in `scaffold/mixed_model.c`, next to its
+  transforms of these lengths. Kern equals it in every kind (S5, S6, S7), special values included.
+* **The sizes.** Of the 36 sizes of the kind `bluestein` 15 have such a length on AArch64: five 9 · 2^k, seven 5 · 2^k and
+  three 3 · 2^k points. Five more, 17, 41, 161, 331 and 769, take a power of two and would take another length if a limit were
+  lower or 2N − 1 one less. `c2d` has 136 and 152 as a number of rows and of columns, `r1d_even` 33, 129, 623 and 767 as half a
+  size, `r2d_even` 37 × 66 and 129 × 28, `e2e/alloc_fail.c` four plans.
+  For every other build these are sizes like all others: M is a power of two, and the results are those of the references.
+* **The program.** `e2e/chirp.c` has a table of N and M that was worked out by hand, with the sizes on both sides of every
+  place up to N = 3073 where M changes, and some larger ones, and looks for M in the plan. Up to N = 1300 it compares the
+  result with a DFT and runs every relation of the two buffers. The blocks that the library allocates are filled with a
+  large number first, so a value that is never set shows at once, and have a zone behind them that must not change. The
+  lengths for the largest sizes, whose plans would take gigabytes, are asked of the function itself, and so are those for
+  every odd 2N − 1 up to 20001, which a search for the shortest one must find too. It runs on the library under test and its model (`S6.kern.chirp`) and on the NDK build at API 37 (`S7.chirp`). With the argument `pow2` it asks
+  for powers of two, on the generic C build and the plain library (`S6.chirp`).
+* **The sanitizers** cannot see the NEON build. So a third build with them has these lengths in the portable C for x86-64
+  (`-DFFTS_MIXED_CHIRP=1`): `e2e/plan_mem.c` runs on it (`S6.mem_chirp`), and `e2e/chirp.c` (in `S6.chirp`), which shows that
+  the lengths are there.
+* **The error.** The kind `bluestein` keeps its bound, 1e-6. The AArch64 NEON build has a somewhat larger error where M is no
+  power of two, far below it.
+
+The controls: `S8.chirp` changes one line of `src/ffts_mixed.c` or `src/ffts_chirp_z.c` (`CH_PLANTS` in `run_gate.sh` says
+what each does): M for 2N − 4 values, each of the three limits halved and doubled, each of the three kinds left out, the zeros
+behind the input one too few or missing in both directions, those in the middle of the chirp likewise, the results scaled by
+the power of two, and the lengths of the AArch64 NEON build in the generic C build. Pinned are the sizes at which the kind
+`bluestein` differs from the model, whether the error bound sees it, and the sizes, cases and flags of `e2e/chirp.c`, as
+conditions that `lib.sh` (`chirp_where`) evaluates with the rule written once more. A wrong limit gives right results, so
+only the length in the plan and the last bits show it. M for 2N − 2 values is no error either: only the values N − 1 and
+−(N − 1) of the chirp then meet at one place, and they are equal. It stays pinned with the others, because it is another
+length than that of the rule.
 
 ### The transforms of 32 and 64 points
 
@@ -630,8 +671,8 @@ bound sees it, the sizes, cases and flags of `e2e/small.c`, and the patterns who
 A real 1-D transform takes every even N ≥ 4, and a real 2-D one every such last size. The complex transform inside has
 N/2 values: a power of two, a size with passes of 3 and 5 or one of Bluestein's algorithm, which can be odd. `b22d839` and
 the release that AB compares with have powers of two only. `e2e/ffts_hash.c` runs the other sizes as kinds of their own,
-`r1d_even` (39 sizes, 6…15360), `r2d_even` (10 shapes) and `r1d_even_ip`, and the kinds of the powers of two are as they
-were. Of the 39 halves 18 take Bluestein's algorithm, 7…1023, and 11 are 3^b · 5^c or twice that, 3…2250.
+`r1d_even` (40 sizes, 6…15360), `r2d_even` (12 shapes) and `r1d_even_ip`, and the kinds of the powers of two are as they
+were. Of the 40 halves 19 take Bluestein's algorithm, 7…1023, and 11 are 3^b · 5^c or twice that, 3…2250.
 
 * **The references.** `scaffold/real_model.c` has these transforms in scalar C, written from the formulas in its first
   comment. The harnesses of a32, a32n, e3, e3z and the x86-64 build of `b22d839` are linked with it through

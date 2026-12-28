@@ -20,8 +20,8 @@
  *
  * Kinds (one line per run; 7 patterns x 2 signs per shape unless noted):
  *     c1d        complex 1-D, N = 2^5 ... 2^20           c1d_small  complex 1-D, N = 2, 4, 8, 16
- *     bluestein  complex 1-D, 20 sizes 7 ... 10007 that are not of the form 2^a * 3^b * 5^c
- *     c2d        complex 2-D, 14 shapes; the sizes that are not a power of two are those of Bluestein's algorithm too
+ *     bluestein  complex 1-D, 36 sizes 7 ... 10007 that are not of the form 2^a * 3^b * 5^c
+ *     c2d        complex 2-D, 16 shapes; the sizes that are not a power of two are those of Bluestein's algorithm too
  *     c3d        complex 3-D, 4 shapes                    r1d        real 1-D, N = 2^3 ... 2^20
  *     r2d        real 2-D, 6 shapes (faults in b22d839 on x86 and on ARM32: not run there)
  *     c1d_ip     complex 1-D in place, N = 2^5 ... 2^12, patterns 0-2 only (unsupported upstream: wrong results)
@@ -35,8 +35,8 @@
  *     mixed_ip, mixed_2d_ip   the same in place
  *                (b22d839 takes Bluestein's algorithm for these sizes, so the gate links the references with
  *                scaffold/mixed_model.c)
- *     r1d_even   real 1-D, 39 even sizes 6 ... 15360 that are no power of two     r1d_even_ip  the same in place
- *     r2d_even   real 2-D, 10 shapes whose last size is such a size (not run where r2d is not)
+ *     r1d_even   real 1-D, 40 even sizes 6 ... 15360 that are no power of two     r1d_even_ip  the same in place
+ *     r2d_even   real 2-D, 12 shapes whose last size is such a size (not run where r2d is not)
  *                (b22d839 has no such transforms: the references have those of scaffold/real_model.c)
  *
  * Options (before the kinds; default: every kind):
@@ -483,10 +483,14 @@ int main(int argc, char **argv)
 {
     int a = 1, s, pat, i, k;
     size_t Ns[3];
-    /* primes, and products with a prime factor above 5, odd, even and one multiple of 4 */
-    static const size_t bs[] = { 7, 11, 13, 14, 21, 22, 28, 31, 42, 98, 127, 129, 245, 490, 770, 1023, 1025, 3762, 4097, 10007 };
+    /* primes, and products with a prime factor above 5, odd, even and one multiple of 4. The second row and 129, 1025, 4097
+     * and 10007 are there for the transforms inside the algorithm: on AArch64 they have 9 * 2^k (129, 143, 257, 1025, 4097),
+     * 5 * 2^k (37, 39, 67, 145, 157, 311, 10007) or 3 * 2^k values (641, 767, 1301), and at 17, 41, 161, 331 and 769 a power of
+     * two, which a length one step too short or a limit in another place would change (e2e/chirp.c) */
+    static const size_t bs[] = { 7, 11, 13, 14, 21, 22, 28, 31, 42, 98, 127, 129, 245, 490, 770, 1023, 1025, 3762, 4097, 10007,
+                                 17, 37, 39, 41, 67, 143, 145, 157, 161, 257, 311, 331, 641, 767, 769, 1301 };
     static const size_t d2[][2] = { {8,8}, {8,32}, {32,8}, {16,64}, {64,16}, {64,64}, {128,32}, {32,256}, {256,256},
-                                    {512,64}, {16,1024}, {56,16}, {16,56}, {88,56} };
+                                    {512,64}, {16,1024}, {56,16}, {16,56}, {88,56}, {136,16}, {8,152} };
     /* one factor 3 or 5 after 4, 8, 16, 32 points and more; 5 then 3; a factor more than once; both sides of 2048 points,
      * the length up to which src/ffts_mixed.c does its passes part by part: all passes in parts (1920, 1536), the last
      * one not (2160, 3000, 15360), none (3072, 5120 after the transforms of 1024).
@@ -505,12 +509,13 @@ int main(int argc, char **argv)
     static const size_t r2[][2] = { {8,8}, {16,32}, {32,16}, {64,64}, {8,256}, {256,64} };
     /* the complex half has N/2 values: 3^b * 5^c or twice that (6, 10, 12, 18, 20, 30, 36, 90, 100, 1250, 4500);
      * 2^a * 3^b * 5^c with a >= 2 (24, 40, 48, 96, 480, 960, 1000, 1920, 3000, 15360); a size of Bluestein's algorithm, odd
-     * (14, 22, 26, 34, 42, 62, 66, 98, 194, 254, 258, 502, 1246, 2046) or even (28, 44, 56, 92). The number of its pairs,
-     * (N/2 + 1) / 2, has every remainder modulo 8 up to N = 30. On AArch64 the transforms up to N = 256 go straight to the
-     * output, the others through a buffer */
+     * (14, 22, 26, 34, 42, 62, 66, 98, 194, 254, 258, 502, 1246, 1534, 2046) or even (28, 44, 56, 92). The number of its
+     * pairs, (N/2 + 1) / 2, has every remainder modulo 8 up to N = 30. On AArch64 the transforms up to N = 256 go straight to
+     * the output, the others through a buffer */
     static const size_t re[] = { 6, 10, 12, 14, 18, 20, 22, 24, 26, 28, 30, 34, 36, 40, 42, 44, 48, 56, 62, 66, 90, 92, 96, 98,
-                                 100, 194, 254, 258, 480, 502, 960, 1000, 1246, 1250, 1920, 2046, 3000, 4500, 15360 };
-    static const size_t e2[][2] = { {5,6}, {3,14}, {16,10}, {9,20}, {24,36}, {64,96}, {7,6}, {16,22}, {11,28}, {24,42} };
+                                 100, 194, 254, 258, 480, 502, 960, 1000, 1246, 1250, 1920, 2046, 3000, 4500, 15360, 1534 };
+    static const size_t e2[][2] = { {5,6}, {3,14}, {16,10}, {9,20}, {24,36}, {64,96}, {7,6}, {16,22}, {11,28}, {24,42},
+                                    {37,66}, {129,28} };
     for (; a < argc && argv[a][0] == '-'; a++) {
         if (!strcmp(argv[a], "-e")) errmode = 1;
         else if (!strcmp(argv[a], "-z")) canon = 1;

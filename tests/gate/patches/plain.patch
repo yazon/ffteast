@@ -7,12 +7,21 @@
 # output 0 (the second change there), and that of the fused operations in the passes of 3 and 5 of src/ffts_mixed.c,
 # which then multiply and add as in every other build, and the kernels of src/ffts_small.c switched off, so that the
 # transforms of 32 and 64 points run the e, o, x4 and x8_t kernels as every larger power of two does, and the 2-D ones with
-# 32 or 64 rows do their columns one by one as those of every other shape do. With the plain form
+# 32 or 64 rows do their columns one by one as those of every other shape do, and the switch for the lengths inside
+# Bluestein's algorithm (FFTS_MIXED_CHIRP), which are then powers of two as in every other build. With the plain form
 # of the x kernels, which tools/neon64/regen.sh --plain writes, the library then has no fused multiply-add and gives the
 # results of the ARM32 NEON build bit for bit.
 --- a/src/ffts_mixed.c
 +++ b/src/ffts_mixed.c
-@@ -38,7 +38,7 @@
+@@ -51,14 +51,14 @@
+  * With 0 it always takes a power of two. */
+ #ifndef FFTS_MIXED_CHIRP
+ #if defined(HAVE_NEON) && defined(__aarch64__)
+-#define FFTS_MIXED_CHIRP 1
++#define FFTS_MIXED_CHIRP 0
+ #else
+ #define FFTS_MIXED_CHIRP 0
+ #endif
  #endif
 
  /* a + b * c and a - b * c: fused on AArch64, named here so that no result depends on the compiler */

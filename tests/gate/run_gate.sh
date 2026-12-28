@@ -22,12 +22,13 @@
 # Roles. The library under test, the default AArch64 configure, fuses the twiddle products of the x kernels (x4, x8 and
 # x8_t, src/neon64_static_x.S), products of the passes of 3 and 5 for the sizes 2^a * 3^b * 5^c (src/ffts_mixed.c) and
 # products of the real 1-D loops (src/ffts_real.c), which also add in another order than the generic C ones, and it does
-# 32 and 64 points with other passes, fused too (src/ffts_small.c), so its results are not those of the ARM32 assembly in
-# the last bits. Three links prove it, and the names of the criteria say which one a criterion belongs to:
+# 32 and 64 points with other passes, fused too (src/ffts_small.c), and Bluestein's algorithm with shorter transforms
+# inside, so its results are not those of the ARM32 assembly in the last bits. Three links prove it, and the names of the criteria say which one a criterion belongs to:
 #   plain   the plain form, every product rounded: a library built in the work directory from the committed e and o
 #           kernels, the x source of "gen_x48.py --form plain" (PXS; its sha256 is pinned, it is never committed), the
 #           generic C real loops, the passes of 3 and 5 with every product rounded, and the assembly kernels for 32 and
-#           64 points as well (patches/plain.patch). It equals the ARM32 references bit for bit
+#           64 points as well, with powers of two only inside Bluestein's algorithm (patches/plain.patch). It equals the
+#           ARM32 references bit for bit
 #   fused   the rule: the committed x kernels compute what the plain ones compute, with each twiddle sum fused at its
 #           place. check_x48.py --form fused proves it (S1); S8.fused.* are the controls of the checks of this form
 #   model   the C model: oracle/ref.c built with -DREF_FUSED behind scaffold/ref_kernels.c, and the real loops in plain C
@@ -158,7 +159,11 @@
 #       plain, and in the library under test those that it keeps: seven from 128 points on, three at 32 and 64 (SYM_EXACT,
 #       SYM_SMALL); every one holds there up to the numeric error bound. e2e/small.c: the transforms of 32 and 64 points of
 #       the library under test: the plan, the constant tables, the error, the registers, every relation of the buffers, and
-#       the words of the model for zeros of both signs, impulses, subnormals, NaNs and infinities. e2e/plan_mem.c on an x86-64 build of the
+#       the words of the model for zeros of both signs, impulses, subnormals, NaNs and infinities. e2e/chirp.c: the length of the
+#       transforms inside Bluestein's algorithm on both sides of every place where it changes, in the library under test and its
+#       model and, with powers of two only, in the generic C build and plain; there the error and every relation of the
+#       buffers, also on a build of the portable C with the sanitizers and the lengths of the library under test, on which
+#       e2e/plan_mem.c runs too. e2e/plan_mem.c on an x86-64 build of the
 #       portable C with the address and leak sanitizers (e2e/portable.h): plans of every kind are made, run and freed
 #       without an access outside an object and without a lost block, and a complex size of 1 is refused; the same on
 #       the SSE code. e2e/c2d_dft.c: complex 2-D transforms of every shape up to 24 x 24 equal a DFT, in the library under
@@ -175,7 +180,7 @@
 #   S7 Android: the work tree configured with the NDK r30 toolchain file and the shared library on (arm64-v8a; API 37,
 #       full tier also API 21), with -DENABLE_NEON=OFF (generic C) and with default options (NEON, the S1 kernels):
 #       libffts.a, libffts.so and ffts_test build, linked with -Wl,--fatal-warnings and without a linker warning.
-#       e2e/small.c gives the lines of S6 on the default build at API 37. Full tier: the harness linked statically against bionic runs under qemu-aarch64 -cpu cortex-a53, prints the glibc
+#       e2e/small.c gives the lines of S6 on the default build at API 37, and e2e/chirp.c runs there. Full tier: the harness linked statically against bionic runs under qemu-aarch64 -cpu cortex-a53, prints the glibc
 #       hash file of the same configure in S6 and logs no aligned_alloc failure; the default builds also equal the
 #       model of S6, and e2e/plan_args.c, e2e/real_bufs.c and e2e/nd_bufs.c give the lines
 #       of S6 against the default build at API 37. 32-bit ARM (armeabi-v7a): the default configure at API 21, whose C
@@ -377,7 +382,9 @@
 #       and its limits, the rows one by one where the buffers overlap, seen there by the results or, where these stay the
 #       same, by the way that the shapes take. The sizes
 #       2^a * 3^b * 5^c (MX_PLANTS): 33 defects of src/ffts_mixed.c, 19 of them in its path for a < 2, each seen at its
-#       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code.
+#       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code. The
+#       lengths inside Bluestein's algorithm (CH_PLANTS): 17 changes of the rule, the zeros and the scale, one of them in the
+#       generic C build and one without an error, each seen by the comparison with the model, by e2e/chirp.c or by both.
 #       The transforms of 32 and 64 points (SM_PLANTS): defects of src/ffts_small.c, each seen by the comparison with the
 #       model, by e2e/small.c or by both, as pinned, and two of them by e2e/symmetry.c
 #   RT release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
@@ -1471,8 +1478,9 @@ r_place|ffts_real_nd.c|rows||||$NF_RL ooob>obob|$NF_RROW|        if (m >= FFTS_R
 # defects of the sizes 2^a * 3^b * 5^c, one line of src/ffts_mixed.c each (S8.mixed, every tier), <name>|<the sizes N of
 # the kind mixed whose runs differ from the model, a condition as lib.sh mixed_where takes it, * if the run says
 # nothing>|<ok or over: the numeric error bound of these runs, *>|<the 1-D sizes N of e2e/nd_bufs.c that are flagged, a
-# condition, or *>|<their cases:flags, or ->|<line>|<replacement>, with !! for two bars. The kind bluestein must equal the
-# model with each of them, but for path, which it must see. For every a:
+# condition, or *>|<their cases:flags, or ->|<line>|<replacement>, with !! for two bars. The kind bluestein must
+# differ from the model at exactly the sizes whose transforms inside have a length that satisfies the first condition (lib.sh
+# chirp_mixed), but for path, which it must see in any way, and nothing is said about it with ws and buf. For every a:
 #   digits   the digits of the sequence number not reversed: every size with two passes or more after the first step
 #   order    reversed, but with the factors in the wrong order: every size with passes of 3 and of 5 there
 #   lane     two of the four lanes of the twiddles computed for the other two outputs
@@ -1549,6 +1557,39 @@ half2|A < 2 && K < T && K % 2 == 0|over|0|-|    if ((k - p->i1) % 2) {|    if (1
 part|A < 2 && K < T|over|*|*|        ffts_mixed_run_steps(p, a + 2 * i, b + 2 * i, out + 2 * i, part, p->i1, k, inv);|        ffts_mixed_run_steps(p, a, b, out + 2 * i, part, p->i1, k, inv);
 second|*|*|A < 2 && T == 2|apart inplace up down:M|        if (p->i1 + 1 < passes)|        if (p->i1 + 2 < passes)
 last|A < 2 && T > 1|over|*|*|            step(a, (kind & 1) ? out : b, w, L, n / (R * L), inv);|            step(a, (kind == 3) ? out : b, w, L, n / (R * L), inv);'
+# defects of the length M of the transforms inside Bluestein's algorithm and of what depends on it, one line of
+# src/ffts_mixed.c or src/ffts_chirp_z.c each (S8.chirp, every tier), <name>|<build>|<source>|<how often the line occurs>|
+# <the sizes N of the kind bluestein whose runs change, a condition as lib.sh chirp_where takes it, * if the run says
+# nothing>|<ok or over: the numeric error bound of these runs, *>|<the sizes N of e2e/chirp.c with another length than the
+# table, a condition>|<those with a flag in another case, a condition>|<these cases:flags>|<S if the lengths without a plan are
+# wrong too, else ->|<line>|<replacement>. The runs are compared with those of the model (lut) or of the unchanged build (gen).
+#   short1   M >= 2N - 2: no error, because the chirp is the same forwards and backwards: the values N - 1 and -(N - 1), which
+#            meet at one place, are equal. So only the length and the last bits show it
+#   short    M >= 2N - 4: the ends of the two sequences overlap wherever that length is one of the rule
+#   nine_lo, nine_hi, five_lo, five_hi, three_lo, three_hi   the smallest length of each kind halved and doubled, and
+#   nine, five, three   the kind left out: right too, so only the length and the last bits show it
+#   pad      one zero too few behind the input; pad0: none at all. In both directions of the transform
+#   mid      one zero too few in the middle of the chirp; mid0: none. A block of the C library can hold zeros by chance, so
+#            only e2e/chirp.c, which fills every block, says something
+#   scale    the results divided by the power of two and not by M
+#   generic  the lengths of the AArch64 NEON build in the generic C build
+CH_PLANTS='short1|lut|ffts_chirp_z.c|1|2 288 80 1536|ok|2 288 80 1536|-||-|    M = ffts_mixed_chirp_size(2*N-1);|    M = ffts_mixed_chirp_size(2*N-2);
+short|lut|ffts_chirp_z.c|1|4 288 80 1536|over|4 288 80 1536|=42 82 146 770|dft:D|-|    M = ffts_mixed_chirp_size(2*N-1);|    M = ffts_mixed_chirp_size(2*N-4);
+nine_lo|lut|ffts_mixed.c|1|1 144 80 1536|ok|1 144 80 1536|-||S|    {  9,  288 },|    {  9,  144 },
+nine_hi|lut|ffts_mixed.c|1|1 576 80 1536|ok|1 576 80 1536|-||S|    {  9,  288 },|    {  9,  576 },
+nine|lut|ffts_mixed.c|1|1 0 80 1536|ok|1 0 80 1536|-||S|    {  9,  288 },|    {  9, (size_t) -1 },
+five_lo|lut|ffts_mixed.c|1|1 288 40 1536|ok|1 288 40 1536|-||S|    { 10,   80 },|    { 10,   40 },
+five_hi|lut|ffts_mixed.c|1|1 288 160 1536|ok|1 288 160 1536|-||S|    { 10,   80 },|    { 10,  160 },
+five|lut|ffts_mixed.c|1|1 288 0 1536|ok|1 288 0 1536|-||S|    { 10,   80 },|    { 10, (size_t) -1 },
+three_lo|lut|ffts_mixed.c|1|1 288 80 768|ok|1 288 80 768|-||S|    { 12, 1536 }|    { 12,  768 }
+three_hi|lut|ffts_mixed.c|1|1 288 80 3072|ok|1 288 80 3072|-||S|    { 12, 1536 }|    { 12, 3072 }
+three|lut|ffts_mixed.c|1|1 288 80 0|ok|1 288 80 0|-||S|    { 12, 1536 }|    { 12, (size_t) -1 }
+pad|lut|ffts_chirp_z.c|2|all|over|-|all|dft again apart inplace overlap:D B|-|    for (; i < M; ++i)|    for (; i < M - 1; ++i)
+pad0|lut|ffts_chirp_z.c|2|all|over|-|all|dft again apart inplace overlap:D B|-|    for (; i < M; ++i)|    for (; i < N; ++i)
+mid|lut|ffts_chirp_z.c|1|*|*|-|all|dft:D|-|    for (; i <= M - N; ++i)|    for (; i < M - N; ++i)
+mid0|lut|ffts_chirp_z.c|1|*|*|-|all|dft:D|-|    for (; i <= M - N; ++i)|    for (; i < N; ++i)
+scale|lut|ffts_chirp_z.c|1|1 0 0 0|over|-|1 0 0 0|dft:D|-|    reciprocal_M = 1.0f / M;|    reciprocal_M = 1.0f / ffts_next_power_of_2(2*N-1);
+generic|gen|ffts_mixed.c|1|1 0 0 0|ok|1 0 0 0|-||S|#define FFTS_MIXED_CHIRP 0|#define FFTS_MIXED_CHIRP 1'
 # defects of the transforms of 32 and 64 points, one line of src/ffts_small.c each (S8.small, every tier), <name>|<the
 # sizes N of the kind c1d whose runs differ from the model, - for none, * if the run says nothing>|<ok or over: the numeric
 # error bound of these runs, *>|<what lib.sh small_flags must print for e2e/small.c>|<the patterns of that program whose
@@ -1705,7 +1746,8 @@ fi
 PATCH_PLAIN=-; PATCH_MODEL=-
 if on S6 || on AB; then
     # the sources of the plain and of the model library: copies of the work tree with the real loops of src/ffts_real.c
-    # and the fused operations of src/ffts_mixed.c patched and, in the plain one, the kernels of src/ffts_small.c off,
+    # and the fused operations of src/ffts_mixed.c patched and, in the plain one, the kernels of src/ffts_small.c and the
+    # lengths of src/ffts_mixed.c for Bluestein's algorithm off,
     # each patch with --fuzz=0 (S6.plain.patch, S6.model.patch). A patch that does not apply leaves its tree out, so its builds and every criterion on them fail. The model has
     # scaffold/mixed_model.c in the place of src/ffts_mixed.c and scaffold/small_model.c in that of src/ffts_small.c
     ptree() {   # ptree <tree> <patch>...: src/<tree> = the work tree with these patches/ applied; prints ok or failed
@@ -1973,7 +2015,8 @@ if on S6; then
     build nmodel "$WORK/src/model" -DCMAKE_TOOLCHAIN_FILE="$TC64" -DENABLE_SHARED=ON -DCMAKE_C_FLAGS=-DREF_FUSED "-DFFTS_A64_NEON_SOURCES=$NV_SCAF" &
     build mem_b "$WORK/src/b" "-DCMAKE_C_FLAGS=$MEM_FLAGS" &
     build mem_sse "$WORK/src/b" "-DCMAKE_C_FLAGS=$MEM_FLAGS_SSE" &
-    BUILDS+=(nplain nmodel mem_b mem_sse)
+    build mem_chirp "$WORK/src/b" "-DCMAKE_C_FLAGS=$MEM_FLAGS -DFFTS_MIXED_CHIRP=1" &
+    BUILDS+=(nplain nmodel mem_b mem_sse mem_chirp)
 fi
 if on S5; then build e3z "$WORK/src/e3z" "${E3[@]}" & BUILDS+=(e3z); fi
 if on S8; then
@@ -2307,7 +2350,7 @@ if on S7; then
 fi
 if on S8; then for p in $(cut -d'|' -f1 <<< "$ALLOC_PLANTS"); do hla "af_$p" "${CCX[@]}"; done; fi
 # the memory check of the plans (e2e/plan_mem.c) on the sanitizer builds: the work tree (S6) and the controls (S8)
-for p in b sse $(cut -d'|' -f1 <<< "$MEM_PLANTS"); do
+for p in b sse chirp $(cut -d'|' -f1 <<< "$MEM_PLANTS"); do
     if built "mem_$p"; then hl "mem_$p" "${CCX[@]}" -g -fsanitize=address -I"$WORK/src/b/include" "$HERE/e2e/plan_mem.c" "$WORK/b/mem_$p/libffts.a" -lm || true; fi
 done
 if on S8; then hl plans_e3 "${CC64[@]}" -I"$WORK/src/p/include" "$PLANS" "$WORK/b/e3/libffts.a" -lm -static || true; fi
@@ -2612,6 +2655,39 @@ if on S8 && built lut; then
     while IFS='|' read -r p _ _ _ _ f1 t1; do smprep "$p" "$f1" "$t1" & done <<< "$SM_PLANTS"
     wait
 fi
+# the lengths of the transforms inside Bluestein's algorithm and the buffers at both sides of their limits (e2e/chirp.c,
+# with the flags of the build, because it looks into the plan): the library under test, its C model, the generic C build,
+# the plain library and the portable C with the sanitizers and these lengths (S6), the NDK build at API 37 (S7, every tier);
+# the controls (CH_PLANTS), with the harness too
+CHIRP=$HERE/e2e/chirp.c
+CHIRP_WRAP="-Wl,--wrap=aligned_alloc,--wrap=memalign,--wrap=posix_memalign,--wrap=free"
+if on S6; then
+    # shellcheck disable=SC2046
+    for c in lut:lut model:nmodel gen:gen plain:nplain; do
+        if built "${c#*:}"; then hl "chirp_${c%:*}" "${CC64[@]}" $(static_flags "$WORK/b/${c#*:}") "$CHIRP" "$WORK/b/${c#*:}/libffts.a" -lm -static "$CHIRP_WRAP" || true; fi
+    done
+    # shellcheck disable=SC2046
+    if built mem_chirp; then hl chirp_mem "${CCX[@]}" $(static_flags "$WORK/b/mem_chirp") "$CHIRP" "$WORK/b/mem_chirp/libffts.a" -lm "$CHIRP_WRAP" || true; fi
+fi
+if on S7 && built ndk37; then
+    # shellcheck disable=SC2046
+    hl chirp_ndk37 "$NDKCC" --target=aarch64-linux-android37 -O2 -ffp-contract=off -static $(static_flags "$WORK/b/ndk37") "$CHIRP" "$WORK/b/ndk37/libffts.a" -lm "$CHIRP_WRAP" || true
+fi
+if on S8 && built lut && built gen; then
+    chprep() {   # chprep <name> <build> <source> <number of lines> <line> <replacement>: a defect of CH_PLANTS, with the harness and the program for it
+        local d=$WORK/s8/ch_$1 F E=() i
+        F=$(static_flags "$WORK/b/$2")
+        for ((i = 0; i < $4; i++)); do E+=("$5" "$6"); done
+        plant_ar "$d" "$2" "$KSRC/$3" "$F" "${E[@]}"
+        if [ "$(cat "$d/prep")" = ok ]; then
+            hl "ch_$1" "${CC64[@]}" -I"$WORK/src/b/include" "$HASH" "$d/libffts.a" -lm -static || true
+            # shellcheck disable=SC2086
+            hl "chirp_ch_$1" "${CC64[@]}" $F "$CHIRP" "$d/libffts.a" -lm -static "$CHIRP_WRAP" || true
+        fi
+    }
+    while IFS='|' read -r p b s i _ _ _ _ _ _ f1 t1; do chprep "$p" "$b" "$s" "$i" "$f1" "$t1" & done <<< "$CH_PLANTS"
+    wait
+fi
 # the A/B harness (AB) against base and cand, the plain library; its self-test libraries: copies of cand's libffts.a whose
 # x kernel object is replaced by the plain x source assembled again (null), with the one-ulp plant (ulp), and with
 # mutant lib02 (swap); ab/<plant>/prep records "ok" or what failed
@@ -2741,6 +2817,13 @@ fi
     # the transforms of 32 and 64 points, and their controls
     if on S6; then echo "X|small_lut|q64|h/small_lut|"; echo "X|small_model|q64|h/small_model|model"; fi
     if on S7; then echo "X|small_ndk37|q64|h/small_ndk37|"; fi
+    # the lengths of the transforms inside Bluestein's algorithm
+    if on S6; then
+        for c in lut model; do echo "X|chirp_$c|q64|h/chirp_$c|"; done
+        for c in gen plain; do echo "X|chirp_$c|q64|h/chirp_$c|pow2"; done
+        echo "X|chirp_mem|native|h/chirp_mem|"; echo "X|mem_chirp|native|h/mem_chirp|"
+    fi
+    if on S7; then echo "X|chirp_ndk37|q64|h/chirp_ndk37|"; fi
     if on S8; then
         while IFS='|' read -r p _; do echo "sm_$p|q64|h/sm_$p|-e -m 64|c1d"; echo "X|small_sm_$p|q64|h/small_sm_$p|"; done <<< "$SM_PLANTS"
         while IFS='|' read -r p _; do echo "X|sym_sm_$p|q64|h/sym_sm_$p|-n $SYM_FROM"; done <<< "$SM_SYM"
@@ -2758,6 +2841,10 @@ fi
             m=-e; [ "$p" != f_one ] || m="-s -z"
             echo "mx_$p|q64|h/mx_$p|$m|mixed"; echo "mx_$p|q64|h/mx_$p||bluestein"; echo "X|nd_mx_$p|q64|h/nd_mx_$p|1d"
         done <<< "$MX_PLANTS"
+        while IFS='|' read -r p b _; do
+            a=; [ "$b" = lut ] || a=pow2
+            echo "ch_$p|q64|h/ch_$p|-e|bluestein"; echo "X|chirp_ch_$p|q64|h/chirp_ch_$p|$a"
+        done <<< "$CH_PLANTS"
         echo "mx_model|q64|h/model_s|-s -z|mixed"
         echo "X|nd_x86mx|native|h/nd_x86mx|1d"
     fi
@@ -3771,6 +3858,16 @@ if on S6; then
     n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
     { [ "${n:-0}" -gt 0 ] && [ "$n" = "$(grep -c ' chk=' "$f.txt")" ] && [ ! -s "$f.err" ]; } || st=1
     verdict S6.mem_sse "${n:--}" "$st" "the same with the static SSE code of x86-64; sanitizer: $(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed "s|$WORK|<work>|g" || echo 'nothing to report')"
+    f=$WORK/res/x/mem_chirp
+    st=0; ab_done "$f.txt" plan_mem || st=1
+    n=$(grep -c ' chk=-$' "$f.txt" 2> /dev/null || true)
+    { [ "${n:-0}" -gt 0 ] && [ "$n" = "$(grep -c ' chk=' "$f.txt")" ] && [ ! -s "$f.err" ]; } || st=1
+    verdict S6.mem_chirp "${n:--}" "$st" "the same as S6.mem with the lengths inside Bluestein's algorithm that only the AArch64 NEON build has (FFTS_MIXED_CHIRP=1; that they are there: S6.chirp); sanitizer: $(grep -m 1 '^SUMMARY' "$f.err" 2> /dev/null | sed "s|$WORK|<work>|g" || echo 'nothing to report')"
+    # the lengths of the transforms inside Bluestein's algorithm (e2e/chirp.c)
+    st=0; r=$(chirp_eval lut model) || st=1
+    verdict S6.kern.chirp "${r%% *}" "$st" "e2e/chirp.c on the library under test (lut) and on its C model: the length of the transforms inside Bluestein's algorithm on both sides of every place where it changes, a table worked out by hand; up to N = 1300 the result against a DFT, again after another input, with buffers apart next to inaccessible pages, in place and overlapping: the same words, the input kept, nothing written behind a block of the plan: cases without a flag: ${r#* }"
+    st=0; r=$(chirp_eval gen plain mem) || st=1; [ ! -s "$WORK/res/x/chirp_mem.err" ] || st=1
+    verdict S6.chirp "${r%% *}" "$st" "the same on the generic C build (gen) and the plain library, which take powers of two only, and on the build of S6.mem_chirp, the portable C for x86-64 with the lengths of the library under test: cases without a flag: ${r#* }"
     st=0; r=$(c2d_eval lut gen) || st=1
     verdict S6.c2d "${r%% *}" "$st" "e2e/c2d_dft.c on the library under test (lut) and the generic C build (gen): complex 2-D transforms of the shapes 2...24 x 2...24 equal to a DFT: ${r#* }"
     st=0; r=$(alloc_eval lut gen) || st=1
@@ -3852,6 +3949,8 @@ if on S7; then
     if on S6; then d="the output of S6.kern.small byte for byte"; cmp -s "${f}_lut.txt" "${f}_ndk37.txt" || { st=1; d="other words than in S6.kern.small: $(small_words "${f}_lut.txt" "${f}_ndk37.txt")"; }
     else d="not compared with S6, which did not run"; fi
     verdict S7.small "${r%% *}" "$st" "e2e/small.c, static against bionic, on the default build at API 37, as S6.kern.small: cases without a flag: ${r#* }; $d"
+    st=0; r=$(chirp_eval ndk37) || st=1
+    verdict S7.chirp "${r%% *}" "$st" "e2e/chirp.c, static against bionic, on the default build at API 37, as S6.kern.chirp: cases without a flag: ${r#* }"
     if [ "$FULL" = 1 ]; then
         for api in $NDK_APIS; do
             hash_file "kb$api" $KIND_STD
@@ -4776,6 +4875,8 @@ if on S8; then
     while IFS='|' read -r p ws bd wn nd _; do
         pst=$(cat "$WORK/s8/mx_$p/prep" 2> /dev/null || echo missing); ok=1
         r="*"; rb="*"; rn="*"
+        # the sizes of Bluestein's algorithm whose transforms inside have the defect
+        wb="*"; [ "$ws" = "*" ] || wb=$(real_sizes -2 "$WORK/res/model_s.bluestein.txt" | chirp_mixed "${ws//!!/||}")
         f=$WORK/res/model_s.mixed.txt; [ "$p" != f_one ] || f=$WORK/res/mx_model.mixed.txt      # with the special values
         if [ "$ws" != "*" ]; then
             ws=$(awk '/ chk=/ && !($2 in s) { s[$2] = 1; print $2 }' "$f" 2> /dev/null | mixed_where "${ws//!!/||}")
@@ -4787,7 +4888,8 @@ if on S8; then
         a=$(diff_sizes "$WORK/res/model_s.bluestein.txt" "$WORK/res/mx_$p.bluestein.txt" bluestein)
         case $p in
             path) { [ "$e" != missing ] && [ "$e $a" != "0 -" ]; } || ok=0 ;;
-            *) [ "$e $a" = "0 -" ] || ok=0 ;;
+            f_one) [ "$e $a" = "0 -" ] || ok=0 ;;
+            *) [ "$wb" = "*" ] || [ "$e $a" = "0 ${wb:--}" ] || ok=0 ;;
         esac
         if [ "$wn" != "*" ]; then
             f=$WORK/res/x/nd_mx_$p.txt
@@ -4796,9 +4898,30 @@ if on S8; then
             ab_done "$f" nd_bufs > /dev/null || ok=0
         fi
         if [ $ok = 1 ] && [ "$pst" = ok ] && [ "$r!$rb!$rn" = "${ws:--}!$bd!$nd" ]; then n=$((n + 1)); else st=1; fi
-        d="$d; $p: preparation $pst, differing N: $r; bound $rb; Bluestein exit $e; buffers $rn"
+        d="$d; $p: preparation $pst, differing N: $r; bound $rb; Bluestein exit $e, differing N: $a; buffers $rn"
     done <<< "$MX_PLANTS"
-    verdict S8.mixed "$n" "$st" "the library under test with one line of src/ffts_mixed.c changed each (MX_PLANTS): the sizes at which the kind mixed of e2e/ffts_hash.c differs from the model, the numeric error bound, the kind bluestein and the cases that e2e/nd_bufs.c flags, as pinned: $n of $(grep -c . <<< "$MX_PLANTS")${d}"
+    verdict S8.mixed "$n" "$st" "the library under test with one line of src/ffts_mixed.c changed each (MX_PLANTS): the sizes at which the kind mixed of e2e/ffts_hash.c differs from the model, the numeric error bound, those of the kind bluestein, whose transforms inside have the defect too, and the cases that e2e/nd_bufs.c flags, as pinned: $n of $(grep -c . <<< "$MX_PLANTS")${d}"
+    # the length of the transforms inside Bluestein's algorithm (CH_PLANTS): the runs that differ from the model, the error
+    # bound, the lengths and the cases that e2e/chirp.c flags
+    st=0; n=0; d=""
+    while IFS='|' read -r p b _ _ ws bd wm wc cf sf _; do
+        pst=$(cat "$WORK/s8/ch_$p/prep" 2> /dev/null || echo missing); ok=1
+        r="*"; rb="*"; g=$WORK/res/model_s.bluestein.txt; [ "$b" = lut ] || g=$WORK/res/${b}_s.bluestein.txt
+        if [ "$ws" != "*" ]; then
+            ws=$(real_sizes -2 "$g" | chirp_where "$ws")
+            r=$(diff_sizes "$g" "$WORK/res/ch_$p.bluestein.txt" bluestein)
+            runs_done "ch_$p" bluestein > /dev/null || ok=0
+        fi
+        if [ "$bd" != "*" ]; then rb=over; ! cmph --bound "$WORK/res/ch_$p.bluestein.txt" bluestein > /dev/null 2>&1 || rb=ok; fi
+        f=$WORK/res/x/chirp_ch_$p.txt
+        wm=$(awk '$3 == "plan" && !($1 in s) { s[$1] = 1; print $1 }' "$f" 2> /dev/null | chirp_where "$wm")
+        wc=$(awk '$3 == "dft" && !($1 in s) { s[$1] = 1; print $1 }' "$f" 2> /dev/null | chirp_where "$wc")
+        a=$(chirp_flags "$f" || true)
+        ab_done "$f" chirp > /dev/null || ok=0
+        if [ $ok = 1 ] && [ "$pst" = ok ] && [ "$r!$rb" = "${ws:--}!$bd" ] && [ "$a" = "$wm|$wc|$cf|$sf" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: preparation $pst, differing N: $r; bound $rb; e2e/chirp.c $a"
+    done <<< "$CH_PLANTS"
+    verdict S8.chirp "$n" "$st" "one line of src/ffts_mixed.c or src/ffts_chirp_z.c that the length of the transforms inside Bluestein's algorithm depends on changed each, in the library under test and once in the generic C build (CH_PLANTS): the sizes at which the kind bluestein of e2e/ffts_hash.c differs from the model, the numeric error bound, the lengths and the cases that e2e/chirp.c flags, as pinned: $n of $(grep -c . <<< "$CH_PLANTS")${d}"
     # the SSE code of the power-of-two transforms with an output without alignment
     e=$(cat "$WORK/res/x/nd_x86mx.rc" 2> /dev/null || echo missing); r=$(grep -c ' chk=-$' "$WORK/res/x/nd_x86mx.txt" 2> /dev/null || true)
     check S8.mixed_sse 1 "x86-64 with the transforms of P points straight to an output without alignment ($PLANT_X86MX line of src/ffts_mixed.c changed): e2e/nd_bufs.c stops with exit $e after ${r:-0} clean line(s): $(tail -n 1 "$WORK/res/x/nd_x86mx.txt" 2> /dev/null)" \

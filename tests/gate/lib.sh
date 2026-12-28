@@ -522,6 +522,66 @@ mixed_where() {
     done
     echo "${o# }"
 }
+# chirp_len <n> <c9> <c5> <c3>: the length M that Bluestein's algorithm takes for a sequence of n values in the AArch64 NEON
+# build, if 9 * 2^k may be taken from c9 on, 5 * 2^k from c5 on and 3 * 2^k from c3 on, each 0 for never: the shortest one,
+# or the power of two above n. CHIRP_RULE are the limits of the library; with 0 0 0 it is that of every other build.
+# Written apart from src/ffts_mixed.c, like the table in e2e/chirp.c
+CHIRP_RULE="288 80 1536"
+chirp_len() {
+    local n=$1 b=1 q M
+    while ((b <= n)); do b=$((b * 2)); done
+    set -- 9 "$2" 5 "$3" 3 "$4"
+    while [ $# -gt 0 ]; do
+        q=$1; M=$1
+        while (($2 && (M < n || M < $2))); do M=$((M * 2)); done
+        if (($2 && M < b)); then b=$M; fi
+        shift 2
+    done
+    echo "$b"
+}
+# chirp_where <condition>: those of the sizes N of Bluestein's algorithm on its input for which the condition holds, as
+# sizes_where: "-" none, "all", "=<list>", or "<d> <c9> <c5> <c3>": the length for 2N - d values with these limits is another
+# one than that of the library for 2N - 1
+chirp_where() {
+    local N o=""
+    case $1 in -) cat > /dev/null; return ;; =*) cat > /dev/null; echo "${1#=}"; return ;; esac
+    while read -r N; do
+        # shellcheck disable=SC2086
+        if [ "$1" = all ] || [ "$(chirp_len $((2 * N - ${1%% *})) ${1#* })" != "$(chirp_len $((2 * N - 1)) $CHIRP_RULE)" ]; then o="$o $N"; fi
+    done
+    echo "${o# }"
+}
+# chirp_mixed <condition>: those of the sizes N on its input whose length M is no power of two and satisfies the condition
+# as mixed_where takes it for N = M: the sizes at which a defect of src/ffts_mixed.c shows in Bluestein's algorithm
+chirp_mixed() {
+    local N M o="" s="" w
+    local -A len=()
+    while read -r N; do
+        # shellcheck disable=SC2086
+        M=$(chirp_len $((2 * N - 1)) $CHIRP_RULE)
+        if ((M & (M - 1))); then len[$N]=$M; s="$s $N"; fi
+    done
+    w=$(for N in $s; do echo "${len[$N]}"; done | sort -nu | mixed_where "$1")
+    for N in $s; do case " $w " in *" ${len[$N]} "*) o="$o $N" ;; esac; done
+    echo "${o# }"
+}
+# chirp_flags <output of e2e/chirp.c>: "<sizes with the case plan flagged>|<sizes with another one flagged>|<these
+# cases:flags>|<S if a line without a plan is flagged, else ->"; a size with one sign only as in nd_flags
+chirp_flags() {
+    awk 'function add(l, w) { return index(" " l " ", " " w " ") ? l : l (l == "" ? "" : " ") w }
+         function list(k,    n, i, s, o) {
+             n = split(sh[k], s, " ")
+             for (i = 1; i <= n; i++) o = add(o, s[i] (sg[k, s[i]] == "-1 +1" ? "" : ":" sg[k, s[i]]))
+             return o }
+         / chk=[^-]/ { f = substr($NF, 5)
+                       if ($2 == "+0") { z = add(z, f); next }
+                       k = $3 == "plan"; sh[k] = add(sh[k], $1); sg[k, $1] = add(sg[k, $1], $2)
+                       if (k) { if (f != "M") z = add(z, f) } else { cs = add(cs, $3); n = length(f)
+                                for (i = 1; i <= n; i++) fl = add(fl, substr(f, i, 1)) } }
+         END { printf "%s|%s|%s|%s\n", list(1), list(0), cs (cs == "" ? "" : ":") fl, z == "" ? "-" : z }' "$1" 2> /dev/null
+}
+# chirp_eval <build...>: the lengths in Bluestein's algorithm and the buffers at both sides of their limits, e2e/chirp.c
+chirp_eval() { lines_eval chirp chirp "$@"; }
 # real_flags <output of e2e/real_bufs.c>: "<number of flagged cases> <kind> <sizes N>": dft, zero (the case zero alone),
 # buffers or both. real_sizes <output>...: the sizes N of its lines (field 1; 2 in outputs of ab/ab_loops.c with -2)
 real_flags() {

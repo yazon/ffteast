@@ -38,6 +38,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ffts_chirp_z.h"
 
 #include "ffts_internal.h"
+#include "ffts_mixed.h"
 #include "ffts_trig.h"
 
 /*
@@ -102,8 +103,8 @@ ffts_chirp_z_init(size_t N, int sign)
     else
         p->transform = ffts_chirp_z_transform_i_32f;
 
-    /* determinate next power of two such that M >= 2*N-1 */
-    M = ffts_next_power_of_2(2*N-1);
+    /* the convolution does not wrap around if M >= 2*N-1 */
+    M = ffts_mixed_chirp_size(2*N-1);
     p->plans[0] = ffts_init_1d(M, FFTS_FORWARD);
     if (!p->plans[0])
         goto cleanup;
