@@ -63,7 +63,7 @@ S2.neon_nm      20    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a 
 S2.neon_kern    6     kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 37 clang; e, o, x) clean by the kernel scans
 S2.neon_text    6     the same kernel objects whose .text has the pinned size and sha256 of S1
 S2.neon_scan    28    objects of libffts.a and libffts.so of the NEON builds (glibc 14, NDK API 37 14) without FPCR/FPSR access and (NDK) x18 use, with the pinned number of fused multiply-adds per file
-S2.neon_fused   2568  fused operations of the NEON builds (libffts.a and libffts.so; glibc 634 each, NDK API 37 650 each): 56 in the x object, in their exact number per function, 30 in that of ffts_real.c, 432 (GCC) or 448 (clang) in that of ffts_mixed.c, 116 in that of ffts_small.c, none in any other
+S2.neon_fused   2920  fused operations of the NEON builds (libffts.a and libffts.so; glibc 722 each, NDK API 37 738 each): 56 in the x object, in their exact number per function, 30 in that of ffts_real.c, 432 (GCC) or 448 (clang) in that of ffts_mixed.c, 204 in that of ffts_small.c (116 for one transform, 88 for four columns), none in any other
 S2.neon_warn    14    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK API 37 clang 9)
 S2.neon_dynsym  2     shared libraries of the NEON builds (glibc, NDK API 37) that export exactly the 8 API functions, no kernel
 S2.neon_stack   4     libffts.so and ffts_test of the NEON builds with a non-executable stack (GNU_STACK RW)
@@ -122,15 +122,16 @@ S6.kern.shared  4864  runs of the library under test's shared-library harness, b
 S6.kern.bound   374   pattern-0 out-of-place runs of the library under test within the numeric error bound
 S6.kern.ip      2240  in-place runs of the library under test equal to out of place (the seven kinds)
 S6.kern.bufs    2106  cases of e2e/real_bufs.c on the library under test: real 1-D, the powers of two N = 4...2048 (390) and 44 other even sizes up to 2046 (1716), equal to a DFT and the same words for buffers apart (four offsets, next to inaccessible pages), in place and overlapping in part, the zero imaginary parts
-S6.kern.nd_bufs 1306  cases of e2e/nd_bufs.c on the library under test: complex 2-D (232) and real 2-D (198), 14 and 21 shapes on both sides of the limits of the batches of columns, equal to 1-D transforms of every row and column, and 33 complex 1-D sizes 2^a * 3^b * 5^c (876), for buffers apart, in place, touching and overlapping in part
+S6.kern.nd_bufs 1964  cases of e2e/nd_bufs.c on the library under test: complex 2-D (556) and real 2-D (532), 30 and 40 shapes on both sides of the limits of the batches of columns and of the columns of 32 and 64 values four at a time, equal to 1-D transforms of every row and column, and 33 complex 1-D sizes 2^a * 3^b * 5^c (876), for buffers apart, in place, touching and overlapping in part; with 32 and 64 rows also for zeros of both signs, infinities and NaNs
+S6.kern.nd_ways 60   shapes and signs of that program whose columns src/ffts_small.c does four at a time, exactly the pinned ones, and each in the output or from another place as pinned for the four relations of the buffers
 S6.mixed_bufs   876   the 1-D cases of e2e/nd_bufs.c on the generic C build
 S6.even_bufs    1716  cases of e2e/real_bufs.c on the generic C build: real 1-D of the 44 even sizes that are no power of two
 S6.kern.differs 2314 out-of-place runs of the library under test (of 2688) that differ from the plain library; complex 1-D N <= 16, which has no fused operation, does not
 S6.kern.symmetry 4260848 comparisons of e2e/symmetry.c on the library under test, the identities that it keeps exactly (real, imag, herm, conj, neg, real2 and ends where every dimension has 128 points or more; neg, ends and swap where one has 32 or 64), none violated
 S6.kern.symmetry_rms 18 lines of the same run (nine identities at the sizes from 128 on and below) whose RMS difference is within the numeric error bound
-S6.kern.small   184   cases of e2e/small.c on the library under test, N = 32 and 64: the plan, the constant tables, the error, the registers, the words, the buffers apart (four offsets, next to inaccessible pages), in place and overlapping, none flagged
+S6.kern.small   188   cases of e2e/small.c on the library under test, N = 32 and 64: the plan, the constant tables, the error, the registers, in 2-D transforms with so many rows too, the words, the buffers apart (four offsets, next to inaccessible pages), in place and overlapping, none flagged
 S6.kern.small_model 96 lines of that program with the hash of the results (eight patterns of inputs, three FPCR modes) equal to those of the C model, and every other line but those of the tables
-S6.kern.small_alloc 8 lines of e2e/alloc_fail.c for complex 1-D N = 32 and 64 in which the constructor of the library under test has one allocation
+S6.kern.small_alloc 20 lines of e2e/alloc_fail.c in which the constructor of the library under test has one allocation for complex 1-D N = 32 and 64 (8), seven for complex 2-D 32 x 64 and 64 x 32 (8) and ten for real 2-D 64 x 64 (4)
 S6.plain.patch  1     patches/plain.patch (the generic C real loops, the passes of 3 and 5 without fused operations, no kernels of their own for 32 and 64 points) applies to the work tree with --fuzz=0
 S6.plain.build  2     libffts.a and libffts.so of the plain library: the committed e and o kernels, the generated plain x source and the generic C real loops
 S6.plain.configure 3  kernel objects in its libffts.a (no ARM32 assembly, HAVE_NEON and -ffp-contract=off, no CMake warning)
@@ -155,7 +156,7 @@ S7.configure    1     NDK r30 configure of the work tree with -DENABLE_NEON=OFF 
 S7.build        3     NDK API 37 generic C build products (libffts.a without NEON objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
 S7.neon_configure 1   NDK r30 configure of the work tree, default options (NEON, the committed kernels) and the shared library, API 37, without a CMake warning
 S7.neon_build   3     NDK API 37 default build products (libffts.a with the three kernel objects, libffts.so, ffts_test), linked with --fatal-warnings, no linker warning
-S7.small        184   cases of e2e/small.c, as S6.kern.small, bionic API 37 default (NEON) build: the same output
+S7.small        188   cases of e2e/small.c, as S6.kern.small, bionic API 37 default (NEON) build: the same output
 S7.v7a.configure 1    armeabi-v7a configure of the work tree with the shared library, API 21, without a CMake warning
 S7.v7a.build    3     its products (libffts.a, libffts.so, ffts_test): Thumb code, neon32_static.S, no linker warning
 S7.v7a.default  1     that configure, without an option for NEON, has ENABLE_NEON ON and builds the NEON code
@@ -227,9 +228,10 @@ S8.alloc        5     planted defects of the allocation checks (three unchecked 
 S8.real_bufs    10    planted defects of the real 1-D transforms (the layout and the sign of the table, one pair too few, no single pair, the middle output wrong or where there is none, a copy short at its end or its begin, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
 S8.even         5     planted defects of the real transforms of the other builds (the SSE loop, the ARM32 loop in each direction, the zero and the tables of portable C), each seen at exactly its sizes N by the comparison with the reference and by e2e/real_bufs.c
 S8.nd_bufs      17    changes of the complex and real 2-D transforms in batches of columns: fifteen planted defects (the choice of the path, a short last batch, the two parts of the buffer, the batch size, the strides of the transpose), each seen by e2e/nd_bufs.c at exactly its shapes and cases, and two equivalent conditions, not flagged
+S8.nd_four      41    changes of the 2-D transforms whose columns src/ffts_small.c does four at a time (the kernels, the rest of one to three columns, the overlap of the buffers, the rows one by one there, the limits, the way not taken), each seen by e2e/nd_bufs.c at exactly its shapes and cases or, where the results stay the same, by the shapes that go another way
 S8.mixed        33    planted defects of src/ffts_mixed.c (14 for every a or a >= 2, 19 for a < 2), each seen at exactly its sizes N by the comparison with the model or by e2e/nd_bufs.c, one by the kind bluestein
 S8.mixed_sse    1     x86-64 with a power-of-two transform of these sizes straight to an output without alignment, which e2e/nd_bufs.c does not survive
-S8.small        23    planted defects of src/ffts_small.c, each seen as pinned by the comparison with the model, the error bound and e2e/small.c (the sizes, cases and flags, the patterns whose words change)
+S8.small        25    planted defects of src/ffts_small.c, each seen as pinned by the comparison with the model, the error bound and e2e/small.c (the sizes, cases and flags, the patterns whose words change)
 S8.small_symmetry 3   controls of the identities at 32 and 64 points: a defect that breaks ends and swap, one that only the bound sees, RMode = RM, which breaks neg
 S8.x86_transpose 1040 complex 2-D transforms that the SSE transpose alone gets wrong, every one with a size that is not a multiple of 8
 S8.bound        46    runs over the bound with a planted error of 2^-19 (c1d_small 8, bluestein 38)

@@ -165,7 +165,8 @@
 #       test and the generic C build. e2e/real_bufs.c: real 1-D transforms of the library under test are right, and give
 #       the same words, for every relation of their buffers: apart, in place, overlapping in part; with the argument even,
 #       without the powers of two, on the generic C build too (S7 and R: on their builds). e2e/nd_bufs.c: the
-#       same for its complex and real 2-D transforms, on both sides of the limits of the batches of columns, against
+#       same for its complex and real 2-D transforms, on both sides of the limits of the batches of columns and of the
+#       columns of 32 and 64 values four at a time, and which shapes go this second way (NF_WAYS), against
 #       1-D transforms of every row and column, and for complex 1-D transforms of the sizes 2^a * 3^b * 5^c, these on the
 #       generic C build too (S7 and R: on their builds). e2e/alloc_fail.c lets
 #       every allocation of every constructor fail in turn, in the library under test and the generic C build:
@@ -362,7 +363,10 @@
 #       are no power of two (EV_PLANTS) by it and by the comparison with the references. The library under test that takes
 #       odd real sizes is seen by e2e/plan_args.c. The defects of the results of the loops are in AB. The complex and real 2-D transforms in
 #       batches of columns (NB_PLANTS): fifteen defects of the choice of the path, the batches, their two buffers and the
-#       transpose with strides are seen by e2e/nd_bufs.c, two equivalent changes of the conditions are not. The sizes
+#       transpose with strides are seen by e2e/nd_bufs.c, two equivalent changes of the conditions are not. The columns of 32
+#       and 64 values four at a time (NF_PLANTS): 41 changes of the kernels, the rest of one to three columns, the way
+#       and its limits, the rows one by one where the buffers overlap, seen there by the results or, where these stay the
+#       same, by the way that the shapes take. The sizes
 #       2^a * 3^b * 5^c (MX_PLANTS): 33 defects of src/ffts_mixed.c, 19 of them in its path for a < 2, each seen at its
 #       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code.
 #       The transforms of 32 and 64 points (SM_PLANTS): defects of src/ffts_small.c, each seen by the comparison with the
@@ -624,7 +628,9 @@ ONE_SHA=acc0c108473e8e6cfe6cd039ce37bd1fd8ea22bf9279e9dbfcab4cf2d83d06d8
 # 2 * 3 twiddle products and 8 in the butterfly of 8, together 20; for 64 points 2 for each of 7 products and 8 in the
 # butterfly of step 1, whose loop over the two halves stays a loop, and 2 * 8 in step 2, whose loop both compilers unroll,
 # together 38. FUSED_SMALL_64 are the other numbers for 64 points that a compiler could make of these two loops, for GCC 14
-# (RT). The object of src/ffts_mixed.c has
+# (RT). FUSED_FOUR of them are those of four columns at a time, in each direction and with the loops over the n and the k
+# kept, as the source tells every compiler: for 32 points 2 for each of 3 products in step 1 and 8 in step 2, together 14,
+# for 64 points 8 + 2 * 7 and 8, together 30. The object of src/ffts_mixed.c has
 #   FUSED_PASS, the passes: 10 in a pass of 3 (2 in each of 2 twiddle products, 6 in the butterfly) and 20 in a pass of 5
 #   (2 in each of 4 products, 12 in the butterfly), each in place and from one buffer to another, and each of these in
 #   four forms, one for each kind of loads and stores: 2 * 4 * (10 + 20), with both compilers;
@@ -636,7 +642,8 @@ ONE_SHA=acc0c108473e8e6cfe6cd039ce37bd1fd8ea22bf9279e9dbfcab4cf2d83d06d8
 FUSED_FN="x4_f:2 x4_i:2 x8_f:6 x8_i:6 x8_t_f:6 x8_t_i:6"
 FUSED_OPS=56
 FUSED_REAL=30
-FUSED_SMALL=$((2 * (20 + 38)))
+FUSED_FOUR=$((2 * (14 + 30)))
+FUSED_SMALL=$((2 * (20 + 38) + FUSED_FOUR))
 FUSED_SMALL_64="30 38 52 60"
 FUSED_PASS=240
 FUSED_FIRST=110
@@ -1269,19 +1276,24 @@ table|gen|1|1|dft|        b0 = (float) (h * (1.0 + z[1]));|        b0 = (float) 
 #   tail_in  the last h mod 8 input rows read as if they were
 #   tail_out the same written as if they were
 #   column   the last column of an odd width read as if they were
-NB_ALL="128x128 127x130 100x183 64x300 16x1024 512x256 4096x33 135x150"
+# The shapes with 32 and 64 rows take them only where they are too wide for src/ffts_small.c: the last two of NB_ALL and the last one of NR_ALL.
+# They run once, so they show nothing of buffers that overlap. The others with so many rows never come to this code
+# (S6.kern.nd_ways), and the controls leave them out
+NB_SHIFT="128x128 127x130 100x183 72x300 16x1024 512x256 4096x33 135x150"      # those that run with every relation
+NB_ALL="$NB_SHIFT 32x3072 64x3072"
 NB_COND='    if (in_begin + bytes > out_begin && out_begin + bytes > in_begin) {'
-# of the real shapes the first four have w = 2^k, so one column in the last batch, the others 5, 1, 2, 3, 4, 6, 7 and 8
+# of the real shapes the first four have w = 2^k, so one column in the last batch, the others 5, 1, 2, 3, 4, 6, 7, 8 and 2
 NR_POW2="r256x1024:-1 r16x16384:-1 r511x512:-1 r1032x256:-1"
-NR_ALL="$NR_POW2 r300x1000:-1 r288x960:-1 r300x962:-1 r288x964:-1 r300x966:-1 r288x1002:-1 r288x1004:-1 r288x1006:-1"
-NR_SHORT=${NR_ALL% *}                                      # the shapes with a last batch that is not full
+NR_LEFT="$NR_POW2 r300x1000:-1 r288x960:-1 r300x962:-1 r288x964:-1 r300x966:-1 r288x1002:-1 r288x1004:-1"
+NR_ALL="$NR_LEFT r288x1006:-1 r32x8194:-1"
+NR_SHORT="$NR_LEFT r32x8194:-1"                            # the shapes with a last batch that is not full
 NR_ODD="$NR_POW2 r300x1000:-1 r288x960:-1 r288x964:-1 r288x1004:-1"     # with an odd number of columns in it
 NR_COND='    if (in_begin + h * w * sizeof(float) > out_begin && out_begin + h * m * sizeof(uint64_t) > in_begin) {'
 NB_PLANTS="rows|ffts_nd.c|$NB_ALL|apart|B|    for (j = 0; j < h; j++) {|    for (j = 1; j < h; j++) {
-up|ffts_nd.c|$NB_ALL|up|B|$NB_COND|    if (in_begin + bytes - sizeof(uint64_t) > out_begin && out_begin + bytes > in_begin) {
+up|ffts_nd.c|$NB_SHIFT|up|B|$NB_COND|    if (in_begin + bytes - sizeof(uint64_t) > out_begin && out_begin + bytes > in_begin) {
 down|ffts_nd.c|128x128 16x1024 512x256|down|B|$NB_COND|    if (in_begin + bytes > out_begin && out_begin + sizeof(uint64_t) > in_begin) {
 equal|ffts_nd.c||||$NB_COND|    if (in_begin + bytes > out_begin && out_begin + bytes - sizeof(uint64_t) > in_begin) {
-short|ffts_nd.c|127x130 100x183 64x300 4096x33 135x150 $NR_SHORT|apart|B|    for (i = 0; i < w; i += batch) {|    for (i = 0; i + batch <= w; i += batch) {
+short|ffts_nd.c|127x130 100x183 72x300 4096x33 135x150 $NR_SHORT|apart|B|    for (i = 0; i < w; i += batch) {|    for (i = 0; i + batch <= w; i += batch) {
 odd|ffts_nd.c|100x183 4096x33 $NR_ODD|apart|B|        const size_t n = (w - i < batch) ? w - i : batch;|        const size_t n = (w - i < batch) ? (w - i) & ~(size_t) 1 : batch;
 second|ffts_nd.c|4096x32 $NB_ALL $NR_ALL|apart|B|    return ((batch * ffts_nd_column_stride(h) + 511) & ~(size_t) 511) + 264;|    return (batch - 1) * ffts_nd_column_stride(h);
 fit|ffts_nd.c|4096x32|apart|M|        ffts_nd_second_buffer(h, batch) + batch * ffts_nd_column_stride(h) <= w * h;|        ffts_nd_second_buffer(h, batch) <= w * h;
@@ -1291,9 +1303,121 @@ r_rows|ffts_real_nd.c|$NR_ALL|apart|B|        plan->transform(plan, din + (j * w
 r_up|ffts_real_nd.c|r256x1024:-1 r16x16384:-1 r511x512:-1 r300x1000:-1|up|B|$NR_COND|    if (in_begin + h * w * sizeof(float) - sizeof(uint64_t) > out_begin && out_begin + h * m * sizeof(uint64_t) > in_begin) {
 r_down|ffts_real_nd.c|r256x1024:-1 r511x512:-1 r300x1000:-1|down|B|$NR_COND|    if (in_begin + h * w * sizeof(float) > out_begin && out_begin + sizeof(uint64_t) > in_begin) {
 r_equal|ffts_real_nd.c||||$NR_COND|    if (in_begin + h * m * sizeof(uint64_t) > out_begin && out_begin + h * w * sizeof(float) > in_begin) {
-tail_in|ffts_transpose.c|127x130 100x183 64x300 135x150 r511x512:-1 r300x1000:-1 r300x962:-1 r288x964:-1 r300x966:-1 r288x1002:-1 r288x1004:-1|apart|B|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
-tail_out|ffts_transpose.c|127x130 100x183 64x300 4096x33 135x150 $NR_SHORT|apart|B|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];
+tail_in|ffts_transpose.c|127x130 100x183 72x300 135x150 r511x512:-1 r300x1000:-1 r300x962:-1 r288x964:-1 r300x966:-1 r288x1002:-1 r288x1004:-1 r32x8194:-1|apart|B|        const uint64_t *row = in + j * in_stride;|        const uint64_t *row = in + j * w;
+tail_out|ffts_transpose.c|127x130 100x183 72x300 4096x33 135x150 $NR_SHORT|apart|B|            out[i * out_stride + j] = row[i];|            out[i * h + j] = row[i];
 column|ffts_transpose.c|127x130 100x183 4096x33 135x150 $NR_ODD|apart|B|                o0[k] = p[k * in_stride];|                o0[k] = p[k * w];"
+# defects of the 2-D transforms with 32 or 64 rows, whose columns src/ffts_small.c does four at a time, that e2e/nd_bufs.c
+# must see at these shapes (S8.nd_four, every tier), <name>|<source>|<the parts of the program that run>|<what lib.sh
+# nd_flags must print: shapes|cases|flags>|<what lib.sh nd_ways must print against the library under test: the shapes that
+# go another way and how, *: not compared>|<line>|<replacement>. If the program stops, the flags have "!exit <status> after
+# <its last line>" behind them. The way of the columns, the limits of the width and the number of columns from which on
+# overlapping buffers go row by row change no result; only the ways show them.
+# NF_C and NF_R are the complex and the real shapes of the part narrow, NF_CR and NF_RR those of them with a rest of one to
+# three columns; NF_RW the real shapes of the part wide that go this way; NF_CL and NF_RL those of the part rows that go
+# row by row. nf <list> <sign> gives a list with that sign alone. Of the kernels:
+#   lane      the four columns exchanged in pairs, in the real parts between the two steps
+#   factor    the factors of the neighbouring row
+#   one       the outputs of step 1 for n = 0 not multiplied by 1 - 0*i, as the 1-D transforms do: only zeros and infinities
+#             show it, and not where Bluestein's algorithm does the rows, of 7 values and, after the columns of an inverse
+#             real transform, of 7 and 17: with an infinity it gives NaNs alone
+#   exchange  one store of the inverse transform without the exchange of the parts
+#   early     a write to row 7 before it is read. Columns that go to another place stand it (the inverse real transform, and
+#             all others where the buffers overlap), the rest of one to three in its buffer does not
+# of the function for all columns:
+#   stride    the rows of the matrix one column too short. At least four columns show it
+#   rest_few  the last column of the rest not written back
+#   rest_more one column more than the rest written back, from the unused place in the buffer to the begin of the next row
+#   overread  the first two floats behind the matrix read: stops at an inaccessible page
+#   overwrite the same written
+# of the way, for the complex transform:
+#   rows      the first row missing: every shape that goes this way
+#   up, down  as in NB_PLANTS. Only rows of 128 values show down: a transform of the other widths stands an output that
+#             begins in the middle of its input. Shifts for which the wrong condition holds go another way than the others
+#   buffer    the rows always through the buffer: slower, the same words
+#   limit_lo, limit_hi  the first width that is too large, 3072, one smaller or larger
+#   off       src/ffts_small.c says that it has no columns: the way is not taken, at any shape
+#   order_up  row by row always from the first row: wrong for an output that begins after the input
+#   order_down  always from the last one: wrong for one that begins before it. In place both orders are right
+#   copy      the last value of a row not copied to the output
+#   by_lo, by_hi  row by row from 511 or from 513 columns on
+# and for the real one, where the forward transform has a condition and the inverse none:
+#   r_rows, r_up, r_down, r_buffer   as above. An output row is one value longer than an input row, so an output that begins
+#             in the middle of the row before overtakes the input after h/2 rows of up to 2h values. r_down shows there
+#   i_rows    the first row of the output missing
+#   i_input   the columns done in the input: the words are right, but the input is changed
+#   i_late    the input read again after the first row is written: wrong if the buffers have anything in common
+#   r_max_lo, r_max_hi  the largest number of columns, 4097, one smaller or larger
+#   r_far_lo, r_far_hi  the number from which on no multiple of 512 goes this way, 2048: 1536, and one larger. Every number
+#             from 1537 to 2048 means the same
+#   r_step_lo, r_step_hi  multiples of 256 left out, and only those of 1024
+#   r_order   row by row from the first row: an output row is longer, so this is wrong in place too
+#   r_copy, r_by_lo, r_by_hi  as above
+#   r_before  row by row also where the output begins before the input. (By one value more it would be right: the last row
+#             still to be read then ends where the output row begins, so a condition that much looser is no defect)
+#   r_place   in place not row by row: slower, the same words
+nf() { sed -E "s/([^ ]+)/\1:$2/g" <<< "$1"; }
+NF_C="32x32 32x2 32x5 32x7 32x128 64x64 64x3 64x6 64x9 64x300"
+NF_R="r32x32 r32x4 r32x10 r32x12 r32x14 r64x6 r64x64 r64x34 r64x36"
+NF_RW="r32x3070 r32x4606 r32x8192 r64x8192"
+NF_CR="32x2 32x5 32x7 64x3 64x6 64x9"
+NF_RR="r32x32 r32x4 r32x10 r32x12 r64x64 r64x34 r64x36"
+NF_CL="32x512 64x625"
+NF_RL="$(nf "r32x1022 r64x1024" -1)"
+# the shapes of each way, in the order in which the ways first occur: with every relation of the buffers through the buffer
+# if they overlap, one execution, row by row if they overlap, the inverse real transform; one execution of it; and row by
+# row but where the output begins before the input
+NF_OBBB="$NF_C 32x511 $(nf "$NF_R r32x1020" -1)"
+NF_O="32x3071 $(nf "$NF_RW" -1)"
+NF_BBBB="$(nf "$NF_R r32x1020 r32x1022 r64x1024" +1)"
+NF_B="$(nf "$NF_RW" +1)"
+NF_WAYS="$NF_OBBB obbb, $NF_O o..., $NF_CL oooo, $NF_BBBB bbbb, $NF_B b..., $NF_RL ooob"        # what lib.sh nd_ways must print
+NF_EVERY="apart inplace up down special zeros"
+NF_EARLY="$NF_C r32x32 r32x4 r32x10 r32x12 r32x14:-1 r64x6:-1 r64x64 r64x34 r64x36"
+NF_COND='    if ((uintptr_t) in + bytes > (uintptr_t) out && (uintptr_t) out + bytes > (uintptr_t) in) {'
+NF_RCOND='    if ((uintptr_t) in + in_bytes > (uintptr_t) out && (uintptr_t) out + out_bytes > (uintptr_t) in) {'
+NF_ROW='                const size_t row = ((uintptr_t) out > (uintptr_t) in) ? h - 1 - i : i;'
+NF_RROW='        if (m >= FFTS_REAL_ND_FOUR_ROW_BY_ROW && (uintptr_t) out >= (uintptr_t) in) {'
+NF_PLANTS="lane|ffts_small.c|narrow|$NF_C $NF_R|$NF_EVERY|B|-|            V4SF_ST(buf + 64 * k + 8 * n, x[k].re);|            V4SF_ST(buf + 64 * k + 8 * n, vrev64q_f32(x[k].re));
+factor|ffts_small.c|narrow|$NF_C $NF_R|$NF_EVERY|B|-|        const float *w = ws + 8 * (R - 1) * (n / 4) + n % 4;|        const float *w = ws + 8 * (R - 1) * (n / 4) + (n ^ 1) % 4;
+one|ffts_small.c|narrow|32x32 32x2 32x5 32x128 64x64 64x3 64x6 64x9 64x300 r32x32 r32x4 r32x10 r32x12 r32x14:-1 r64x6 r64x64 r64x34:-1 r64x36|special zeros|B|-|            x[k] = ffts_small_mul1(x[k], w + 8 * (k - 1));|            x[k] = n ? ffts_small_mul1(x[k], w + 8 * (k - 1)) : x[k];
+exchange|ffts_small.c|narrow|$(nf "$NF_C $NF_R" +1)|$NF_EVERY|B|-|            ffts_small_store(out + 2 * stride * (R * n + k), x[n], inv);|            ffts_small_store(out + 2 * stride * (R * n + k), x[n], inv && n + k);
+early|ffts_small.c|narrow|$NF_EARLY|apart special zeros inplace up down|B|-|        const float *w = ws + 8 * (R - 1) * (n / 4) + n % 4;|        const float *w = ws + 8 * (R - 1) * (n / 4) + n % 4; if (!n) V4SF_ST(out + 2 * stride * 7, V4SF_LD(ws));
+stride|ffts_small.c|narrow|32x32 32x5 32x7 32x128 64x64 64x6 64x9 64x300 r32x32 r32x10 r32x12 r32x14 r64x6 r64x64 r64x34 r64x36|$NF_EVERY|B|-|        four(din + 2 * i, dout + 2 * i, w, ws);|        four(din + 2 * i, dout + 2 * i, w - 1, ws);
+rest_few|ffts_small.c|narrow|$NF_CR $NF_RR|$NF_EVERY|B|-|                vst1_f32(dout + 2 * (w * j + w - rest + i), vld1_f32(buf + 8 * j + 2 * i));|                if (i + 1 < rest) vst1_f32(dout + 2 * (w * j + w - rest + i), vld1_f32(buf + 8 * j + 2 * i));
+rest_more|ffts_small.c|narrow|$NF_CR $NF_RR|$NF_EVERY|B|-|                vst1_f32(dout + 2 * (w * j + w - rest + i), vld1_f32(buf + 8 * j + 2 * i));|                { vst1_f32(dout + 2 * (w * j + w - rest + i), vld1_f32(buf + 8 * j + 2 * i)); if (i + 1 == rest && j + 1 < p->N) vst1_f32(dout + 2 * (w * j + w), vld1_f32(buf + 8 * j + 2 * rest)); }
+overread|ffts_small.c|narrow|||!exit 139 after 32x2 -1 i1<|*|                vst1_f32(buf + 8 * j + 2 * i, vld1_f32(din + 2 * (w * j + w - rest + i)));|                { vst1_f32(buf + 8 * j + 2 * i, vld1_f32(din + 2 * (w * j + w - rest + i))); (void) *(const volatile float*) (din + 2 * (w * j + w) + 1); }
+overwrite|ffts_small.c|narrow|32x2:-1|apart inplace|G!exit 139 after 32x2 -1 i1<|*|                vst1_f32(dout + 2 * (w * j + w - rest + i), vld1_f32(buf + 8 * j + 2 * i));|                { vst1_f32(dout + 2 * (w * j + w - rest + i), vld1_f32(buf + 8 * j + 2 * i)); if (j + 1 == p->N) vst1_f32(dout + 2 * (w * j + w), vdup_n_f32(0)); }
+rows|ffts_nd.c|narrow|$NF_C|$NF_EVERY|B|-|        plan->transform(plan, din + (i * w), rows + (i * w));|        if (i) plan->transform(plan, din + (i * w), rows + (i * w));
+up|ffts_nd.c|narrow|$NF_C|up|B|$NF_C obbb>obxb|$NF_COND|    if ((uintptr_t) in + bytes - sizeof(uint64_t) > (uintptr_t) out && (uintptr_t) out + bytes > (uintptr_t) in) {
+down|ffts_nd.c|narrow|32x128|down|B|32x32 64x3 obbb>obbx, 32x2 32x5 32x7 32x128 64x64 64x6 64x9 64x300 obbb>obbo|$NF_COND|    if ((uintptr_t) in + bytes > (uintptr_t) out && (uintptr_t) out + sizeof(uint64_t) > (uintptr_t) in) {
+buffer|ffts_nd.c|narrow||||$NF_C obbb>bbbb|    uint64_t *rows = (uint64_t*) out;|    uint64_t *rows = p->buf;
+limit_lo|ffts_nd.c|wide||||32x3071 o...>-...|#define FFTS_ND_FOUR_LIMIT ((size_t) 3072)|#define FFTS_ND_FOUR_LIMIT ((size_t) 3071)
+limit_hi|ffts_nd.c|wide||||32x3072 64x3072 -...>o...|#define FFTS_ND_FOUR_LIMIT ((size_t) 3072)|#define FFTS_ND_FOUR_LIMIT ((size_t) 3073)
+off|ffts_small.c|narrow rows wide||||$NF_OBBB obbb>----, $NF_O o...>-..., $NF_CL oooo>----, $NF_BBBB bbbb>----, $NF_B b...>-..., $NF_RL ooob>----|    return ffts_small_four_of(p) != NULL;|    return 0;
+order_up|ffts_nd.c|rows|$NF_CL|up|B|-|$NF_ROW|                const size_t row = i;
+order_down|ffts_nd.c|rows|$NF_CL|down|B|-|$NF_ROW|                const size_t row = h - 1 - i;
+copy|ffts_nd.c|rows|$NF_CL|inplace up down|B|-|                memcpy(rows + (row * w), p->buf, w * sizeof(uint64_t));|                memcpy(rows + (row * w), p->buf, (w - 1) * sizeof(uint64_t));
+by_lo|ffts_nd.c|rows||||32x511 obbb>oooo|#define FFTS_ND_FOUR_ROW_BY_ROW ((size_t) 512)|#define FFTS_ND_FOUR_ROW_BY_ROW ((size_t) 511)
+by_hi|ffts_nd.c|rows||||32x512 oooo>obbb|#define FFTS_ND_FOUR_ROW_BY_ROW ((size_t) 512)|#define FFTS_ND_FOUR_ROW_BY_ROW ((size_t) 513)
+r_rows|ffts_real_nd.c|narrow|$(nf "$NF_R" -1)|$NF_EVERY|B|-|        plan->transform(plan, din + (i * w), rows + (i * m));|        if (i) plan->transform(plan, din + (i * w), rows + (i * m));
+r_up|ffts_real_nd.c|narrow|$(nf "$NF_R" -1)|up|B|$(nf "$NF_R" -1) obbb>obxb|$NF_RCOND|    if ((uintptr_t) in + in_bytes - sizeof(uint64_t) > (uintptr_t) out && (uintptr_t) out + out_bytes > (uintptr_t) in) {
+r_down|ffts_real_nd.c|narrow|$(nf "$NF_R" -1)|down|B|$(nf "r32x32 r64x6" -1) obbb>obbx, $(nf "r32x4 r32x10 r32x12 r32x14 r64x64 r64x34 r64x36" -1) obbb>obbo|$NF_RCOND|    if ((uintptr_t) in + in_bytes > (uintptr_t) out && (uintptr_t) out + sizeof(uint64_t) > (uintptr_t) in) {
+r_buffer|ffts_real_nd.c|narrow||||$(nf "$NF_R" -1) obbb>bbbb|    uint64_t *rows = (uint64_t*) out;|    uint64_t *rows = p->buf;
+i_rows|ffts_real_nd.c|narrow|$(nf "$NF_R" +1)|$NF_EVERY|B|-|        plan->transform(plan, rows + (i * m), dout + (i * w));|        if (i) plan->transform(plan, rows + (i * m), dout + (i * w));
+i_input|ffts_real_nd.c|narrow|$(nf "$NF_R" +1)|$NF_EVERY|I|$(nf "$NF_R" +1) bbbb>oooo|    ffts_small_columns(p->plans[0], in, p->buf, m);|    ffts_small_columns(p->plans[0], in, (void*) in, m); __builtin_memcpy(p->buf, in, h * m * sizeof(uint64_t));
+i_late|ffts_real_nd.c|narrow|$(nf "$NF_R" +1)|inplace up down|B|-|        plan->transform(plan, rows + (i * m), dout + (i * w));|        { if (i == 1) ffts_small_columns(p->plans[0], in, p->buf, m); plan->transform(plan, rows + (i * m), dout + (i * w)); }
+r_max_lo|ffts_real_nd.c|wide||||r32x8192:-1 r64x8192:-1 o...>-..., r32x8192:+1 r64x8192:+1 b...>-...|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4097)|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4096)
+r_max_hi|ffts_real_nd.c|wide||||r32x8194:-1 -...>o..., r32x8194:+1 -...>b...|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4097)|#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4098)
+r_far_lo|ffts_real_nd.c|wide||||r32x3070:-1 o...>-..., r32x3070:+1 b...>-...|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2048)|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 1536)
+r_far_hi|ffts_real_nd.c|wide||||r32x4094:-1 -...>o..., r32x4094:+1 -...>b...|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2048)|#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2049)
+r_step_lo|ffts_real_nd.c|wide||||r32x4606:-1 o...>-..., r32x4606:+1 b...>-...|#define FFTS_REAL_ND_FOUR_STEP 512|#define FFTS_REAL_ND_FOUR_STEP 256
+r_step_hi|ffts_real_nd.c|wide||||r32x5118:-1 -...>o..., r32x5118:+1 -...>b...|#define FFTS_REAL_ND_FOUR_STEP 512|#define FFTS_REAL_ND_FOUR_STEP 1024
+r_order|ffts_real_nd.c|rows|$NF_RL|inplace up|B|-|            for (i = h; i-- > 0; ) {|            for (i = 0; i < h; i++) {
+r_copy|ffts_real_nd.c|rows|$NF_RL|inplace up|B|-|                memcpy(rows + (i * m), p->buf, m * sizeof(uint64_t));|                memcpy(rows + (i * m), p->buf, (m - 1) * sizeof(uint64_t));
+r_by_lo|ffts_real_nd.c|rows||||r32x1020:-1 obbb>ooob|#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 512)|#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 511)
+r_by_hi|ffts_real_nd.c|rows||||r32x1022:-1 ooob>obbb|#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 512)|#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 513)
+r_before|ffts_real_nd.c|rows|$NF_RL|down|B|$NF_RL ooob>oooo|$NF_RROW|        if (m >= FFTS_REAL_ND_FOUR_ROW_BY_ROW) {
+r_place|ffts_real_nd.c|rows||||$NF_RL ooob>obob|$NF_RROW|        if (m >= FFTS_REAL_ND_FOUR_ROW_BY_ROW && (uintptr_t) out > (uintptr_t) in) {"
 # defects of the sizes 2^a * 3^b * 5^c, one line of src/ffts_mixed.c each (S8.mixed, every tier), <name>|<the sizes N of
 # the kind mixed whose runs differ from the model, a condition as lib.sh mixed_where takes it, * if the run says
 # nothing>|<ok or over: the numeric error bound of these runs, *>|<the 1-D sizes N of e2e/nd_bufs.c that are flagged, a
@@ -1398,6 +1522,8 @@ last|A < 2 && T > 1|over|*|*|            step(a, (kind & 1) ? out : b, w, L, n /
 #   overwrite  the same written behind the output, for 32 points
 #   fpcr       the FPCR changed
 #   abi        x28 changed; what follows is undefined, so only the first flagged line counts
+#   fpcr4, abi4  the FPCR changed in the kernels for four columns, and v8 in the function that calls them, which itself does
+#              not save it. Only the 2-D transforms call them; their other defects are in NF_PLANTS
 #   tables     a table in the plan
 SM_PLANTS='sign4|32|over|32;dft;D|all|    x[1] = ffts_small_subi(b, d);|    x[1] = ffts_small_addi(b, d);
 sign8|32 64|over|32 64;dft;D|all|    x[3] = ffts_small_mls(b2, u, h);|    x[3] = ffts_small_mla(b2, u, h);
@@ -1419,8 +1545,10 @@ early64|-|ok|64;inplace up down;B|-|            x[k] = ffts_small_load(in + 16 *
 align|-|ok|32 64;apart inplace up down;B|-|    V4SF2 t = V4SF2_LD(p);|    V4SF2 t = V4SF2_LD((const float*) ((uintptr_t) p & ~(uintptr_t) 15));
 overread|-|ok|;;;exit 139 after 32 -1 i3<|*|    ffts_small_butterfly8(x);|    ffts_small_butterfly8(x); (void) *(const volatile float*) (in + 64);
 overwrite|*|*|32:-1;apart inplace;G;exit 139 after 32 -1 i3<|*|        ffts_small_store(out + 8 * k, x[k], inv);|        { ffts_small_store(out + 8 * k, x[k], inv); if (k == 7) out[64] = 1.0f; }
-fpcr|*|*|32 64;abi words;A C|*|    const V4SF h = vdupq_n_f32(0.707106781186547524f);|    const V4SF h = vdupq_n_f32(0.707106781186547524f); __asm__ __volatile__ ("msr fpcr, %0" : : "r" ((uint64_t) 1 << 24));
+fpcr|*|*|32 64;abi abi2d words;A C|*|    const V4SF h = vdupq_n_f32(0.707106781186547524f);|    const V4SF h = vdupq_n_f32(0.707106781186547524f); __asm__ __volatile__ ("msr fpcr, %0" : : "r" ((uint64_t) 1 << 24));
 abi|*|*|first 64 -1 abi chk=A|*|            float *b = buf + 32 * g + 8 * k;|            float *b = buf + 32 * g + 8 * k; __asm__ __volatile__ ("mov x28, #0");
+fpcr4|-|ok|32 64;abi2d;A|-|        const float *w = ws + 8 * (R - 1) * (n / 4) + n % 4;|        const float *w = ws + 8 * (R - 1) * (n / 4) + n % 4; __asm__ __volatile__ ("msr fpcr, %0" : : "r" ((uint64_t) 1 << 24));
+abi4|-|ok|32 64;abi2d;A|-|    const size_t rest = w % 4;|    const size_t rest = w % 4; __asm__ __volatile__ ("fmov d8, xzr");
 tables|-|ok|64;plan;F|-|        p->ee_ws = (void*) ffts_small_ws64;|        p->ee_ws = (void*) ffts_small_ws64; p->is = (ptrdiff_t*) calloc(1, sizeof(*p->is));'
 # two of them in e2e/symmetry.c at the small sizes (S8.small_symmetry), <name>|<the identities of SYM_SMALL that it
 # breaks>|<one that must be above the bound rms <= 1>. Only the bound sees the second one
@@ -2363,10 +2491,10 @@ if on S8 && built lut; then
     done <<< "$RB_PLANTS"
 fi
 # 2-D transforms and those of the sizes 2^a * 3^b * 5^c for every relation of their buffers (e2e/nd_bufs.c): the same
-# builds, and with its argument 1d, for these sizes only, the builds of the other targets; the controls (NB_PLANTS and
-# MX_PLANTS)
+# builds, and with its argument 1d, for these sizes only, the builds of the other targets; the controls (NB_PLANTS,
+# NF_PLANTS and MX_PLANTS)
 NDB=$HERE/e2e/nd_bufs.c
-NDB_WRAP="-Wl,--wrap=aligned_alloc,--wrap=memalign,--wrap=posix_memalign,--wrap=free"
+NDB_WRAP="-Wl,--wrap=aligned_alloc,--wrap=memalign,--wrap=posix_memalign,--wrap=free,--wrap=ffts_small_columns"
 if on S6 && built gen; then hl nd_gen "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/b/gen/libffts.a" -lm -static "$NDB_WRAP" || true; fi
 if on R; then
     for b in ra32 ra32g; do if built $b; then hl32 nd_$b "$WORK/b/$b/libffts.a" "$NDB" "$NDB_WRAP" || true; fi; done
@@ -2382,7 +2510,7 @@ if on S7 && [ "$FULL" = 1 ] && built ndk37; then
         "$WORK/b/ndk37/libffts.a" -lm "$NDB_WRAP" || true
 fi
 if on S8 && built lut; then
-    ndprep() {   # ndprep <name> <source> <line> <replacement>: a defect of NB_PLANTS
+    ndprep() {   # ndprep <name> <source> <line> <replacement>: a defect of NB_PLANTS or, with the name f_<name>, of NF_PLANTS
         plant_ar "$WORK/s8/nd_$1" lut "$KSRC/$2" "$(static_flags "$WORK/b/lut")" "$3" "$4"
         [ "$(cat "$WORK/s8/nd_$1/prep")" != ok ] ||
             hl "nd_$1" "${CC64[@]}" -I"$WORK/src/b/include" "$NDB" "$WORK/s8/nd_$1/libffts.a" -lm -static "$NDB_WRAP" || true
@@ -2395,6 +2523,8 @@ if on S8 && built lut; then
         fi
     }
     while IFS='|' read -r p s _ _ _ f1 t1; do ndprep "$p" "$s" "$f1" "$t1" & done <<< "$NB_PLANTS"
+    wait
+    while IFS='|' read -r p s _ _ _ _ _ f1 t1; do ndprep "f_$p" "$s" "$f1" "$t1" & done <<< "$NF_PLANTS"
     wait
     while IFS='|' read -r p _ _ _ _ f1 t1; do mxprep "$p" "${f1//!!/||}" "${t1//!!/||}" & done <<< "$MX_PLANTS"
     wait
@@ -2588,7 +2718,10 @@ fi
             echo "ev_$p|$a|h/ev_$p||r1d_even"; echo "X|bufs_ev_$p|$a|h/bufs_ev_$p|even"
         done <<< "$EV_PLANTS"
     fi
-    if on S8; then while IFS='|' read -r p _; do echo "X|nd_$p|q64|h/nd_$p|"; done <<< "$NB_PLANTS"; fi
+    if on S8; then
+        while IFS='|' read -r p _; do echo "X|nd_$p|q64|h/nd_$p|other wide"; done <<< "$NB_PLANTS"
+        while IFS='|' read -r p _ a _; do echo "X|nd_f_$p|q64|h/nd_f_$p|$a"; done <<< "$NF_PLANTS"
+    fi
     if on R; then
         for b in ra32 ra32g; do echo "X|plans_$b|q32|h/plans_$b|"; echo "X|tr_$b|q32|h/tr_$b|-f 0 tr"; done
         for b in ra32 ra32g; do echo "X|c2d_$b|q32|h/c2d_$b|"; done
@@ -3548,11 +3681,12 @@ if on S6; then
     { [ "${n:-0}" -gt 0 ] && cmp -s <(grep -v -e ' table ' -e '^END ' "${f}_lut.txt") <(grep -v '^END ' "${f}_model.txt"); } || st=1
     verdict S6.kern.small_model "${n:--}" "$st" "e2e/small.c on the library under test and on its C model (scaffold/small_model.c): the same lines but for those of the tables, which the model does not have, among them the words of the results for eight patterns of inputs, zeros of both signs, single impulses, subnormal and huge numbers, NaNs and infinities among them, each under FPCR = 0, FZ|DN and RMode = RM; patterns that differ: $(small_words "${f}_model.txt" "${f}_lut.txt")"
     # a plan for 32 or 64 points is one block of memory (e2e/alloc_fail.c counts the allocations that can fail); in the
-    # generic C build it has more
-    n=$(grep -cE '^1d (32|64)x0x0 -?1 (once|on) failures=1 chk=-$' "$WORK/res/x/alloc_lut.txt" 2> /dev/null || true)
+    # generic C build it has more. A 2-D plan whose columns are done four at a time needs no memory of its own for that: five
+    # blocks and those of its two 1-D plans, one each if they have 32 and 64 points, and four of real 1-D N = 64
+    n=$(grep -cE '^(1d (32|64)x0x0 -?1 (once|on) failures=1|2d (32x64|64x32)x0 -?1 (once|on) failures=7|2d_real 64x64x0 -?1 (once|on) failures=10) chk=-$' "$WORK/res/x/alloc_lut.txt" 2> /dev/null || true)
     a=$(grep -cE '^1d (32|64)x0x0 -?1 (once|on) failures=([2-9]|[1-9][0-9]+) chk=-$' "$WORK/res/x/alloc_gen.txt" 2> /dev/null || true)
-    check S6.kern.small_alloc "$n" "e2e/alloc_fail.c: the constructor makes one allocation for complex 1-D N = 32 and 64 in $n of 8 lines of the library under test, more in $a of 8 of the generic C build" \
-        [ "$n $a" = "8 8" ]
+    check S6.kern.small_alloc "$n" "e2e/alloc_fail.c: the constructor makes one allocation for complex 1-D N = 32 and 64, seven for complex 2-D 32 x 64 and 64 x 32 and ten for real 2-D 64 x 64 in $n of 20 lines of the library under test, more than one for these 1-D sizes in $a of 8 of the generic C build" \
+        [ "$n $a" = "20 8" ]
     if [ "$FULL" = 1 ]; then
         # the install smoke test of the library under test (the default configure, NEON)
         st=0; r=$(bash "$HERE/e2e/install_smoke.sh" "$WORK/b/lut" "$WORK/stage" aarch64-linux-gnu-gcc \
@@ -3565,7 +3699,10 @@ if on S6; then
     st=0; r=$(bufs_eval lut) || st=1
     verdict S6.kern.bufs "${r%% *}" "$st" "real 1-D transforms of the library under test for every relation of their buffers, e2e/real_bufs.c: the powers of two N = 4...2048 and 44 other even sizes up to 2046, both signs, against a DFT, apart at four offsets next to inaccessible pages, in place, the output 1...N + 2 floats after or before the input: the same words, the input kept, the zero imaginary parts: cases without a flag: ${r#* }"
     st=0; r=$(nd_eval lut) || st=1
-    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex and real 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: 14 complex and 21 real shapes on both sides of the limits of the batches of columns, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, the input kept, nothing written behind a block of the library; the same for 33 complex 1-D sizes 2^a 3^b 5^c: cases without a flag: ${r#* }"
+    verdict S6.kern.nd_bufs "${r%% *}" "$st" "complex and real 2-D transforms of the library under test for every relation of their buffers, e2e/nd_bufs.c: 30 complex and 40 real shapes on both sides of the limits of the batches of columns and of the columns of 32 and 64 values four at a time, both signs: the words of the 1-D transforms of every row and column, for buffers apart at offsets of 0, 4 and 8 bytes next to inaccessible pages, in place, touching and overlapping in part, with 32 and 64 rows also for zeros of both signs, infinities and NaNs, the input kept, nothing written behind a block of the library; the same for 33 complex 1-D sizes 2^a 3^b 5^c: cases without a flag: ${r#* }"
+    r=$(nd_ways "$WORK/res/x/nd_lut.txt"); n=$(grep -c ' way=[ob]' "$WORK/res/x/nd_lut.txt" 2> /dev/null || true)
+    check S6.kern.nd_ways "${n:--}" "the same run: the shapes, with their signs, whose columns src/ffts_small.c does four at a time, as its calls show, with the buffers apart, in place, the output after the input and before it, o: in the output, b: from another place: $r; pinned (NF_WAYS): $([ "$r" = "$NF_WAYS" ] && echo 'the same' || echo "$NF_WAYS")" \
+        [ "$r" = "$NF_WAYS" ]
     st=0; r=$(nd_eval gen) || st=1
     verdict S6.mixed_bufs "${r%% *}" "$st" "the 1-D part of e2e/nd_bufs.c, the sizes 2^a 3^b 5^c, on the generic C build: cases without a flag: ${r#* }"
     st=0; r=$(bufs_eval gen) || st=1
@@ -3737,7 +3874,8 @@ if on S7; then
         st=0; r=$(bufs_eval ndk37) || st=1
         verdict S7.bufs "${r%% *}" "$st" "e2e/real_bufs.c, static against bionic, on the default build at API 37: cases without a flag, as S6.kern.bufs: ${r#* }"
         st=0; r=$(nd_eval ndk37) || st=1
-        verdict S7.nd_bufs "${r%% *}" "$st" "e2e/nd_bufs.c, static against bionic, on the default build at API 37: cases without a flag, as S6.kern.nd_bufs: ${r#* }"
+        d=$(nd_ways "$WORK/res/x/nd_ndk37.txt"); [ "$d" = "$NF_WAYS" ] || st=1
+        verdict S7.nd_bufs "${r%% *}" "$st" "e2e/nd_bufs.c, static against bionic, on the default build at API 37: cases without a flag, as S6.kern.nd_bufs: ${r#* }; the shapes of S6.kern.nd_ways: $([ "$d" = "$NF_WAYS" ] && echo 'the same' || echo "$d")"
     fi
     # --- 32-bit ARM Android, armeabi-v7a (V7B): the static NEON code of src/neon32_static.S by default
     echo "== S7 Android: NDK r30 builds of the work tree for 32-bit ARM (armeabi-v7a): $V7B"
@@ -4535,6 +4673,20 @@ if on S8; then
         d="$d; $p: preparation $pst, $r"
     done <<< "$NB_PLANTS"
     verdict S8.nd_bufs "$n" "$st" "e2e/nd_bufs.c on the library under test with one line of src/ffts_nd.c, src/ffts_real_nd.c or src/ffts_transpose.c changed each (NB_PLANTS): flagged at exactly the pinned shapes, cases and flags: $n of $(grep -c . <<< "$NB_PLANTS")${d}"
+    # the columns of 32 and 64 values four at a time (NF_PLANTS): the same, and the shapes that go another way than in the
+    # library under test
+    st=0; n=0; d=""
+    while IFS='|' read -r p s _ ws k fl wy _; do
+        f=$WORK/res/x/nd_f_$p.txt; ok=1
+        pst=$(cat "$WORK/s8/nd_f_$p/prep" 2> /dev/null || echo missing)
+        r=$(nd_flags "$f" || true); e=$(cat "${f%.txt}.rc" 2> /dev/null || echo missing)
+        if [ "$e" = 0 ]; then ab_done "$f" nd_bufs > /dev/null || ok=0
+        else r="$r!exit $e after $(tail -n 1 "$f" 2> /dev/null | sed 's/ chk=.*//')"; fi
+        a="*"; [ "$wy" = "*" ] || a=$(nd_ways "$f" "$WORK/res/x/nd_lut.txt")
+        if [ $ok = 1 ] && [ "$pst" = ok ] && [ "$r" = "$ws|$k|$fl" ] && [ "$a" = "$wy" ]; then n=$((n + 1)); else st=1; fi
+        d="$d; $p: preparation $pst, $r, other ways $a"
+    done <<< "$NF_PLANTS"
+    verdict S8.nd_four "$n" "$st" "e2e/nd_bufs.c, the parts with 32 and 64 rows that a defect concerns, on the library under test with one line of src/ffts_small.c, src/ffts_nd.c or src/ffts_real_nd.c changed each (NF_PLANTS): the shapes, cases and flags and the shapes that go another way, as pinned: $n of $(grep -c . <<< "$NF_PLANTS")${d}"
     # the sizes 2^a * 3^b * 5^c (MX_PLANTS): the runs that differ from the model, the error bound, the cases of the buffers
     st=0; n=0; d=""
     while IFS='|' read -r p ws bd wn nd _; do
@@ -5574,8 +5726,8 @@ if on RT; then
             [ "$m" -ge $((FUSED_PASS + 2 * (6 + 12 + 6 + 6 + 12))) ] && [ "$m" -le $((FUSED_PASS + 2 * FUSED_FIRST)) ] || m="$FUSED_PASS+"
             # and but for the two loops over the halves of 64 points in src/ffts_small.c, which GCC 14 may keep or unroll
             k=$(sed -nE 's/.*(^| )ffts_small\.c\.o:([0-9]+).*/\2/p' <<< "$a"); k=${k:-0}
-            for f in $FUSED_SMALL_64; do [ "$k" != $((2 * (20 + f))) ] || break; done
-            [ "$k" = $((2 * (20 + f))) ] || k=$FUSED_SMALL
+            for f in $FUSED_SMALL_64; do [ "$k" != $((2 * (20 + f) + FUSED_FOUR)) ] || break; done
+            [ "$k" = $((2 * (20 + f) + FUSED_FOUR)) ] || k=$FUSED_SMALL
             w="ffts_mixed.c.o:$m ffts_real.c.o:$FUSED_REAL ffts_small.c.o:$k neon64_static_x.S.o:$FUSED_OPS"
         fi
         st=0; { [ "$no" -gt 0 ] && [ "$a" = "$w" ]; } || st=1

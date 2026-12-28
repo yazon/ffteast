@@ -19,4 +19,14 @@
 int
 ffts_small_init(ffts_plan_t *p, int sign);
 
+/* 1 if ffts_small_columns can do the transform p, one that ffts_small_init has completed, else 0 */
+int
+ffts_small_has_columns(const ffts_plan_t *p);
+
+/* Every column of a matrix through the transform p, with the results of p->transform: p->N rows of w complex values, any w,
+ * from in to out, which are the same matrix or have no byte in common. Four columns at a time, the last one to three
+ * through a buffer on the stack. Nothing outside the two matrices is read or written. */
+void
+ffts_small_columns(const ffts_plan_t *p, const void *in, void *out, size_t w);
+
 #endif /* FFTS_SMALL_H */

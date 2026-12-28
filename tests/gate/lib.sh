@@ -547,6 +547,30 @@ nd_flags() {
                for (i = 1; i <= n; i++) sh = add(sh, s[i] (sg[s[i]] == "-1 +1" ? "" : ":" sg[s[i]]))
                printf "%s|%s|%s\n", sh, cs, fl }' "$1" 2> /dev/null
 }
+# nd_ways <output> [<reference>]: "<shapes> <way>" for each way in which src/ffts_small.c did the columns, the shapes
+# written as in nd_flags, comma-separated (the lines way= of e2e/nd_bufs.c, without those that begin with "-"). With the
+# output of another library, which can have more shapes, "<shapes> <way there>><way>" for each way that is not the one
+# there; "-" for none, "incomplete" without lines or if the reference lacks one
+nd_ways() {
+    awk -v two=$(($# - 1)) '
+         $3 !~ /^way=/ { next }
+         { c = substr($3, 5); k = $1 " " $2 }
+         two && NR == FNR { r[k] = c; next }
+         { n++ }
+         two { if (!(k in r)) miss = 1; if (r[k] == c) next; c = r[k] ">" c }
+         !two && c ~ /^-/ { next }
+         { if (!(c in l)) o[++q] = c
+           if (!((c, $1) in sg)) l[c] = l[c] " " $1
+           sg[c, $1] = sg[c, $1] (sg[c, $1] == "" ? "" : " ") $2 }
+         END { if (!n || miss) { print "incomplete"; exit }
+               for (i = 1; i <= q; i++) {
+                   if (i > 1) w = w ", "
+                   z = split(l[o[i]], s, " ")
+                   for (j = 1; j <= z; j++) w = w s[j] (sg[o[i], s[j]] == "-1 +1" ? "" : ":" sg[o[i], s[j]]) " "
+                   w = w o[i]
+               }
+               print q ? w : "-" }' "${@:2}" "$1" 2> /dev/null || echo incomplete
+}
 # small_eval <build...>: the transforms of 32 and 64 points, e2e/small.c. small_flags <output without its suffix .txt>:
 # "<sizes>;<cases>;<flags>" of its flagged lines, as nd_flags (the cases plan, table, abi, dft, words, apart, inplace, up
 # and down), and behind them, if the program did not exit with 0, ";exit <status> after <its last line>".

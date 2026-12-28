@@ -39,7 +39,10 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "ffts_real_nd.h"
 #include "ffts_real.h"
 #include "ffts_internal.h"
+#include "ffts_small.h"
 #include "ffts_transpose.h"
+
+#include <string.h>
 
 static void
 ffts_free_nd_real(ffts_plan_t *p)
@@ -158,7 +161,7 @@ ffts_execute_nd_real_inv(ffts_plan_t *p, const void *in, void *out)
 #if defined(HAVE_NEON) && defined(__aarch64__)
 /* The forward transform with the columns in batches, as in ffts_execute_2d_columns of src/ffts_nd.c. The 1-D transforms
  * are the same and get the same inputs, so the results are the same bits. h rows of w real values have m = w/2 + 1
- * complex columns. The real output of the inverse transform has no room for its columns, so it is not done this way. */
+ * complex columns. The real output of the inverse transform has no room for its columns, so it is not done in batches. */
 #define FFTS_REAL_ND_COLUMNS
 
 /* the smallest h * m that is done this way */
@@ -204,6 +207,98 @@ ffts_execute_2d_real_columns(ffts_plan_t *p, const void *in, void *out)
     }
 
     ffts_nd_columns(p->plans[1], dout, m, h, FFTS_REAL_ND_BATCH, p->buf);
+}
+
+/* The transforms with columns of 32 or 64 values, which src/ffts_small.c does four at a time without a transpose, as in
+ * ffts_execute_2d_four of src/ffts_nd.c, with the same bits as in the functions above. The largest number m of columns: */
+#ifndef FFTS_REAL_ND_FOUR_MAX
+#define FFTS_REAL_ND_FOUR_MAX ((size_t) 4097)
+#endif
+
+/* but from FFTS_REAL_ND_FOUR_FAR on no multiple of FFTS_REAL_ND_FOUR_STEP. The rows then lie so far apart, by a multiple of
+ * a large power of two, that a column has few sets of the caches. */
+#ifndef FFTS_REAL_ND_FOUR_FAR
+#define FFTS_REAL_ND_FOUR_FAR ((size_t) 2048)
+#endif
+#ifndef FFTS_REAL_ND_FOUR_STEP
+#define FFTS_REAL_ND_FOUR_STEP 512
+#endif
+
+static int
+ffts_real_nd_use_four(size_t m)
+{
+    return m <= FFTS_REAL_ND_FOUR_MAX && (m < FFTS_REAL_ND_FOUR_FAR || m % FFTS_REAL_ND_FOUR_STEP);
+}
+
+/* The smallest number of columns for which overlapping buffers are transformed row by row, for the reason that
+ * src/ffts_nd.c gives */
+#ifndef FFTS_REAL_ND_FOUR_ROW_BY_ROW
+#define FFTS_REAL_ND_FOUR_ROW_BY_ROW ((size_t) 512)
+#endif
+
+/* The rows go to the output, and then the columns are done there. If the output has a byte in common with the input, which
+ * must be read first, the rows go to the buffer of the plan, all of them, and the columns from there to the output, but for
+ * long rows and an output that does not begin before the input. These go one by one, the last one first, through the first
+ * row of that buffer. The rows of the output are longer than those of the input, so each one then begins at or behind the
+ * end of the input rows that are still to be read. If the output begins before the input, no order has this property for
+ * every distance. */
+static void
+ffts_execute_2d_real_four(ffts_plan_t *p, const void *in, void *out)
+{
+    const size_t w = p->Ms[0];
+    const size_t h = p->Ns[0];
+    const size_t m = p->Ns[1];
+
+    const size_t in_bytes  = h * w * sizeof(float);
+    const size_t out_bytes = h * m * sizeof(uint64_t);
+
+    const float *din = (const float*) in;
+    uint64_t *rows = (uint64_t*) out;
+
+    ffts_plan_t *plan = p->plans[0];
+    size_t i;
+
+    if ((uintptr_t) in + in_bytes > (uintptr_t) out && (uintptr_t) out + out_bytes > (uintptr_t) in) {
+        if (m >= FFTS_REAL_ND_FOUR_ROW_BY_ROW && (uintptr_t) out >= (uintptr_t) in) {
+            for (i = h; i-- > 0; ) {
+                plan->transform(plan, din + (i * w), p->buf);
+                memcpy(rows + (i * m), p->buf, m * sizeof(uint64_t));
+            }
+
+            ffts_small_columns(p->plans[1], out, out, m);
+            return;
+        }
+
+        rows = p->buf;
+    }
+
+    for (i = 0; i < h; i++) {
+        plan->transform(plan, din + (i * w), rows + (i * m));
+    }
+
+    ffts_small_columns(p->plans[1], rows, out, m);
+}
+
+/* The columns come first and go to the buffer of the plan. So the input is only read, and all of it before the first row
+ * is written, whatever the two have in common. */
+static void
+ffts_execute_2d_real_four_inv(ffts_plan_t *p, const void *in, void *out)
+{
+    const size_t w = p->Ns[1];
+    const size_t h = p->Ns[0];
+    const size_t m = p->Ms[0];
+
+    const uint64_t *rows = p->buf;
+    float *dout = (float*) out;
+
+    ffts_plan_t *plan = p->plans[1];
+    size_t i;
+
+    ffts_small_columns(p->plans[0], in, p->buf, m);
+
+    for (i = 0; i < h; i++) {
+        plan->transform(plan, rows + (i * m), dout + (i * w));
+    }
 }
 #endif
 
@@ -321,6 +416,11 @@ ffts_init_nd_real(int rank, size_t *Ns, int sign)
     if (sign < 0 && Ns[0] <= FFTS_REAL_ND_COLUMNS_RATIO * (Ns[1] / 2 + 1) &&
         ffts_nd_use_columns(Ns[1] / 2 + 1, Ns[0], FFTS_REAL_ND_BATCH, FFTS_REAL_ND_COLUMNS_MIN)) {
         p->transform = &ffts_execute_2d_real_columns;
+    }
+
+    /* the plan of the columns is the second one in the forward transform and the first one in the inverse */
+    if (ffts_real_nd_use_four(Ns[1] / 2 + 1) && ffts_small_has_columns(p->plans[sign < 0])) {
+        p->transform = (sign < 0) ? &ffts_execute_2d_real_four : &ffts_execute_2d_real_four_inv;
     }
 #endif
 
