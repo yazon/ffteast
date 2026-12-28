@@ -19,9 +19,9 @@ ffts_mixed_supports(size_t N);
 ffts_plan_t*
 ffts_mixed_init(size_t N, int sign);
 
-/* the length of the transforms inside Bluestein's algorithm that have to hold n values, n odd and not 1: the next power of
- * two or, in the AArch64 NEON build, a shorter one that ffts_mixed_init makes a plan for */
+/* the length of the transforms inside Bluestein's algorithm for N > 2 values: the next power of two from 2*N-1 on or, in the
+ * AArch64 NEON build, the shortest one from 2*N-2 on of the powers of two and some lengths of ffts_mixed_init */
 size_t
-ffts_mixed_chirp_size(size_t n);
+ffts_mixed_chirp_size(size_t N);
 
 #endif /* FFTS_MIXED_H */

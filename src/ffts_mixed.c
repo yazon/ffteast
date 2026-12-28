@@ -862,10 +862,13 @@ static const struct {
 #endif
 
 size_t
-ffts_mixed_chirp_size(size_t n)
+ffts_mixed_chirp_size(size_t N)
 {
-    const size_t P = ffts_next_power_of_2(n);
 #if FFTS_MIXED_CHIRP
+    /* The convolution takes the chirp at the distances -(N - 1) ... N - 1, which are 2*N-1 values. With M = 2*N-2 the first
+     * and the last one fall on the same place. The chirp is even, so they are equal, and nothing is lost. */
+    const size_t n = 2 * N - 2;
+    const size_t P = ffts_next_power_of_2(n - 1);
     size_t i;
 
     /* the shortest one comes first; for P < 16 all are 0 */
@@ -875,9 +878,12 @@ ffts_mixed_chirp_size(size_t n)
         if (M >= n && M >= ffts_mixed_chirp_sizes[i].min)
             return M;
     }
-#endif
 
     return P;
+#else
+    /* one value more, as ever, so that the results stay the same */
+    return ffts_next_power_of_2(2 * N - 1);
+#endif
 }
 
 /* the factors of the inputs 1 ... R - 1 of a pass, for the outputs i, i + step, i + 2*step, i + 3*step */

@@ -89,6 +89,12 @@ ffts_chirp_z_init(size_t N, int sign)
 
     FFTS_ASSUME(N > 2);
 
+    /* the same limit for every length of the transforms inside */
+    if (N > FFTS_MAX_N / 2) {
+        LOG("FFT size is too large");
+        return NULL;
+    }
+
     p = (ffts_plan_t*) calloc(1, sizeof(*p) + sizeof(*p->plans));
     if (!p)
         return NULL;
@@ -103,8 +109,8 @@ ffts_chirp_z_init(size_t N, int sign)
     else
         p->transform = ffts_chirp_z_transform_i_32f;
 
-    /* the convolution does not wrap around if M >= 2*N-1 */
-    M = ffts_mixed_chirp_size(2*N-1);
+    /* M >= 2*N-2, so that the convolution does not wrap around */
+    M = ffts_mixed_chirp_size(N);
     p->plans[0] = ffts_init_1d(M, FFTS_FORWARD);
     if (!p->plans[0])
         goto cleanup;
@@ -124,7 +130,8 @@ ffts_chirp_z_init(size_t N, int sign)
     if (ffts_generate_chirp_32f((ffts_cpx_32f*) A, N))
         goto cleanup;
 
-    /* scale with reciprocal of length */
+    /* the chirp in both directions from 0, scaled with the reciprocal of the length. If M = 2*N-2, the value N-1 of both goes
+     * to the same place */
     reciprocal_M = 1.0f / M;
     tmp[0] = A[0] * reciprocal_M;
     tmp[1] = A[1] * reciprocal_M;
@@ -133,7 +140,7 @@ ffts_chirp_z_init(size_t N, int sign)
         tmp[2 * i + 1] = tmp[2 * (M - i) + 1] = A[2 * i + 1] * reciprocal_M;
     }
 
-    /* zero pad */
+    /* zeros between the two ends, if M >= 2*N */
     for (; i <= M - N; ++i)
         tmp[2 * i] = tmp[2 * i + 1] = 0.0f;
 

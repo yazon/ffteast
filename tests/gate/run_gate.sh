@@ -383,8 +383,8 @@
 #       same, by the way that the shapes take. The sizes
 #       2^a * 3^b * 5^c (MX_PLANTS): 33 defects of src/ffts_mixed.c, 19 of them in its path for a < 2, each seen at its
 #       sizes N by the comparison with the model, by the kind bluestein or by e2e/nd_bufs.c, and one of its SSE code. The
-#       lengths inside Bluestein's algorithm (CH_PLANTS): 17 changes of the rule, the zeros and the scale, one of them in the
-#       generic C build and one without an error, each seen by the comparison with the model, by e2e/chirp.c or by both.
+#       lengths inside Bluestein's algorithm (CH_PLANTS): 18 changes of the rule, the zeros, the scale and the largest size,
+#       one of them in the generic C build, each seen by the comparison with the model, by e2e/chirp.c or by both.
 #       The transforms of 32 and 64 points (SM_PLANTS): defects of src/ffts_small.c, each seen by the comparison with the
 #       model, by e2e/small.c or by both, as pinned, and two of them by e2e/symmetry.c
 #   RT release toolchains (release tier only; outside the S0 pins, installed only where the release tier runs):
@@ -1561,34 +1561,37 @@ last|A < 2 && T > 1|over|*|*|            step(a, (kind & 1) ? out : b, w, L, n /
 # src/ffts_mixed.c or src/ffts_chirp_z.c each (S8.chirp, every tier), <name>|<build>|<source>|<how often the line occurs>|
 # <the sizes N of the kind bluestein whose runs change, a condition as lib.sh chirp_where takes it, * if the run says
 # nothing>|<ok or over: the numeric error bound of these runs, *>|<the sizes N of e2e/chirp.c with another length than the
-# table, a condition>|<those with a flag in another case, a condition>|<these cases:flags>|<S if the lengths without a plan are
-# wrong too, else ->|<line>|<replacement>. The runs are compared with those of the model (lut) or of the unchanged build (gen).
-#   short1   M >= 2N - 2: no error, because the chirp is the same forwards and backwards: the values N - 1 and -(N - 1), which
-#            meet at one place, are equal. So only the length and the last bits show it
-#   short    M >= 2N - 4: the ends of the two sequences overlap wherever that length is one of the rule
+# table, a condition>|<those with a flag in another case, a condition>|<these cases:flags>|<the flag of the lines that are not
+# for a size of the table: S other lengths, L the largest size, - none>|<line>|<replacement>. The runs are compared with those of the model (lut) or of the unchanged build (gen).
+#   long     M >= 2N - 1: right, but longer than necessary wherever 2N - 2 is a length of the rule. So only the length and the
+#            last bits show it
+#   short    M >= 2N - 4: the ends of the two sequences overlap wherever that is a length of the rule. (M >= 2N - 3 is the
+#            rule itself, because every M is even)
 #   nine_lo, nine_hi, five_lo, five_hi, three_lo, three_hi   the smallest length of each kind halved and doubled, and
 #   nine, five, three   the kind left out: right too, so only the length and the last bits show it
 #   pad      one zero too few behind the input; pad0: none at all. In both directions of the transform
-#   mid      one zero too few in the middle of the chirp; mid0: none. A block of the C library can hold zeros by chance, so
-#            only e2e/chirp.c, which fills every block, says something
-#   scale    the results divided by the power of two and not by M
+#   mid      one zero too few in the middle of the chirp, where there are any, from M = 2N on; mid0: none. A block of the C
+#            library can hold zeros by chance, so only e2e/chirp.c, which fills every block, says something
+#   scale    the results divided by the power of two of the other builds and not by M
+#   limit    no check of the largest size, so that 2^27 + 1 has a length that ffts_init_1d takes
 #   generic  the lengths of the AArch64 NEON build in the generic C build
-CH_PLANTS='short1|lut|ffts_chirp_z.c|1|2 288 80 1536|ok|2 288 80 1536|-||-|    M = ffts_mixed_chirp_size(2*N-1);|    M = ffts_mixed_chirp_size(2*N-2);
-short|lut|ffts_chirp_z.c|1|4 288 80 1536|over|4 288 80 1536|=42 82 146 770|dft:D|-|    M = ffts_mixed_chirp_size(2*N-1);|    M = ffts_mixed_chirp_size(2*N-4);
-nine_lo|lut|ffts_mixed.c|1|1 144 80 1536|ok|1 144 80 1536|-||S|    {  9,  288 },|    {  9,  144 },
-nine_hi|lut|ffts_mixed.c|1|1 576 80 1536|ok|1 576 80 1536|-||S|    {  9,  288 },|    {  9,  576 },
-nine|lut|ffts_mixed.c|1|1 0 80 1536|ok|1 0 80 1536|-||S|    {  9,  288 },|    {  9, (size_t) -1 },
-five_lo|lut|ffts_mixed.c|1|1 288 40 1536|ok|1 288 40 1536|-||S|    { 10,   80 },|    { 10,   40 },
-five_hi|lut|ffts_mixed.c|1|1 288 160 1536|ok|1 288 160 1536|-||S|    { 10,   80 },|    { 10,  160 },
-five|lut|ffts_mixed.c|1|1 288 0 1536|ok|1 288 0 1536|-||S|    { 10,   80 },|    { 10, (size_t) -1 },
-three_lo|lut|ffts_mixed.c|1|1 288 80 768|ok|1 288 80 768|-||S|    { 12, 1536 }|    { 12,  768 }
-three_hi|lut|ffts_mixed.c|1|1 288 80 3072|ok|1 288 80 3072|-||S|    { 12, 1536 }|    { 12, 3072 }
-three|lut|ffts_mixed.c|1|1 288 80 0|ok|1 288 80 0|-||S|    { 12, 1536 }|    { 12, (size_t) -1 }
+CH_PLANTS='long|lut|ffts_mixed.c|1|1 288 80 1536|ok|1 288 80 1536|-||S|    const size_t n = 2 * N - 2;|    const size_t n = 2 * N - 1;
+short|lut|ffts_mixed.c|1|4 288 80 1536|over|4 288 80 1536|=34 42 66 82 130 146 258 290 322 514 578 642 770 1026 1154 1282|dft:D|S|    const size_t n = 2 * N - 2;|    const size_t n = 2 * N - 4;
+nine_lo|lut|ffts_mixed.c|1|2 144 80 1536|ok|2 144 80 1536|-||S|    {  9,  288 },|    {  9,  144 },
+nine_hi|lut|ffts_mixed.c|1|2 576 80 1536|ok|2 576 80 1536|-||S|    {  9,  288 },|    {  9,  576 },
+nine|lut|ffts_mixed.c|1|2 0 80 1536|ok|2 0 80 1536|-||S|    {  9,  288 },|    {  9, (size_t) -1 },
+five_lo|lut|ffts_mixed.c|1|2 288 40 1536|ok|2 288 40 1536|-||S|    { 10,   80 },|    { 10,   40 },
+five_hi|lut|ffts_mixed.c|1|2 288 160 1536|ok|2 288 160 1536|-||S|    { 10,   80 },|    { 10,  160 },
+five|lut|ffts_mixed.c|1|2 288 0 1536|ok|2 288 0 1536|-||S|    { 10,   80 },|    { 10, (size_t) -1 },
+three_lo|lut|ffts_mixed.c|1|2 288 80 768|ok|2 288 80 768|-||S|    { 12, 1536 }|    { 12,  768 }
+three_hi|lut|ffts_mixed.c|1|2 288 80 3072|ok|2 288 80 3072|-||S|    { 12, 1536 }|    { 12, 3072 }
+three|lut|ffts_mixed.c|1|2 288 80 0|ok|2 288 80 0|-||S|    { 12, 1536 }|    { 12, (size_t) -1 }
 pad|lut|ffts_chirp_z.c|2|all|over|-|all|dft again apart inplace overlap:D B|-|    for (; i < M; ++i)|    for (; i < M - 1; ++i)
 pad0|lut|ffts_chirp_z.c|2|all|over|-|all|dft again apart inplace overlap:D B|-|    for (; i < M; ++i)|    for (; i < N; ++i)
-mid|lut|ffts_chirp_z.c|1|*|*|-|all|dft:D|-|    for (; i <= M - N; ++i)|    for (; i < M - N; ++i)
-mid0|lut|ffts_chirp_z.c|1|*|*|-|all|dft:D|-|    for (; i <= M - N; ++i)|    for (; i < N; ++i)
+mid|lut|ffts_chirp_z.c|1|*|*|-|!1 288 80 1536|dft:D|-|    for (; i <= M - N; ++i)|    for (; i < M - N; ++i)
+mid0|lut|ffts_chirp_z.c|1|*|*|-|!1 288 80 1536|dft:D|-|    for (; i <= M - N; ++i)|    for (; i < N; ++i)
 scale|lut|ffts_chirp_z.c|1|1 0 0 0|over|-|1 0 0 0|dft:D|-|    reciprocal_M = 1.0f / M;|    reciprocal_M = 1.0f / ffts_next_power_of_2(2*N-1);
+limit|lut|ffts_chirp_z.c|1|-|ok|-|-||L|    if (N > FFTS_MAX_N / 2) {|    if (0) {
 generic|gen|ffts_mixed.c|1|1 0 0 0|ok|1 0 0 0|-||S|#define FFTS_MIXED_CHIRP 0|#define FFTS_MIXED_CHIRP 1'
 # defects of the transforms of 32 and 64 points, one line of src/ffts_small.c each (S8.small, every tier), <name>|<the
 # sizes N of the kind c1d whose runs differ from the model, - for none, * if the run says nothing>|<ok or over: the numeric

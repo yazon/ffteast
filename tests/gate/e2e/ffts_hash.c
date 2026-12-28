@@ -20,7 +20,7 @@
  *
  * Kinds (one line per run; 7 patterns x 2 signs per shape unless noted):
  *     c1d        complex 1-D, N = 2^5 ... 2^20           c1d_small  complex 1-D, N = 2, 4, 8, 16
- *     bluestein  complex 1-D, 36 sizes 7 ... 10007 that are not of the form 2^a * 3^b * 5^c
+ *     bluestein  complex 1-D, 38 sizes 7 ... 10007 that are not of the form 2^a * 3^b * 5^c
  *     c2d        complex 2-D, 16 shapes; the sizes that are not a power of two are those of Bluestein's algorithm too
  *     c3d        complex 3-D, 4 shapes                    r1d        real 1-D, N = 2^3 ... 2^20
  *     r2d        real 2-D, 6 shapes (faults in b22d839 on x86 and on ARM32: not run there)
@@ -484,11 +484,12 @@ int main(int argc, char **argv)
     int a = 1, s, pat, i, k;
     size_t Ns[3];
     /* primes, and products with a prime factor above 5, odd, even and one multiple of 4. The second row and 129, 1025, 4097
-     * and 10007 are there for the transforms inside the algorithm: on AArch64 they have 9 * 2^k (129, 143, 257, 1025, 4097),
-     * 5 * 2^k (37, 39, 67, 145, 157, 311, 10007) or 3 * 2^k values (641, 767, 1301), and at 17, 41, 161, 331 and 769 a power of
-     * two, which a length one step too short or a limit in another place would change (e2e/chirp.c) */
+     * and 10007 are there for the transforms inside the algorithm: on AArch64 they have 9 * 2^k (143, 145, 259, 1031),
+     * 5 * 2^k (37, 39, 41, 67, 157, 161, 311, 641, 10007) or 3 * 2^k values (767, 769, 1301), and at 17, 129, 257, 1025 and 4097
+     * half the power of two of the other builds. 41, 145, 161, 641 and 769 are the last sizes for their length, 42 and 770 are
+     * behind such a one, and 21 and 331 would take another length if a limit were lower (e2e/chirp.c) */
     static const size_t bs[] = { 7, 11, 13, 14, 21, 22, 28, 31, 42, 98, 127, 129, 245, 490, 770, 1023, 1025, 3762, 4097, 10007,
-                                 17, 37, 39, 41, 67, 143, 145, 157, 161, 257, 311, 331, 641, 767, 769, 1301 };
+                                 17, 37, 39, 41, 67, 143, 145, 157, 161, 257, 259, 311, 331, 641, 767, 769, 1031, 1301 };
     static const size_t d2[][2] = { {8,8}, {8,32}, {32,8}, {16,64}, {64,16}, {64,64}, {128,32}, {32,256}, {256,256},
                                     {512,64}, {16,1024}, {56,16}, {16,56}, {88,56}, {136,16}, {8,152} };
     /* one factor 3 or 5 after 4, 8, 16, 32 points and more; 5 then 3; a factor more than once; both sides of 2048 points,

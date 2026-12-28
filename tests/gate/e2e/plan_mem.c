@@ -48,7 +48,7 @@ static void one(const char *name, size_t a, size_t b, int sign, int want, ffts_p
 
 int main(void)
 {
-    static const size_t passes[] = { 1920, 2160, 3000, 26244, 2025, 2187, 2250, 3125, 4374, 5625, 6561, 6750, 641, 1025, 1153 };
+    static const size_t passes[] = { 1920, 2160, 3000, 26244, 2025, 2187, 2250, 3125, 4374, 5625, 6561, 6750, 767, 1031, 1201 };
     size_t a, b;
     int s;
 

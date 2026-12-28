@@ -522,14 +522,15 @@ mixed_where() {
     done
     echo "${o# }"
 }
-# chirp_len <n> <c9> <c5> <c3>: the length M that Bluestein's algorithm takes for a sequence of n values in the AArch64 NEON
-# build, if 9 * 2^k may be taken from c9 on, 5 * 2^k from c5 on and 3 * 2^k from c3 on, each 0 for never: the shortest one,
-# or the power of two above n. CHIRP_RULE are the limits of the library; with 0 0 0 it is that of every other build.
-# Written apart from src/ffts_mixed.c, like the table in e2e/chirp.c
-CHIRP_RULE="288 80 1536"
+# chirp_len <N> <d> <c9> <c5> <c3>: the length M of the transforms inside Bluestein's algorithm for N values, if it must be
+# 2N - d or more and may be 2^k, 9 * 2^k from c9 on, 5 * 2^k from c5 on and 3 * 2^k from c3 on, each 0 for never: the
+# shortest one. CHIRP_RULE is the rule of the AArch64 NEON build; that of every other build is 1 0 0 0. Written apart from
+# src/ffts_mixed.c, like the table in e2e/chirp.c
+CHIRP_RULE="2 288 80 1536"
 chirp_len() {
-    local n=$1 b=1 q M
-    while ((b <= n)); do b=$((b * 2)); done
+    local n=$((2 * $1 - $2)) b=1 q M
+    shift
+    while ((b < n)); do b=$((b * 2)); done
     set -- 9 "$2" 5 "$3" 3 "$4"
     while [ $# -gt 0 ]; do
         q=$1; M=$1
@@ -540,14 +541,15 @@ chirp_len() {
     echo "$b"
 }
 # chirp_where <condition>: those of the sizes N of Bluestein's algorithm on its input for which the condition holds, as
-# sizes_where: "-" none, "all", "=<list>", or "<d> <c9> <c5> <c3>": the length for 2N - d values with these limits is another
-# one than that of the library for 2N - 1
+# sizes_where: "-" none, "all", "=<list>", "<d> <c9> <c5> <c3>": the length by this rule is another one than by CHIRP_RULE,
+# or the same with a "!" before it: it is the same one
 chirp_where() {
-    local N o=""
+    local N o="" same=0
     case $1 in -) cat > /dev/null; return ;; =*) cat > /dev/null; echo "${1#=}"; return ;; esac
+    [ "${1#!}" = "$1" ] || same=1
     while read -r N; do
         # shellcheck disable=SC2086
-        if [ "$1" = all ] || [ "$(chirp_len $((2 * N - ${1%% *})) ${1#* })" != "$(chirp_len $((2 * N - 1)) $CHIRP_RULE)" ]; then o="$o $N"; fi
+        if [ "$1" = all ] || (($(chirp_len "$N" ${1#!}) == $(chirp_len "$N" $CHIRP_RULE) ? same : !same)); then o="$o $N"; fi
     done
     echo "${o# }"
 }
@@ -558,7 +560,7 @@ chirp_mixed() {
     local -A len=()
     while read -r N; do
         # shellcheck disable=SC2086
-        M=$(chirp_len $((2 * N - 1)) $CHIRP_RULE)
+        M=$(chirp_len "$N" $CHIRP_RULE)
         if ((M & (M - 1))); then len[$N]=$M; s="$s $N"; fi
     done
     w=$(for N in $s; do echo "${len[$N]}"; done | sort -nu | mixed_where "$1")

@@ -583,27 +583,32 @@ are done part by part, changes no result, so no check can pin its value; the siz
 
 ### The lengths inside Bluestein's algorithm
 
-A size N with a prime factor above 5 goes through two transforms of M ≥ 2N − 1 points (`src/ffts_chirp_z.c`). M is the
-next power of two, but in the AArch64 NEON build the shortest of 2^k, 9 · 2^k from 288 on, 5 · 2^k from 80 on and 3 · 2^k
-from 1536 on, whose transforms are those of `src/ffts_mixed.c`. The function `ffts_mixed_chirp_size` there makes the choice,
-and a macro switches it off, `FFTS_MIXED_CHIRP`. So `src/ffts_chirp_z.c` has the same object in plain and kern
-(`AB.objects`): what plain proves about it against ARM32, with powers of two, holds for the library under test, and the
-model says what the other lengths must give.
+A size N with a prime factor above 5 goes through two transforms of M points (`src/ffts_chirp_z.c`). M is the smallest power
+of two of at least 2N − 1, but in the AArch64 NEON build the smallest number of at least 2N − 2 that is 2^k, 9 · 2^k from 288
+on, 5 · 2^k from 80 on or 3 · 2^k from 1536 on. The convolution needs the chirp at the distances −(N − 1) … N − 1. With
+M = 2N − 2 the first and the last one fall on the same place, and because the chirp is even, they are equal. So N = 2^k + 1
+takes 2^(k + 1) points there and twice as many in every other build. The transforms that are no powers of two are those of
+`src/ffts_mixed.c`. The function `ffts_mixed_chirp_size` there makes the choice, and a macro switches it off,
+`FFTS_MIXED_CHIRP`. So `src/ffts_chirp_z.c` has the same object in plain and kern (`AB.objects`): what plain proves about it
+against ARM32, with the longer powers of two, holds for the library under test, and the model says what the other lengths
+must give.
 
-* **The model** has the rule in its own words, a search from 2N − 1 upwards, in `scaffold/mixed_model.c`, next to its
+* **The model** has the rule in its own words, a search from 2N − 2 upwards, in `scaffold/mixed_model.c`, next to its
   transforms of these lengths. Kern equals it in every kind (S5, S6, S7), special values included.
-* **The sizes.** Of the 36 sizes of the kind `bluestein` 15 have such a length on AArch64: five 9 · 2^k, seven 5 · 2^k and
-  three 3 · 2^k points. Five more, 17, 41, 161, 331 and 769, take a power of two and would take another length if a limit were
-  lower or 2N − 1 one less. `c2d` has 136 and 152 as a number of rows and of columns, `r1d_even` 33, 129, 623 and 767 as half a
-  size, `r2d_even` 37 × 66 and 129 × 28, `e2e/alloc_fail.c` four plans.
-  For every other build these are sizes like all others: M is a power of two, and the results are those of the references.
+* **The sizes.** Of the 38 sizes of the kind `bluestein` 21 have another length on AArch64: four 9 · 2^k, nine 5 · 2^k and
+  three 3 · 2^k points, and 17, 129, 257, 1025 and 4097 half the power of two of the other builds. Ten sizes are the last one
+  for their length, these five and 41, 145, 161, 641 and 769. `c2d` has 136 and 152 as a number of rows and of columns,
+  `r1d_even` 33, 129, 623 and 767 as half a size, `r2d_even` 37 × 66 and 129 × 28, `e2e/alloc_fail.c` four plans.
+  For every other build these are sizes like all others, and the results are those of the references.
 * **The program.** `e2e/chirp.c` has a table of N and M that was worked out by hand, with the sizes on both sides of every
-  place up to N = 3073 where M changes, and some larger ones, and looks for M in the plan. Up to N = 1300 it compares the
+  place up to N = 3074 where M changes, and some larger ones, and looks for M in the plan. Up to N = 1300 it compares the
   result with a DFT and runs every relation of the two buffers. The blocks that the library allocates are filled with a
   large number first, so a value that is never set shows at once, and have a zone behind them that must not change. The
   lengths for the largest sizes, whose plans would take gigabytes, are asked of the function itself, and so are those for
-  every odd 2N − 1 up to 20001, which a search for the shortest one must find too. It runs on the library under test and its model (`S6.kern.chirp`) and on the NDK build at API 37 (`S7.chirp`). With the argument `pow2` it asks
-  for powers of two, on the generic C build and the plain library (`S6.chirp`).
+  every N up to 10001, which a search for the smallest one must find too. The largest size is 2^27 in every build, although
+  2^27 + 1 has a length on AArch64 that would do: the constructor must refuse it before it asks for a block. The program runs
+  on the library under test and its model (`S6.kern.chirp`) and on the NDK build at API 37 (`S7.chirp`). With the argument
+  `pow2` it asks for the powers of two of the other builds, on the generic C build and the plain library (`S6.chirp`).
 * **The sanitizers** cannot see the NEON build. So a third build with them has these lengths in the portable C for x86-64
   (`-DFFTS_MIXED_CHIRP=1`): `e2e/plan_mem.c` runs on it (`S6.mem_chirp`), and `e2e/chirp.c` (in `S6.chirp`), which shows that
   the lengths are there.
@@ -611,14 +616,15 @@ model says what the other lengths must give.
   power of two, far below it.
 
 The controls: `S8.chirp` changes one line of `src/ffts_mixed.c` or `src/ffts_chirp_z.c` (`CH_PLANTS` in `run_gate.sh` says
-what each does): M for 2N − 4 values, each of the three limits halved and doubled, each of the three kinds left out, the zeros
-behind the input one too few or missing in both directions, those in the middle of the chirp likewise, the results scaled by
-the power of two, and the lengths of the AArch64 NEON build in the generic C build. Pinned are the sizes at which the kind
+what each does): M ≥ 2N − 1, M ≥ 2N − 4, each of the three limits halved and doubled, each of the three kinds left out, the
+zeros behind the input one too few or missing in both directions, those in the middle of the chirp likewise, the results
+scaled by the power of two of the other builds, no check of the largest size, and the lengths of the AArch64 NEON build in the
+generic C build. Pinned are the sizes at which the kind
 `bluestein` differs from the model, whether the error bound sees it, and the sizes, cases and flags of `e2e/chirp.c`, as
-conditions that `lib.sh` (`chirp_where`) evaluates with the rule written once more. A wrong limit gives right results, so
-only the length in the plan and the last bits show it. M for 2N − 2 values is no error either: only the values N − 1 and
-−(N − 1) of the chirp then meet at one place, and they are equal. It stays pinned with the others, because it is another
-length than that of the rule.
+conditions that `lib.sh` (`chirp_where`) evaluates with the rule written once more. A wrong limit gives right results, and
+so does M ≥ 2N − 1, so only the length in the plan and the last bits show them. M ≥ 2N − 4 gives wrong ones, over the error
+bound, at the sizes for which 2N − 4 is a length of the rule. M ≥ 2N − 3 is no defect: every M is even, so it is the rule
+itself.
 
 ### The transforms of 32 and 64 points
 

@@ -6,13 +6,12 @@
  * the transforms inside it changes: the length, the error, and every relation of the two buffers, through the public API
  * and with a look into the plan.
  *
- * M is the shortest of 2^k, 9 * 2^k from 288 on, 5 * 2^k from 80 on and 3 * 2^k from 1536 on that is >= 2N - 1, in the
- * AArch64 NEON build; with the argument pow2 it is the next power of two, as in every other build. The table below is
- * worked out by hand from this rule: between two powers of two P/2 and P the kind changes behind N = 9/32, 10/32, 12/32
- * and 16/32 of P, which are no sizes of Bluestein's algorithm themselves. So the sizes are the last one before each of
- * these places and the first one behind it. A length M = 2N - 2 would do as well, because the chirp is the same forwards and
- * backwards and the two values that meet there are equal; from M = 2N - 4 on the results are wrong. 42, 82, 146 and 770 are
- * the sizes behind such a place for which that length is one of the rule.
+ * M is the shortest of 2^k, 9 * 2^k from 288 on, 5 * 2^k from 80 on and 3 * 2^k from 1536 on that is >= 2N - 2, in the
+ * AArch64 NEON build; with the argument pow2 it is the smallest power of two >= 2N - 1, as in every other build. The table
+ * below is worked out by hand from this rule: a length M does all sizes up to N = M/2 + 1. So the sizes are the last one of
+ * Bluestein's algorithm up to there, mostly M/2 + 1 itself, and the first one behind it. For M = 2N - 2 two values of the
+ * chirp meet at one place, which are equal; a length of 2N - 4 is too short, and the results are wrong. It would be one of
+ * the rule for the sizes M/2 + 2, which the table has too.
  *
  * One line per case, for each N of the table and both signs:
  *     <N> <sign> <case> chk=<flags>
@@ -28,16 +27,20 @@
  * Flags of the cases with buffers: B an output word differs from the reference, I a byte of the input that is not part of
  * the output changed, G a byte outside both buffers changed, Z a byte behind a block that the library allocated changed.
  * P: no plan. "-" none. Then
- *     <n> +0 size M=<M> chk=<S|->      ffts_mixed_chirp_size(n), n = 2N - 1, for n whose plans would be too large. S: not the
- *                                      length of the second table
- *     0 +0 sweep n=<n> chk=<S|->       the same for every odd n from 3 to 20001, against a search from n upwards; n is the
- *                                      first that differs, or 0
+ *     <N> +0 size M=<M> chk=<S|->      ffts_mixed_chirp_size(N) for N whose plans would take gigabytes. S: not the length of
+ *                                      the second table
+ *     0 +0 sweep N=<N> chk=<S|->       the same for every N from 3 to 10001, against a search from 2N - 2 or 2N - 1 upwards; N
+ *                                      is the first that differs, or 0
+ *     <N> +0 limit chk=<L|->           the constructor for a size on either side of the largest one, 2^27, while no block can
+ *                                      be allocated. L: there is a plan, or it did not ask for a block for the smaller size,
+ *                                      or it did for the larger one, which it must refuse whatever M is
  *
  * usage: chirp [pow2]
  *
  * Link with ld --wrap on aligned_alloc, memalign, posix_memalign and free. The last line is
  * "END chirp lines=<n> flagged=<n>"; the exit status is 0 whenever the program reaches it. An access outside a buffer that
  * reaches an inaccessible page stops it. */
+#include <errno.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -54,30 +57,34 @@
 #define BLOCKS 64
 #define MAXN 1300                       /* the largest size with more than the case plan */
 
-/* N, M and the next power of two */
+/* N, M and the power of two of the other builds. 73 and 74, 385 and 386 are on both sides of a limit that is half as large */
 static const size_t table[][3] = {
-    { 7, 16, 16 }, { 11, 32, 32 }, { 14, 32, 32 }, { 17, 64, 64 }, { 31, 64, 64 },
-    { 33, 80, 128 }, { 39, 80, 128 }, { 41, 128, 128 }, { 42, 128, 128 }, { 63, 128, 128 },
-    { 65, 160, 256 }, { 71, 160, 256 }, { 73, 160, 256 }, { 79, 160, 256 }, { 82, 256, 256 }, { 127, 256, 256 },
-    { 129, 288, 512 }, { 143, 288, 512 }, { 145, 320, 512 }, { 146, 320, 512 }, { 159, 320, 512 },
-    { 161, 512, 512 }, { 255, 512, 512 },
-    { 257, 576, 1024 }, { 287, 576, 1024 }, { 289, 640, 1024 }, { 319, 640, 1024 }, { 321, 1024, 1024 },
-    { 383, 1024, 1024 }, { 511, 1024, 1024 },
-    { 513, 1152, 2048 }, { 575, 1152, 2048 }, { 577, 1280, 2048 }, { 639, 1280, 2048 }, { 641, 1536, 2048 },
-    { 767, 1536, 2048 }, { 769, 2048, 2048 }, { 770, 2048, 2048 }, { 1023, 2048, 2048 },
-    { 1025, 2304, 4096 }, { 1151, 2304, 4096 }, { 1153, 2560, 4096 }, { 1279, 2560, 4096 }, { 1281, 3072, 4096 },
-    { 1535, 3072, 4096 }, { 1537, 4096, 4096 }, { 2047, 4096, 4096 },
-    { 2049, 4608, 8192 }, { 2303, 4608, 8192 }, { 2305, 5120, 8192 }, { 2559, 5120, 8192 }, { 2561, 6144, 8192 },
-    { 3071, 6144, 8192 }, { 3073, 8192, 8192 },
-    { 9217, 20480, 32768 }, { 10007, 20480, 32768 }, { 10241, 24576, 32768 }, { 65537, 147456, 262144 }
+    { 7, 16, 16 }, { 11, 32, 32 }, { 14, 32, 32 }, { 17, 32, 64 }, { 19, 64, 64 }, { 31, 64, 64 },
+    { 33, 64, 128 }, { 34, 80, 128 }, { 41, 80, 128 }, { 42, 128, 128 }, { 63, 128, 128 },
+    { 65, 128, 256 }, { 66, 160, 256 }, { 73, 160, 256 }, { 74, 160, 256 }, { 79, 160, 256 }, { 82, 256, 256 }, { 127, 256, 256 },
+    { 129, 256, 512 }, { 130, 288, 512 }, { 145, 288, 512 }, { 146, 320, 512 }, { 161, 320, 512 }, { 163, 512, 512 },
+    { 255, 512, 512 },
+    { 257, 512, 1024 }, { 258, 576, 1024 }, { 289, 576, 1024 }, { 290, 640, 1024 }, { 321, 640, 1024 }, { 322, 1024, 1024 },
+    { 385, 1024, 1024 }, { 386, 1024, 1024 }, { 511, 1024, 1024 },
+    { 513, 1024, 2048 }, { 514, 1152, 2048 }, { 577, 1152, 2048 }, { 578, 1280, 2048 }, { 641, 1280, 2048 }, { 642, 1536, 2048 },
+    { 769, 1536, 2048 }, { 770, 2048, 2048 }, { 1023, 2048, 2048 },
+    { 1025, 2048, 4096 }, { 1026, 2304, 4096 }, { 1153, 2304, 4096 }, { 1154, 2560, 4096 }, { 1281, 2560, 4096 },
+    { 1282, 3072, 4096 }, { 1537, 3072, 4096 }, { 1538, 4096, 4096 }, { 2047, 4096, 4096 },
+    { 2049, 4096, 8192 }, { 2050, 4608, 8192 }, { 2305, 4608, 8192 }, { 2306, 5120, 8192 }, { 2561, 5120, 8192 },
+    { 2562, 6144, 8192 }, { 3073, 6144, 8192 }, { 3074, 8192, 8192 },
+    { 9217, 18432, 32768 }, { 9218, 20480, 32768 }, { 10241, 20480, 32768 }, { 10242, 24576, 32768 },
+    { 65537, 131072, 262144 }, { 65538, 147456, 262144 }
 };
 
-/* the same for n around the largest sizes: M = 2^28 is the largest one that ffts_init_1d takes, for N up to 2^27 */
+/* the same around the largest sizes: M = 2^28 is the largest one that ffts_init_1d takes */
 static const size_t large[][3] = {
-    { 134217727, 134217728, 134217728 }, { 134217729, 150994944, 268435456 }, { 150994943, 150994944, 268435456 },
-    { 150994945, 167772160, 268435456 }, { 167772161, 201326592, 268435456 }, { 201326593, 268435456, 268435456 },
-    { 268435455, 268435456, 268435456 }, { 268435457, 301989888, 536870912 }
+    { 67108865, 134217728, 268435456 }, { 67108866, 150994944, 268435456 }, { 75497473, 150994944, 268435456 },
+    { 75497474, 167772160, 268435456 }, { 83886081, 167772160, 268435456 }, { 83886082, 201326592, 268435456 },
+    { 100663297, 201326592, 268435456 }, { 100663298, 268435456, 268435456 }, { 134217727, 268435456, 268435456 },
+    { 134217729, 268435456, 536870912 }, { 134217730, 301989888, 536870912 }
 };
+/* the sizes of Bluestein's algorithm on both sides of 2^27 */
+static const size_t limit[2] = { 134217727, 134217729 };
 
 static size_t page, N, bytes;
 static long lines, flagged;
@@ -91,6 +98,8 @@ void *__real_memalign(size_t a, size_t n);
 int __real_posix_memalign(void **q, size_t a, size_t n);
 void __real_free(void *q);
 static struct { unsigned char *q; size_t n; } block[BLOCKS];
+static int refuse;                      /* no memory for any block */
+static long refused;
 
 static void *stop(const char *what)
 {
@@ -109,11 +118,21 @@ static void *zone(void *q, size_t n)
     block[i].n = n;
     return q;
 }
-void *__wrap_aligned_alloc(size_t a, size_t n) { return zone(__real_aligned_alloc(a, n + ZONE), n); }
-void *__wrap_memalign(size_t a, size_t n) { return zone(__real_memalign(a, n + ZONE), n); }
+void *__wrap_aligned_alloc(size_t a, size_t n)
+{
+    if (refuse) { refused++; return NULL; }
+    return zone(__real_aligned_alloc(a, n + ZONE), n);
+}
+void *__wrap_memalign(size_t a, size_t n)
+{
+    if (refuse) { refused++; return NULL; }
+    return zone(__real_memalign(a, n + ZONE), n);
+}
 int __wrap_posix_memalign(void **q, size_t a, size_t n)
 {
-    int st = __real_posix_memalign(q, a, n + ZONE);
+    int st;
+    if (refuse) { refused++; return ENOMEM; }
+    st = __real_posix_memalign(q, a, n + ZONE);
     if (!st) zone(*q, n);
     return st;
 }
@@ -273,12 +292,19 @@ static void run_sizes(void)
         snprintf(name, sizeof name, "size M=%zu", M);
         line(large[i][0], name, M == large[i][col] ? "" : "S");
     }
-    for (n = 3; n <= 20001 && !first; n += 2) {
-        for (M = n; !length_ok(M); M++) { }
+    for (n = 3; n <= 10001 && !first; n++) {
+        for (M = 2 * n - (pow2 ? 1 : 2); !length_ok(M); M++) { }
         if (ffts_mixed_chirp_size(n) != M) first = n;
     }
-    snprintf(name, sizeof name, "sweep n=%zu", first);
+    snprintf(name, sizeof name, "sweep N=%zu", first);
     line(0, name, first ? "S" : "");
+    for (i = 0; i < 2; i++) {
+        refused = 0;
+        refuse = 1;
+        p = ffts_init_1d(limit[i], -1);
+        refuse = 0;
+        line(limit[i], "limit", p || !refused != (i == 1) ? "L" : "");
+    }
 }
 
 int main(int argc, char **argv)
