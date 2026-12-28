@@ -26,7 +26,8 @@
  * the product is rounded, as in every other build.
  *
  * Two uses:
- *   in the place of src/ffts_mixed.c, with -DREF_FUSED: the C model of the library under test;
+ *   in the place of src/ffts_mixed.c, with -DREF_FUSED: the C model of the library under test, with the length of the
+ *   transforms inside Bluestein's algorithm too (ffts_mixed_chirp_size);
  *   with -DMIXED_WRAP, linked with ld --wrap=ffts_init_1d to a library of b22d839, which takes Bluestein's algorithm for
  *   these sizes: its ffts_init_1d, also for the dimensions of a 2-D transform, then gives the plans of this model. */
 #include "ffts.h"
@@ -223,4 +224,15 @@ ffts_plan_t *__wrap_ffts_init_1d(size_t N, int sign)
 #else
 int ffts_mixed_supports(size_t N) { return supports(N); }
 ffts_plan_t *ffts_mixed_init(size_t N, int sign) { return init(N, sign); }
+
+/* The transforms inside Bluestein's algorithm for N values, by the rule itself: the smallest number from 2N - 2 upwards that
+ * is 2^k, or 9 * 2^k from 288 on, 5 * 2^k from 80 on or 3 * 2^k from 1536 on */
+size_t ffts_mixed_chirp_size(size_t N)
+{
+    size_t n = 2 * N - 2, q;
+    for (;; n++) {
+        for (q = n; q % 2 == 0; q /= 2) { }
+        if (q == 1 || (q == 9 && n >= 288) || (q == 5 && n >= 80) || (q == 3 && n >= 1536)) return n;
+    }
+}
 #endif

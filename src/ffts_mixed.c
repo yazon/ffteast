@@ -47,6 +47,16 @@
 #define FFTS_MIXED_PART 2048
 #endif
 
+/* Whether Bluestein's algorithm takes transforms of this file (ffts_mixed_chirp_size). Only the AArch64 NEON build does.
+ * With 0 it always takes a power of two. */
+#ifndef FFTS_MIXED_CHIRP
+#if defined(HAVE_NEON) && defined(__aarch64__)
+#define FFTS_MIXED_CHIRP 1
+#else
+#define FFTS_MIXED_CHIRP 0
+#endif
+#endif
+
 /* a + b * c and a - b * c: fused on AArch64, named here so that no result depends on the compiler */
 #if defined(HAVE_NEON) && defined(__aarch64__)
 #define V4SF_MLA(a, b, c) vfmaq_f32(a, b, c)
@@ -834,6 +844,46 @@ ffts_mixed_supports(size_t N)
         N /= 5;
 
     return N == 1;
+}
+
+#if FFTS_MIXED_CHIRP
+/* The lengths other than powers of two that Bluestein's algorithm takes, in 16ths of the next power of two and with the
+ * smallest one of each kind: 9 * 2^k, 5 * 2^k and 3 * 2^k. These have one pass of 5 or one or two of 3 after the transforms
+ * of 2^k points. Any other length has more passes, or it is so close to the power of two that the passes cost more than
+ * the shorter length saves. In short transforms the passes weigh more, so below its smallest length no kind is quicker than
+ * the power of two. All are multiples of 16, so that the parts of the plan's buffer stay aligned. */
+static const struct {
+    size_t sixteenths, min;
+} ffts_mixed_chirp_sizes[3] = {
+    {  9,  288 },
+    { 10,   80 },
+    { 12, 1536 }
+};
+#endif
+
+size_t
+ffts_mixed_chirp_size(size_t N)
+{
+#if FFTS_MIXED_CHIRP
+    /* The convolution takes the chirp at the distances -(N - 1) ... N - 1, which are 2*N-1 values. With M = 2*N-2 the first
+     * and the last one fall on the same place. The chirp is even, so they are equal, and nothing is lost. */
+    const size_t n = 2 * N - 2;
+    const size_t P = ffts_next_power_of_2(n - 1);
+    size_t i;
+
+    /* the shortest one comes first; for P < 16 all are 0 */
+    for (i = 0; i < 3; i++) {
+        const size_t M = P / 16 * ffts_mixed_chirp_sizes[i].sixteenths;
+
+        if (M >= n && M >= ffts_mixed_chirp_sizes[i].min)
+            return M;
+    }
+
+    return P;
+#else
+    /* one value more, as ever, so that the results stay the same */
+    return ffts_next_power_of_2(2 * N - 1);
+#endif
 }
 
 /* the factors of the inputs 1 ... R - 1 of a pass, for the outputs i, i + step, i + 2*step, i + 3*step */

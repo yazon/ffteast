@@ -335,7 +335,7 @@ ffts_init_1d(size_t N, int sign)
         return NULL;
     }
 
-    /* ffts_chirp_z_init needs a transform of up to four times the size, which this limits too */
+    /* ffts_chirp_z_init needs a transform of up to four times the size, so it takes half of this at most */
     if (N > FFTS_MAX_N) {
         LOG("FFT size is too large");
         return NULL;
