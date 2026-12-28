@@ -18,8 +18,10 @@ form or a register name that it does not know is a finding, never skipped. Findi
   - a register named in the template that is read before the statement has written it (between two statements the
     compiler may use every clobbered register, so nothing passes from one to the next);
   - a clobber list without "memory";
-  - a label or a branch, but for one loop: one label 1 and one "cbnz ..., 1b" after it, the last instruction. The
-    registers are followed in the order of the template, which is the order of the first pass through such a loop.
+  - a label or a branch, but for one loop: one label 1 and one "cbnz ..., 1b" after it. Either that is the last
+    instruction, or the label 2 comes next, and then the instruction before the label 1 is "cbz ..., 2f", which leaves
+    the loop out. The registers are followed in the order of the template, which is the order of the first pass through
+    the loop, and with a cbz a second time without the loop.
 
 Prints "inline_asm: <n> statements, <m> instructions, <f> fmla/fmls; written <registers and operands>; clobbered and not
 written <registers>; <k> finding(s)", then one line per finding, "  statement <i> (line <l>): <finding>".
@@ -41,6 +43,7 @@ VOCABULARY = [(re.compile(p), g) for p, g in (
     (r'(?:fadd|fsub|fmul|zip1|zip2|trn1|trn2) %s, %s, %s' % (V, V, V), 'wrr'),
     (r'(?:fmla|fmls) %s, %s, %s' % (V, V, V), 'mrr'),
     (r'ext %s, %s, %s, %s' % (V, V, V, IMM), 'wrr'),
+    (r'tbl %s, \{%s\}, %s' % (V, V, V), 'wrr'),
     (r'(?:rev64|mov) %s, %s' % (V, V), 'wr'),
     (r'fmov %s, #\d+\.\d+' % V, 'w'),
     (r'ldp q(\d+), q(\d+), \[%s(?:, %s)?\]' % (R, IMM), 'wwr'),
@@ -55,8 +58,9 @@ VOCABULARY = [(re.compile(p), g) for p, g in (
     (r'(?:add|sub) %s, %s, %s' % (R, R, IMM), 'wr'),
     (r'(?:add|sub) %s, %s, %s' % (R, R, R), 'wrr'),
     (r'cbnz %s, 1b' % R, 'r'),
+    (r'cbz %s, 2f' % R, 'r'),
 )]
-LABEL = '1:'
+LABELS = ('1:', '2:')
 ALIGN = re.compile(r'\.p2align \d')
 
 
@@ -170,12 +174,18 @@ def check(line, parts):
 
     code = [' '.join(ins.split()) for ins in string(parts[0], line).split('\n')]
     code = [ins for ins in code if ins and not ALIGN.fullmatch(ins)]
-    labels = [i for i, ins in enumerate(code) if ins == LABEL]
-    branches = [i for i, ins in enumerate(code) if ins.startswith('cbnz ')]
-    if (labels or branches) and not (len(labels) == 1 and branches == [len(code) - 1] and labels < branches):
-        found.append('not one loop: label 1 in %d place(s), cbnz in %d, which must be the end' % (len(labels), len(branches)))
-    for ins in code:
-        if ins == LABEL:
+    # the places of label 1, cbnz, cbz and label 2; around holds those that a cbz leaves out
+    at = [[i for i, ins in enumerate(code) if ins.startswith(s)] for s in ('1:', 'cbnz ', 'cbz ', '2:')]
+    around, flow = range(0), []
+    if any(at):
+        once = [len(x) for x in at]
+        plain = once == [1, 1, 0, 0] and at[0][0] < at[1][0] == len(code) - 1
+        if once == [1, 1, 1, 1] and at[2][0] + 1 == at[0][0] < at[1][0] == at[3][0] - 1:
+            around = range(at[0][0], at[1][0] + 1)
+        elif not plain:
+            found.append('not one loop: label 1 in %d place(s), cbnz in %d, cbz in %d, label 2 in %d' % tuple(once))
+    for i, ins in enumerate(code):
+        if ins in LABELS:
             continue
         n += 1
         for pat, uses in VOCABULARY:
@@ -195,9 +205,19 @@ def check(line, parts):
         for r, u in zip(regs, uses):
             if u in 'rmb':
                 read(r)
-        for r, u in zip(regs, uses):
-            if u in 'wm' or (u == 'b' and m.group(len(uses) + 1)):
-                write(r)
+        out = [r for r, u in zip(regs, uses) if u in 'wm' or (u == 'b' and m.group(len(uses) + 1))]
+        for r in out:
+            write(r)
+        if i not in around:
+            flow.append(([r for r, u in zip(regs, uses) if u in 'rmb'], out))
+    if around:
+        known, full = set(), {f.split()[0] for f in found if ' is read before ' in f}
+        for reads, out in flow:
+            for r in reads:
+                if r[0] in 'vx' and r not in known and r not in full:
+                    found.append('%s is read before the statement writes it if the loop is left out' % r)
+                    known.add(r)
+            known.update(out)
     if 'memory' not in clobbers:
         found.append('"memory" is not in the clobber list')
     return n, fused, written, clobbers, found

@@ -57,13 +57,13 @@ S2.plain.fused  16    objects without a fused multiply-add and an FPCR/FPSR acce
 S2.plain.armv80 1     the plain source selects .arch armv8-a and assembles for it
 S2.model.fused  4     objects of the C model's libffts.a with fused multiply-adds: ref.c (the x kernels), ffts_real.c (the real loops), ffts_mixed.c (scaffold/mixed_model.c) and ffts_small.c (scaffold/small_model.c), one operation in each of these three, no other
 S2.model.real_c 2     libraries whose real loops are C (the model: one scalar fused operation in ffts_real.c.o; plain: none) and whose preprocessed source does not contain the AdvSIMD loop
-S2.inline_asm   9     asm statements of the library under test (ffts_real.c 8, ffts_transpose.c 1) whose written registers are all clobbers and none of v8-v15, x18 or sp, with "memory" and read-write operands
+S2.inline_asm   10    asm statements of the library under test (ffts_real.c 9,ffts_transpose.c 1) whose written registers are all clobbers and none of v8-v15, x18 or sp, with "memory" and read-write operands
 S2.neon_default 2     default AArch64 configures (glibc, NDK API 37) that build the NEON library of the committed kernels: no -DENABLE_NEON given, ENABLE_NEON ON, HAVE_NEON, the default FFTS_A64_NEON_SOURCES (no override), kernel objects compiled from src/
 S2.neon_nm      20    kernels defined in neon64_static_{e,o,x}.S.o of libffts.a of the NEON builds of the committed kernels (glibc, NDK API 37; 10 each), no ref.c or scaffold symbol
 S2.neon_kern    6     kernel objects that CMake built for the NEON builds (glibc GCC, NDK API 37 clang; e, o, x) clean by the kernel scans
 S2.neon_text    6     the same kernel objects whose .text has the pinned size and sha256 of S1
 S2.neon_scan    28    objects of libffts.a and libffts.so of the NEON builds (glibc 14, NDK API 37 14) without FPCR/FPSR access and (NDK) x18 use, with the pinned number of fused multiply-adds per file
-S2.neon_fused   2920  fused operations of the NEON builds (libffts.a and libffts.so; glibc 722 each, NDK API 37 738 each): 56 in the x object, in their exact number per function, 30 in that of ffts_real.c, 432 (GCC) or 448 (clang) in that of ffts_mixed.c, 204 in that of ffts_small.c (116 for one transform, 88 for four columns), none in any other
+S2.neon_fused   3032  fused operations of the NEON builds (libffts.a and libffts.so; glibc 750 each, NDK API 37 766 each): 56 in the x object, in their exact number per function, 58 in that of ffts_real.c, 432 (GCC) or 448 (clang) in that of ffts_mixed.c, 204 in that of ffts_small.c (116 for one transform, 88 for four columns), none in any other
 S2.neon_warn    14    distinct compiler warnings of the NEON builds, all pinned (GCC 5, NDK API 37 clang 9)
 S2.neon_dynsym  2     shared libraries of the NEON builds (glibc, NDK API 37) that export exactly the 8 API functions, no kernel
 S2.neon_stack   4     libffts.so and ffts_test of the NEON builds with a non-executable stack (GNU_STACK RW)
@@ -181,7 +181,7 @@ S7.mixed_bufs   1752  the 1-D cases of e2e/nd_bufs.c on armeabi-v7a and x86_64 a
 S7.even_bufs    3432  the cases of S6.even_bufs on the same two builds (1716 each)
 S7.alloc        452   the cases of S6.alloc with the C library of Android, on armeabi-v7a and x86_64 at API 21 (226 each)
 S7.imports      4     libffts.so of the Android builds (arm64-v8a with and without NEON, armeabi-v7a, x86_64) that import no function of run-time code generation
-R.allowed       88    source changes under src/, include/ and tests/test.c against b22d839 (65 of them removals), all within the allowed-diff list
+R.allowed       89    source changes under src/, include/ and tests/test.c against b22d839 (65 of them removals), all within the allowed-diff list
 R.options       5     options of CMakeLists.txt, those of README.md and no other; no name of the removed code in CMakeLists.txt, src/, include/ and java/
 R.src           35    files under src/, each compiled or included by a build for AArch64, ARM32 or x86-64
 R.imports       3     libffts.a of ARM32 config A, ARM32 generic C and x86-64 that import no function of run-time code generation
@@ -225,7 +225,7 @@ S8.plans        204   plans that must be refused, each seen by e2e/plan_args.c: 
 S8.plans_nan    510   executed plans of e2e/plan_args.c that fail its comparison with a DFT when one output word is a NaN
 S8.mem          5     planted defects of the plan code (a lost plan, a read past a table, a plan with a missing part, two arrays that are too short), each seen by e2e/plan_mem.c
 S8.alloc        5     planted defects of the allocation checks (three unchecked blocks, two lost ones), each seen by e2e/alloc_fail.c
-S8.real_bufs    10    planted defects of the real 1-D transforms (the layout and the sign of the table, one pair too few, no single pair, the middle output wrong or where there is none, a copy short at its end or its begin, the direct path with overlapping buffers, in general and by one float), each seen by e2e/real_bufs.c at exactly its sizes N
+S8.real_bufs    12    planted defects of the real 1-D transforms (the layout and the sign of the table, one pair too few, no single pair, the middle output wrong, written too early or where there is none, a copy short at its end or its begin, the direct path with overlapping buffers, in general and by one float, the split transform with an output that is not split), each seen by e2e/real_bufs.c at exactly its sizes N
 S8.even         5     planted defects of the real transforms of the other builds (the SSE loop, the ARM32 loop in each direction, the zero and the tables of portable C), each seen at exactly its sizes N by the comparison with the reference and by e2e/real_bufs.c
 S8.nd_bufs      17    changes of the complex and real 2-D transforms in batches of columns: fifteen planted defects (the choice of the path, a short last batch, the two parts of the buffer, the batch size, the strides of the transpose), each seen by e2e/nd_bufs.c at exactly its shapes and cases, and two equivalent conditions, not flagged
 S8.nd_four      41    changes of the 2-D transforms whose columns src/ffts_small.c does four at a time (the kernels, the rest of one to three columns, the overlap of the buffers, the rows one by one there, the limits, the way not taken), each seen by e2e/nd_bufs.c at exactly its shapes and cases or, where the results stay the same, by the shapes that go another way
@@ -256,7 +256,7 @@ S8.toolchain    1     toolchain emulator without -cpu cortex-a53
 S8.s2           4     planted defects seen by S2 (a fused multiply-add, an FPCR access, an x18 use, an extra exported function)
 S8.warn         2     planted warnings seen (a compiler warning outside the pinned set, a linker warning) in the logs of the default builds (glibc, NDK API 37)
 S8.model.real_c 6     numbers of S2.model.real_c over their pins without patches/plain.patch, so with the AdvSIMD loop: three of the model, three of the plain library
-S8.inline_asm   13    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: twelve planted defects of its inline assembly (v8, v8 declared, v0-v7 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, an unknown instruction, a loop without its branch, v8 in the load of the single pair, two missing statements) red, the unchanged copy clean
+S8.inline_asm   16    copies of src/ffts_real.c judged as pinned by elf/inline_asm.py: fifteen planted defects of its inline assembly (v8, v8 declared, v0-v7 or v28 not clobbered, no "memory", an input-only pointer, x18, sp, a stale register, one that is stale only if the loop is left out, an unknown instruction, a loop without its branch or without the way around it, v8 in the load of the single pair, two missing statements) red, the unchanged copy clean
 S8.offsets      14    compiles stopped by the matching plan-offset assert, each FFTS_PLAN_* value changed by 8 (7 fields; AArch64 and ARM32 config A)
 S8.stride       1     plan with 4-byte offsets[] entries: the AArch64 compile stops with the stride assert alone, and compiles without it
 S8.oracle_args  4     bad g1_check arguments that stop it (a misspelt kind, a pair without '=', an unknown mode, an unknown option)

@@ -1,4 +1,9 @@
 /*
+ * SPDX-License-Identifier: BSD-3-Clause
+ * Copyright (c) 2025–2026 Wojciech Czaplejewicz
+ */
+
+/*
 
 This file is part of FFTS -- The Fastest Fourier Transform in the South
 
@@ -87,5 +92,12 @@ ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out);
 
 void
 ffts_static_transform_i_32f(ffts_plan_t *p, const void *in, void *out);
+
+#if defined(HAVE_NEON) && defined(__aarch64__)
+/* ffts_static_transform_f_32f with another layout of the output: of each four values first the four re, then the four im.
+ * Only for a plan whose transform is that function. */
+void
+ffts_static_transform_f_split_32f(ffts_plan_t *p, const void *in, void *out);
+#endif
 
 #endif /* FFTS_STATIC_H */
