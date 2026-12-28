@@ -41,6 +41,7 @@ VOCABULARY = [(re.compile(p), g) for p, g in (
     (r'(?:fadd|fsub|fmul|zip1|zip2|trn1|trn2) %s, %s, %s' % (V, V, V), 'wrr'),
     (r'(?:fmla|fmls) %s, %s, %s' % (V, V, V), 'mrr'),
     (r'ext %s, %s, %s, %s' % (V, V, V, IMM), 'wrr'),
+    (r'tbl %s, \{%s, %s\}, %s' % (V, V, V, V), 'wrrr'),
     (r'(?:rev64|mov) %s, %s' % (V, V), 'wr'),
     (r'fmov %s, #\d+\.\d+' % V, 'w'),
     (r'ldp q(\d+), q(\d+), \[%s(?:, %s)?\]' % (R, IMM), 'wwr'),

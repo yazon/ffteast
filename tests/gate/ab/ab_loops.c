@@ -15,8 +15,10 @@
  * transpose of an odd width with a height that is not a multiple of 8). Here each loop sees chosen inputs directly:
  *   real  ffts_init_1d_real(N, sign) with the inner complex transform (plans[0]->transform) replaced by a copy, so
  *         ffts_execute applies exactly the post-processing loop of the forward transform (sign -1) or the
- *         pre-processing loop of the inverse (sign +1) to the input.
- *   tab   the same with NaNs in the plan's table, for the loops whose operand order the source fixes, those of the
+ *         pre-processing loop of the inverse (sign +1) to the input. The forward transforms of the powers of two
+ *         N >= 256 run a second time with the function of the inner transform left in the plan and that function
+ *         replaced by the linker ("The split transform" below).
+ *   tab  the same with NaNs in the plan's table, for the loops whose operand order the source fixes, those of the
  *         library under test and of its C model (the compiler orders the factors of the generic C loops as it likes).
  *   dya   the same with tables and inputs of small multiples of 1/8, for which every operation of the generic C loops
  *         (two tables, A and B) and of the pair loops (one table) is exact. So both must give the same numbers,
@@ -32,10 +34,18 @@
  * P = (N/2 + 1)/2 pairs (rounded down), and B is NULL. The library under test splits it for P >= 8, in the first P & ~7
  * values, four re and then four im; the harness reads that off the values of the plan's own table.
  *
+ * The split transform. The library under test has a loop of its own for the forward transforms whose inner transform is
+ * ffts_static_transform_f_32f: it calls ffts_static_transform_f_split_32f in its place, whose output has four re and
+ * then four im. ld --wrap puts copies in the place of both functions, one that keeps the layout and one that splits it.
+ * The other libraries call the first one only, so the same lines compare. With the inner transform replaced in the plan
+ * the library under test must not call the split one.
+ *
  * Build: the plan structure depends on the library's definitions, so compile with the C defines, include directories
  * (the library's include/ and src/) and C flags with which CMake compiles the library (in a CMake build:
  * CMakeFiles/ffts_static.dir/flags.make):
- *     cc -O2 -ffp-contract=off <C_DEFINES> <C_INCLUDES> <C_FLAGS> ab_loops.c <libffts.a> -lm -static -o ab_loops
+ *     cc -O2 -ffp-contract=off <C_DEFINES> <C_INCLUDES> <C_FLAGS> ab_loops.c <libffts.a> -lm -static \
+ *        -Wl,--wrap=ffts_static_transform_f_32f,--wrap=ffts_static_transform_f_split_32f -o ab_loops
+ * The parts tr and trs need no --wrap.
  *
  * Usage: ab_loops [-e] [-f 0|fzdn|rm]... [real] [tab] [dya] [tr] [trs]     (default: every mode, every part)
  *   -e  the parts real, tab and dya with the even sizes below in the place of the powers of two; not for base, whose
@@ -60,6 +70,7 @@
  *     real_ip ...  (in place: ffts_execute(p, buf, buf); the same fields)
  *     real_ov ...  (o=up or down: the output 1 ... N + 2 floats after or before the input, every shift up to N = 64, a
  *                  choice of them above; most of these buffers overlap in part)
+ *     sp, sp_ip, sp_ov ...  the same three with the inner transform left in the plan (sign -1, powers of two N >= 256)
  *     tr <w>x<h> +0 f=<mode> o=<placement> words <hash> bad=<wrong output words> chk=<flags>
  *     trs ...  (in+<a>,out+<b> in the place of words; the hash takes the words between the output rows too)
  * hash: 128 bits of the raw bit patterns, as in ab_hash.c, over every execution of the line: real, the user output
@@ -70,10 +81,12 @@
  * output words of the hash. chk flags: P plan NULL; G a byte outside the output buffer and outside buf changed; I the
  * input buffer changed (out of place), or a byte of its mapping; T a table (A, B) or a byte of its mapping changed;
  * F the FPCR differs after the call from the mode set; W (tr) an output word differs from its definition; A the inner
- * transform got an output that overlaps its input, which most complex transforms do not stand; "-" none.
+ * transform got an output that overlaps its input, which most complex transforms do not stand; S the split transform was
+ * called for a plan whose transform is another function; "-" none.
  *
  * The line "PATH <lines> <N>..." on stderr counts the lines of the parts real, tab and dya whose inner transform wrote
- * straight to the user output of a forward transform (the real_ov lines left out), and names their sizes.
+ * straight to the user output of a forward transform (the real_ov and sp_ov lines left out), and names their sizes. The
+ * line "SPLIT <lines> <N>..." does the same for the lines whose inner transform was the split one in every execution.
  *
  * The real corpus: N = 4, 8, 16, 32, 64, 128, 256, 512, 1024 and 4096, with -e the even N = 6 ... 70 that are no power of
  * two, 254, 258, 480, 502, 1000 and 2046. In the library under test N = 4 is scalar code. The other sizes take P/8 times
@@ -281,8 +294,8 @@ static int region_outside_ok(const struct region *r) { return filled(r->lo, r->p
 
 static void print_line(const char *head, const struct hash *h, const char *tail, unsigned flags)
 {
-    static const char fl[] = "PGITFWA";
-    char chk[8];
+    static const char fl[] = "PGITFWAS";
+    char chk[9];
     int i, cl = 0;
     for (i = 0; fl[i]; i++) if (flags & (1u << i)) chk[cl++] = fl[i];
     if (cl) nflagged++; else chk[cl++] = '-';
@@ -291,7 +304,7 @@ static void print_line(const char *head, const struct hash *h, const char *tail,
     printf("%s %016llx%016llx %s chk=%s\n", head, (unsigned long long) fmix64(h->a), (unsigned long long) fmix64(h->b),
            tail, chk);
 }
-enum { F_P = 1, F_G = 2, F_I = 4, F_T = 8, F_F = 16, F_W = 32, F_A = 64 };
+enum { F_P = 1, F_G = 2, F_I = 4, F_T = 8, F_F = 16, F_W = 32, F_A = 64, F_S = 128 };
 
 /* ===================================================================================================== real */
 static size_t stub_floats;
@@ -306,12 +319,34 @@ static void stub_copy(ffts_plan_t *p, const void *in, void *out)
     memmove(out, in, stub_floats * 4);
 }
 
+/* what ld --wrap puts in the place of ffts_static_transform_f_32f and of ffts_static_transform_f_split_32f */
+static int stub_split;                      /* set by the split one: it was called */
+static int stub_foreign;                    /* set by it: for a plan whose transform is another function */
+void __wrap_ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out);
+void __wrap_ffts_static_transform_f_split_32f(ffts_plan_t *p, const void *in, void *out);
+void __wrap_ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out) { stub_copy(p, in, out); }
+void __wrap_ffts_static_transform_f_split_32f(ffts_plan_t *p, const void *in, void *out)
+{
+    unsigned char *b = out;
+    size_t i, j;
+    stub_split = 1;
+    if (p->transform != __wrap_ffts_static_transform_f_32f) stub_foreign = 1;
+    stub_copy(p, in, out);
+    for (i = 0; i + 8 <= stub_floats; i += 8, b += 32) {
+        uint32_t u[8], v[8];                /* words, not floats: a NaN keeps its bits */
+        memcpy(u, b, 32);
+        for (j = 0; j < 4; j++) { v[j] = u[2 * j]; v[4 + j] = u[2 * j + 1]; }
+        memcpy(b, v, 32);
+    }
+}
+
 #define NPLACE 4
 static const char *const real_place[NPLACE] = { "0", "4", "16", "e" };
 
 struct real {
     ffts_plan_t *p;
     int N, sign, mx, ip, pl;
+    int sp;                                 /* the inner transform is left in the plan */
     size_t nin, nout, nbuf;                 /* floats: user input, user output, the in-place buffer */
     struct region rin, rout, rbuf, ra, rb;
     float *x, *y, *A0, *B0;                 /* x, y: the user input and output buffers; A0, B0: the plan's tables */
@@ -321,11 +356,12 @@ struct real {
     size_t split;                           /* so many of its values have the layout four re, four im */
     size_t nt;                              /* floats of a table */
     int direct;                             /* the inner transform wrote to the user output in every execution */
+    int all_split;                          /* it was the split one in every execution */
 };
 
-/* the lines whose inner transform wrote straight to the user output, by N */
+/* the lines whose inner transform wrote straight to the user output, and those with the split one, by N */
 #define MAXN 4096
-static long direct_lines[MAXN + 1];
+static long direct_lines[MAXN + 1], split_lines[MAXN + 1];
 
 /* the word of the real (w = 0) or imaginary part (w = 1) of t[k] in the table of a pair loop */
 static size_t t_word(const struct real *r, size_t k, int w)
@@ -376,13 +412,15 @@ static void real_exec(struct real *r, const float *input, int value, struct hash
     memcpy(r->x, input, r->nin * 4);
     memcpy(r->ra.p, r->tA, r->nt * 4);
     if (!r->pairs) memcpy(r->rb.p, r->tB, r->nt * 4);
-    stub_overlap = 0;
+    stub_overlap = stub_split = stub_foreign = 0;
     fpcr_put(mode_bits[r->mx]);
     ffts_execute(r->p, r->x, r->y);
     got = fpcr_get();
     fpcr_put(0);
     if (stub_overlap) *flags |= F_A;
+    if (stub_foreign) *flags |= F_S;
     if (r->sign > 0 || stub_out != r->y) r->direct = 0;
+    if (!stub_split) r->all_split = 0;
     if (!region_outside_ok(&r->rout) || !region_outside_ok(&r->rbuf)) *flags |= F_G;
     if (!r->ip && (!region_outside_ok(&r->rin) || memcmp(r->x, input, r->nin * 4))) *flags |= F_I;
     if (!region_outside_ok(&r->ra) || memcmp(r->ra.p, r->tA, r->nt * 4)) *flags |= F_T;
@@ -427,8 +465,8 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
     struct hash h;
     unsigned flags = 0;
     int k, value = !strcmp(pat, "dyadic");
-    r->direct = 1;
-    snprintf(head, sizeof head, "%s %d %+d f=%s o=%s %s", r->ip ? "real_ip" : "real", r->N, r->sign,
+    r->direct = r->all_split = 1;
+    snprintf(head, sizeof head, "%s%s %d %+d f=%s o=%s %s", r->sp ? "sp" : "real", r->ip ? "_ip" : "", r->N, r->sign,
              mode_names[r->mx], real_place[r->pl], pat);
     snprintf(cur, sizeof cur, "%s", head); cur_len = strlen(cur);
     real_map(r);
@@ -480,6 +518,7 @@ static void real_line(struct real *r, const char *pat, int npat, float *input)
     }
     real_unmap(r);
     if (r->direct) direct_lines[r->N]++;
+    if (r->all_split) split_lines[r->N]++;
     snprintf(tail, sizeof tail, "nz=%zu nan=%zu", h.nz, h.nn);
     print_line(head, &h, tail, flags);
 }
@@ -497,7 +536,8 @@ static void real_shift(struct real *r, int up, float *input)
     struct hash h;
     unsigned flags = 0;
     char head[96], tail[64];
-    snprintf(head, sizeof head, "real_ov %d %+d f=%s o=%s uni", r->N, r->sign, mode_names[r->mx], up ? "up" : "down");
+    snprintf(head, sizeof head, "%s_ov %d %+d f=%s o=%s uni", r->sp ? "sp" : "real", r->N, r->sign, mode_names[r->mx],
+             up ? "up" : "down");
     snprintf(cur, sizeof cur, "%s", head); cur_len = strlen(cur);
     r->ip = 0; r->pl = 0;
     real_map(r);
@@ -515,11 +555,12 @@ static void real_shift(struct real *r, int up, float *input)
         memcpy(r->x, input, r->nin * 4);
         memcpy(r->ra.p, r->tA, r->nt * 4);
         if (!r->pairs) memcpy(r->rb.p, r->tB, r->nt * 4);
-        stub_overlap = 0;
+        stub_overlap = stub_foreign = 0;
         fpcr_put(mode_bits[r->mx]);
         ffts_execute(r->p, r->x, r->y);
         fpcr_put(0);
         if (stub_overlap) flags |= F_A;
+        if (stub_foreign) flags |= F_S;
         if (!region_outside_ok(&r->rout) || !region_outside_ok(&r->rbuf)) flags |= F_G;
         hash_u32(&h, r->y, r->nout);
     }
@@ -569,18 +610,22 @@ static void real_all(int mx, const char *part, int even)
         r.nt = (size_t) (r.pairs ? 2 * r.np : even ? r.N + 2 : r.N);
         /* the second word is im t[0] = -1/2 or 1, or, where the table is split, re t[1] = -sin(2 pi/N) or half of it */
         r.split = r.pairs && r.A0[1] != (s < 0 ? -0.5f : 1.0f) ? (size_t) r.np & ~(size_t) 7 : 0;
-        inner->transform = stub_copy;
         stub_floats = (size_t) r.N;
         input = malloc(r.nbuf * 4);
         r.tA = malloc(r.nt * 4); r.tB = malloc(r.nt * 4);
         if (!input || !r.tA || !r.tB) oom();
-        if (part) real_line(&r, part, 32, input);
-        else for (r.pl = 0; r.pl < NPLACE; r.pl++) for (r.ip = 0; r.ip <= 1; r.ip++) {
-            for (px = 0; px < NPAT; px++) real_line(&r, pat_names[px], 1, input);
-            real_line(&r, "groups", 18, input);
-            if (r.N <= (even ? 34 : 64) && !r.ip) real_line(&r, "allpairs", (int) (r.nin * (r.nin - 1) / 2), input);
+        /* the inner transform replaced in the plan, then, for the sizes with a split one, left there. For smaller ones the
+         * libraries have different inner transforms */
+        for (r.sp = 0; r.sp <= (s < 0 && r.N >= 256 && inner_transform == __wrap_ffts_static_transform_f_32f); r.sp++) {
+            inner->transform = r.sp ? inner_transform : stub_copy;
+            if (part) real_line(&r, part, 32, input);
+            else for (r.pl = 0; r.pl < NPLACE; r.pl++) for (r.ip = 0; r.ip <= 1; r.ip++) {
+                for (px = 0; px < NPAT; px++) real_line(&r, pat_names[px], 1, input);
+                real_line(&r, "groups", 18, input);
+                if (r.N <= (even ? 34 : 64) && !r.ip) real_line(&r, "allpairs", (int) (r.nin * (r.nin - 1) / 2), input);
+            }
+            if (!part) { real_shift(&r, 1, input); real_shift(&r, 0, input); }
         }
-        if (!part) { real_shift(&r, 1, input); real_shift(&r, 0, input); }
         fflush(stdout);
         free(input); free(r.tA); free(r.tB);
         inner->transform = inner_transform; r.p->buf = buf0;
@@ -674,7 +719,7 @@ static int usage(void)
 int main(int argc, char **argv)
 {
     int a, m, even = 0, nmodes = 0, mode_list[8], want_real = 0, want_tab = 0, want_dya = 0, want_tr = 0, want_trs = 0;
-    long nd = 0;
+    long nd = 0, ns = 0;
     struct sigaction sa;
     for (a = 1; a < argc; a++) {
         if (!strcmp(argv[a], "-f")) {
@@ -708,9 +753,11 @@ int main(int argc, char **argv)
         if (want_trs && HAVE_STRIDES) trs_all(mode_list[m]);
     }
     if (want_real || want_tab || want_dya) {
-        for (a = 0; a <= MAXN; a++) nd += direct_lines[a];
+        for (a = 0; a <= MAXN; a++) { nd += direct_lines[a]; ns += split_lines[a]; }
         fprintf(stderr, "PATH %ld", nd);
         for (a = 0; a <= MAXN; a++) if (direct_lines[a]) fprintf(stderr, " %d", a);
+        fprintf(stderr, "\nSPLIT %ld", ns);
+        for (a = 0; a <= MAXN; a++) if (split_lines[a]) fprintf(stderr, " %d", a);
         fprintf(stderr, "\n");
     }
     printf("END ab_loops lines=%ld flagged=%ld\n", nlines, nflagged);

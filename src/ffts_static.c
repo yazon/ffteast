@@ -1133,16 +1133,14 @@ ffts_static_rec_i_32f(const ffts_plan_t *p, float *data, size_t N)
 #endif
 }
 
-void
-ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out)
+#if defined(HAVE_NEON)
+/* The forward transform with the kernel last_pass as its last pass: neon_static_x8_t_f, or neon_static_x8_f, which differs
+ * from it in the layout of its output only. Inlined, so that each caller calls its kernel directly. */
+static FFTS_ALWAYS_INLINE void
+ffts_static_forward_neon(ffts_plan_t *p, const float *din, float *dout, void (*last_pass)(float*, size_t, const float*))
 {
-    const float *din = (const float*) in;
-    float *dout = (float*) out;
-
     const size_t N = p->N;
     const int N_log_2 = ffts_ctzl(N);
-
-#if defined(HAVE_NEON)
     const float *ws = (const float*) p->ws;
 
     if (N_log_2 & 1) {
@@ -1162,7 +1160,7 @@ ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out)
         ffts_static_rec_f_32f(p, dout + N          , N2);
         ffts_static_rec_f_32f(p, dout + N + N1     , N2);
 
-        neon_static_x8_t_f(dout, N, ws + (p->ws_is[N_log_2 - 4] << 1));
+        last_pass(dout, N, ws + (p->ws_is[N_log_2 - 4] << 1));
     } else if (N == 128) {
         neon_static_x8_f(dout, 32, ws + 8);
 
@@ -1172,18 +1170,40 @@ ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out)
         neon_static_x8_f(dout + 128, 32, ws + 8);
         neon_static_x8_f(dout + 192, 32, ws + 8);
 
-        neon_static_x8_t_f(dout, 128, ws + 80);
+        last_pass(dout, 128, ws + 80);
     } else if (N == 64) {
         neon_static_x4_f(dout     , ws);
         neon_static_x4_f(dout + 64, ws);
         neon_static_x4_f(dout + 96, ws);
 
-        neon_static_x8_t_f(dout, 64, ws + 32);
+        last_pass(dout, 64, ws + 32);
     } else {
         assert(N == 32);
-        neon_static_x8_t_f(dout, 32, ws + 8);
+        last_pass(dout, 32, ws + 8);
     }
+}
+
+#if defined(__aarch64__)
+void
+ffts_static_transform_f_split_32f(ffts_plan_t *p, const void *in, void *out)
+{
+    ffts_static_forward_neon(p, (const float*) in, (float*) out, neon_static_x8_f);
+}
+#endif
+#endif
+
+void
+ffts_static_transform_f_32f(ffts_plan_t *p, const void *in, void *out)
+{
+#if defined(HAVE_NEON)
+    ffts_static_forward_neon(p, (const float*) in, (float*) out, neon_static_x8_t_f);
 #else
+    const float *din = (const float*) in;
+    float *dout = (float*) out;
+
+    const size_t N = p->N;
+    const int N_log_2 = ffts_ctzl(N);
+
     if (N_log_2 & 1) {
         ffts_static_firstpass_odd_32f(dout, din, p, 0);
     } else {

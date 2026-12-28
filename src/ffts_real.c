@@ -39,6 +39,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "ffts_real.h"
 #include "ffts_internal.h"
+#include "ffts_static.h"
 #include "ffts_trig.h"
 
 #include <string.h>
@@ -91,20 +92,45 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
  * The loop is asm, not intrinsics: its text fixes what is fused and the operand order, so the results are the same with
  * every compiler. Under FPCR.DN = 0 an operation on several NaNs returns one of them by operand position.
  *
- * Lanes: one group is the pairs k ... k + 3; ld2 splits re and im. The mirrored elements M - k - 3 ... M - k are loaded
- * by one ld2 and reversed by rev64 (the lanes in each 64-bit half) and ext #8 (the halves). Their outputs are reversed
- * the same way before the store. The loop of two groups reads the table with ldp: it is stored split for that loop
- * (ffts_generate_table_real_pairs). The pairs that are left after it are a group of 4, one of 2 and a single pair, each
- * of them if needed, in the same instructions. So the result of a pair does not depend on the group it is in.
+ * Groups: the pairs k ... k + 3 are one group, four lanes. A loop takes two groups at a time. The pairs that are left
+ * after it are a group of 4, one of 2 and a single pair, each of them if needed. The operations and the order of their
+ * operands are the same in all of them, so the result of a pair does not depend on the group it is in.
+ *
+ * Lanes in the loop of two groups: b and the outputs k have ld2 and st2, which split and join re and im. The mirrored
+ * elements M - k - 3 ... M - k are loaded with ldp. One tbl of the two registers gives their re in reversed order,
+ * another one their im. The outputs M - k are joined and reversed by two tbl and stored with stp. The table t is loaded
+ * with ldp: it is stored split for this loop (ffts_generate_table_real_pairs).
+ *
+ * Split input, forward only: x may also be split into blocks, of each four elements first the four re, then the four im,
+ * with no element M. The loop of two groups then loads b with ldp. The elements M - k - 3 ... M - k lie in two blocks:
+ * the last three of the block e that begins with M - k - 4, and the first one, M - k, of the next block n. One tbl of e
+ * and n gives the reversed re, another one the im. The block n was e of the group before, so it stays in registers; for
+ * k = 0 it is the first block of x, because element M is element 0.
+ *
+ * Lanes in the other groups: ld2 and st2 load and store all elements, ldp and stp those of the single pair. The mirrored
+ * elements and their outputs are reversed by rev64 (the lanes in each 64-bit half) and ext #8 (the halves).
  *
  * Aliasing: the outputs k go to lo and the outputs M - k to hi. Each of lo and hi may be x or not overlap it at all. An
- * iteration writes only elements that it has read, and it reads all of them before its first store.
+ * iteration writes only places of x that it or an earlier one has read and that no later one reads, and all its loads
+ * come before its first store. Split input has one exception: the outputs above M/2 go to places of the block that has
+ * element M/2, and the output M/2 goes to that block too. So element M/2 is read before the loop and written after it.
  *
- * Registers, first group (second group):
- *   v0, v1 (v20, v21)     b, then dr and di             v16, v17 (v28, v29)   out[k], v17 is q before
- *   v2, v3 (v22, v23)     c, then si in v2, p in v3     v18, v19 (v30, v31)   out[M - k]
- *   v4, v5 (v24, v25)     t                             v7                    1/2 in all lanes, forward only
- *   v6 (v26)              sr, then h*sr
+ * Registers of the loop of two groups, first group (second group):
+ *   v0, v1 (v2, v3)       b, then dr and di, then out[M - k]
+ *   v26, v27 (v28, v29)   c in reversed order, then si in v26, p in v27
+ *   v16, v17 (v18, v19)   t, then out[M - k] joined and reversed
+ *   v20, v21 (v23, v24)   out[k], v21 is q before
+ *   v30 (v31)             sr, then h*sr
+ *   v20-v23               before that c as it was loaded: v20, v21 (v22, v23)
+ *   v20-v25               the same for split input: re of the blocks of the second group, the first group and n in v20,
+ *                         v21, v22, their im in v23, v24, v25
+ *   v4, v5, v6, v25       the lanes for tbl (ffts_real_lanes); v25 only if x is not split
+ *   v7                    1/2 in all lanes, forward only
+ * Registers of the other groups:
+ *   v0, v1   b, then dr and di                 v7         1/2 in all lanes, forward only
+ *   v2, v3   c, then si in v2, p in v3         v16, v17   out[k], v17 is q before
+ *   v4, v5   t                                 v18, v19   out[M - k]
+ *   v6       sr, then h*sr
  * Only caller-saved registers, v0-v7 and v16-v31, all of them clobbered. */
 
 /* the instructions that depend on the direction */
@@ -182,66 +208,99 @@ static const FFTS_ALIGN(16) unsigned int sign_mask_odd[4] = {
     ST("18", "19") "[%[pm]]\n\t" \
     "sub   %[pm], %[pm], #" STEP "\n\t"
 
+/* The lanes for tbl in the loop of two groups, each lane four bytes: a tbl of two registers takes the lanes 0 ... 3 of the
+ * first one and 4 ... 7 of the second one. */
+#define FFTS_REAL_LANE(I) 4*(I) + 0, 4*(I) + 1, 4*(I) + 2, 4*(I) + 3
+#define FFTS_REAL_LANES(A, B, C, D) { FFTS_REAL_LANE(A), FFTS_REAL_LANE(B), FFTS_REAL_LANE(C), FFTS_REAL_LANE(D) }
+
+static const FFTS_ALIGN(16) uint8_t ffts_real_lanes[5][16] = {
+    /* v6 and v25, of four values with re and im in turns: re and im, both reversed */
+    FFTS_REAL_LANES(6, 4, 2, 0),
+    FFTS_REAL_LANES(7, 5, 3, 1),
+    /* v4 and v5, of four re and four im: the values 3, 2 and 1, 0 with re and im in turns */
+    FFTS_REAL_LANES(3, 7, 2, 6),
+    FFTS_REAL_LANES(1, 5, 0, 4),
+    /* v6 for split input, of the blocks e and n: the first value of n, then the values 3, 2, 1 of e */
+    FFTS_REAL_LANES(4, 3, 2, 1)
+};
+
+/* The two forms of the input IN of the loop of two groups: ALT, re and im in turns, and SPLIT, blocks of four re and four
+ * im. INIT loads the lanes for tbl and, for split input, the first block n; LOAD loads b and c of both groups. */
+#define FFTS_REAL_INIT_ALT \
+    "ldp   q6, q25, [%[lanes]]\n\t"              "ldp   q4, q5, [%[lanes], #32]\n\t"
+#define FFTS_REAL_INIT_SPLIT \
+    "ldr   q6, [%[lanes], #64]\n\t"              "ldp   q4, q5, [%[lanes], #32]\n\t" \
+    "ldp   q22, q25, [%[xb]]\n\t"                                                              /* n of k = 0 */
+#define FFTS_REAL_LOAD_ALT \
+    "ldp   q20, q21, [%[xc]]\n\t"                "ldp   q22, q23, [%[xc], #-32]\n\t"           /* c, left and right */ \
+    "sub   %[xc], %[xc], #64\n\t" \
+    "ld2   {v0.4s, v1.4s}, [%[xb]], #32\n\t"     "ld2   {v2.4s, v3.4s}, [%[xb]], #32\n\t"      /* b */ \
+    "tbl   v26.16b, {v20.16b, v21.16b}, v6.16b\n\t"    "tbl   v28.16b, {v22.16b, v23.16b}, v6.16b\n\t"    /* cr */ \
+    "tbl   v27.16b, {v20.16b, v21.16b}, v25.16b\n\t"   "tbl   v29.16b, {v22.16b, v23.16b}, v25.16b\n\t"   /* ci */
+#define FFTS_REAL_LOAD_SPLIT \
+    "ldp   q21, q24, [%[xc]]\n\t"                "ldp   q20, q23, [%[xc], #-32]\n\t"           /* e, left and right */ \
+    "sub   %[xc], %[xc], #64\n\t" \
+    "ldp   q2, q3, [%[xb], #32]\n\t"             "ldp   q0, q1, [%[xb]], #64\n\t"              /* b, right and left */ \
+    "tbl   v26.16b, {v21.16b, v22.16b}, v6.16b\n\t"    "tbl   v28.16b, {v20.16b, v21.16b}, v6.16b\n\t"    /* cr */ \
+    "tbl   v27.16b, {v24.16b, v25.16b}, v6.16b\n\t"    "tbl   v29.16b, {v23.16b, v24.16b}, v6.16b\n\t"    /* ci */ \
+    "mov   v22.16b, v20.16b\n\t"                 "mov   v25.16b, v23.16b\n\t"                  /* n of the next iteration */
+
 /* Two groups of four lanes, k ... k + 3 (left) and k + 4 ... k + 7 (right), interleaved: the steps of a group depend on
  * each other, those of the two groups do not. The table is split, so ldp loads tr and ti. */
-#define FFTS_REAL_TWO(DIR) \
-    "ld2   {v2.4s, v3.4s}, [%[xc]]\n\t"          "sub   %[xc], %[xc], #32\n\t"                 /* c, left */ \
-    "ld2   {v0.4s, v1.4s}, [%[xb]], #32\n\t"                                                   /* b, left */ \
-    "ld2   {v22.4s, v23.4s}, [%[xc]]\n\t"        "sub   %[xc], %[xc], #32\n\t"                 /* c, right */ \
-    "ld2   {v20.4s, v21.4s}, [%[xb]], #32\n\t"                                                 /* b, right */ \
-    "ldp   q24, q25, [%[pt], #32]\n\t"           "ldp   q4, q5, [%[pt]], #64\n\t"              /* t, right and left */ \
-    "rev64 v2.4s, v2.4s\n\t"                     "rev64 v22.4s, v22.4s\n\t"                    /* cr */ \
-    "rev64 v3.4s, v3.4s\n\t"                     "rev64 v23.4s, v23.4s\n\t"                    /* ci */ \
-    "ext   v2.16b, v2.16b, v2.16b, #8\n\t"       "ext   v22.16b, v22.16b, v22.16b, #8\n\t" \
-    "ext   v3.16b, v3.16b, v3.16b, #8\n\t"       "ext   v23.16b, v23.16b, v23.16b, #8\n\t" \
+#define FFTS_REAL_TWO(IN, DIR) \
+    FFTS_REAL_LOAD_##IN \
+    "ldp   q18, q19, [%[pt], #32]\n\t"           "ldp   q16, q17, [%[pt]], #64\n\t"            /* t, right and left */ \
     "sub   %[n], %[n], #1\n\t" \
-    "fadd  v6.4s, v0.4s, v2.4s\n\t"              "fadd  v26.4s, v20.4s, v22.4s\n\t"            /* sr = br + cr */ \
-    "fsub  v0.4s, v0.4s, v2.4s\n\t"              "fsub  v20.4s, v20.4s, v22.4s\n\t"            /* dr = br - cr */ \
-    "fsub  v2.4s, v1.4s, v3.4s\n\t"              "fsub  v22.4s, v21.4s, v23.4s\n\t"            /* si = bi - ci */ \
-    "fadd  v1.4s, v1.4s, v3.4s\n\t"              "fadd  v21.4s, v21.4s, v23.4s\n\t"            /* di = bi + ci */ \
-    "fmul  v3.4s, v0.4s, v4.4s\n\t"              "fmul  v23.4s, v20.4s, v24.4s\n\t"            /* p = dr*tr */ \
-    FFTS_REAL_SR_##DIR("4s", "v6")               FFTS_REAL_SR_##DIR("4s", "v26")               /* h*sr */ \
-    "fmul  v17.4s, v1.4s, v4.4s\n\t"             "fmul  v29.4s, v21.4s, v24.4s\n\t"            /* q = di*tr */ \
-    "fmls  v3.4s, v1.4s, v5.4s\n\t"              "fmls  v23.4s, v21.4s, v25.4s\n\t"            /* p - di*ti */ \
-    "fmla  v17.4s, v0.4s, v5.4s\n\t"             "fmla  v29.4s, v20.4s, v25.4s\n\t"            /* q + dr*ti */ \
-    "fadd  v16.4s, v6.4s, v3.4s\n\t"             "fadd  v28.4s, v26.4s, v23.4s\n\t"            /* re out[k] */ \
-    "fsub  v18.4s, v6.4s, v3.4s\n\t"             "fsub  v30.4s, v26.4s, v23.4s\n\t"            /* re out[M - k] */ \
+    "fadd  v30.4s, v0.4s, v26.4s\n\t"            "fadd  v31.4s, v2.4s, v28.4s\n\t"             /* sr = br + cr */ \
+    "fsub  v0.4s, v0.4s, v26.4s\n\t"             "fsub  v2.4s, v2.4s, v28.4s\n\t"              /* dr = br - cr */ \
+    "fsub  v26.4s, v1.4s, v27.4s\n\t"            "fsub  v28.4s, v3.4s, v29.4s\n\t"             /* si = bi - ci */ \
+    "fadd  v1.4s, v1.4s, v27.4s\n\t"             "fadd  v3.4s, v3.4s, v29.4s\n\t"              /* di = bi + ci */ \
+    "fmul  v27.4s, v0.4s, v16.4s\n\t"            "fmul  v29.4s, v2.4s, v18.4s\n\t"             /* p = dr*tr */ \
+    FFTS_REAL_SR_##DIR("4s", "v30")              FFTS_REAL_SR_##DIR("4s", "v31")               /* h*sr */ \
+    "fmul  v21.4s, v1.4s, v16.4s\n\t"            "fmul  v24.4s, v3.4s, v18.4s\n\t"             /* q = di*tr */ \
+    "fmls  v27.4s, v1.4s, v17.4s\n\t"            "fmls  v29.4s, v3.4s, v19.4s\n\t"             /* p - di*ti */ \
+    "fmla  v21.4s, v0.4s, v17.4s\n\t"            "fmla  v24.4s, v2.4s, v19.4s\n\t"             /* q + dr*ti */ \
+    "fadd  v20.4s, v30.4s, v27.4s\n\t"           "fadd  v23.4s, v31.4s, v29.4s\n\t"            /* re out[k] */ \
+    "fsub  v0.4s, v30.4s, v27.4s\n\t"            "fsub  v2.4s, v31.4s, v29.4s\n\t"             /* re out[M - k] */ \
     /* im out[k] and im out[M - k] = q +- h*si */ \
-    FFTS_REAL_IM1_##DIR("4s", "v17", "v19", "v2")   FFTS_REAL_IM1_##DIR("4s", "v29", "v31", "v22") \
-    FFTS_REAL_IM2_##DIR("4s", "v17", "v19", "v2")   FFTS_REAL_IM2_##DIR("4s", "v29", "v31", "v22") \
-    FFTS_REAL_IM3_##DIR("4s", "v17", "v19", "v2")   FFTS_REAL_IM3_##DIR("4s", "v29", "v31", "v22") \
-    "rev64 v18.4s, v18.4s\n\t"                   "rev64 v30.4s, v30.4s\n\t" \
-    "rev64 v19.4s, v19.4s\n\t"                   "rev64 v31.4s, v31.4s\n\t" \
-    "ext   v18.16b, v18.16b, v18.16b, #8\n\t"    "ext   v30.16b, v30.16b, v30.16b, #8\n\t" \
-    "ext   v19.16b, v19.16b, v19.16b, #8\n\t"    "ext   v31.16b, v31.16b, v31.16b, #8\n\t" \
-    "st2   {v16.4s, v17.4s}, [%[po]], #32\n\t"                                                 /* loads are done */ \
-    "st2   {v18.4s, v19.4s}, [%[pm]]\n\t"        "sub   %[pm], %[pm], #32\n\t" \
-    "st2   {v28.4s, v29.4s}, [%[po]], #32\n\t" \
-    "st2   {v30.4s, v31.4s}, [%[pm]]\n\t"        "sub   %[pm], %[pm], #32\n\t"
+    FFTS_REAL_IM1_##DIR("4s", "v21", "v1", "v26")   FFTS_REAL_IM1_##DIR("4s", "v24", "v3", "v28") \
+    FFTS_REAL_IM2_##DIR("4s", "v21", "v1", "v26")   FFTS_REAL_IM2_##DIR("4s", "v24", "v3", "v28") \
+    FFTS_REAL_IM3_##DIR("4s", "v21", "v1", "v26")   FFTS_REAL_IM3_##DIR("4s", "v24", "v3", "v28") \
+    "tbl   v16.16b, {v0.16b, v1.16b}, v4.16b\n\t"   "tbl   v18.16b, {v2.16b, v3.16b}, v4.16b\n\t" \
+    "tbl   v17.16b, {v0.16b, v1.16b}, v5.16b\n\t"   "tbl   v19.16b, {v2.16b, v3.16b}, v5.16b\n\t" \
+    "st2   {v20.4s, v21.4s}, [%[po]], #32\n\t"   "stp   q16, q17, [%[pm]]\n\t"                 /* loads are done */ \
+    "st2   {v23.4s, v24.4s}, [%[po]], #32\n\t"   "stp   q18, q19, [%[pm], #-32]\n\t" \
+    "sub   %[pm], %[pm], #64\n\t"
 
-/* The whole loop, n > 0 iterations of BODY, is one asm statement, so v7 keeps its value from one iteration to the next.
- * BODY decrements n. */
-#define FFTS_REAL_ASM(DIR, BODY) \
-    __asm__ __volatile__ (FFTS_REAL_INIT_##DIR \
+/* The whole loop, n > 0 iterations of BODY after INIT, is one asm statement, so the registers that INIT loads keep their
+ * values and the next block of split input goes from one iteration to the next. BODY decrements n. INPUT is an input
+ * operand or nothing. */
+#define FFTS_REAL_ASM(INIT, BODY, INPUT) \
+    __asm__ __volatile__ (INIT \
         ".p2align 4\n" \
         "1:\n\t" \
         BODY \
         "cbnz  %[n], 1b\n\t" \
         : [xb] "+r" (xb), [xc] "+r" (xc), [pt] "+r" (pt), [po] "+r" (po), [pm] "+r" (pm), [n] "+r" (n) \
-        : \
+        : INPUT \
         : "memory", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", \
           "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31")
 
-/* COUNT > 0 iterations of FFTS_REAL_TWO or FFTS_REAL_ONE from the pair k on; their first group has L lanes */
-#define FFTS_REAL_RUN(COUNT, L, FWD_BODY, INV_BODY) \
+/* the statements of the two loops */
+#define FFTS_REAL_ASM_ONE(L, DIR) FFTS_REAL_ASM(FFTS_REAL_INIT_##DIR, FFTS_REAL_ONE(L, DIR), )
+#define FFTS_REAL_ASM_TWO(IN, DIR) \
+    FFTS_REAL_ASM(FFTS_REAL_INIT_##DIR FFTS_REAL_INIT_##IN, FFTS_REAL_TWO(IN, DIR), [lanes] "r" (ffts_real_lanes))
+
+/* COUNT > 0 iterations of FFTS_REAL_ASM_TWO or FFTS_REAL_ASM_ONE from the pair k on; their first group has L lanes */
+#define FFTS_REAL_RUN(COUNT, L, FWD_ASM, INV_ASM) \
     do { \
         const float *xb = x + 2 * k, *xc = x + 2 * (M - k - (L) + 1), *pt = t + 2 * k; \
         float *po = lo + 2 * k, *pm = hi + 2 * (M - k - (L) + 1); \
         size_t n = (COUNT); \
         if (!inv) { \
-            FFTS_REAL_ASM(FWD, FWD_BODY); \
+            FWD_ASM; \
         } else { \
-            FFTS_REAL_ASM(INV, INV_BODY); \
+            INV_ASM; \
         } \
     } while (0)
 
@@ -288,7 +347,7 @@ ffts_real_pairs_a64(float *lo, float *hi, const float *x, const float *t, size_t
     }
 
     if (FFTS_REAL_PAIR_SPLIT(M)) {
-        FFTS_REAL_RUN(pairs / 8, 4, FFTS_REAL_TWO(FWD), FFTS_REAL_TWO(INV));
+        FFTS_REAL_RUN(pairs / 8, 4, FFTS_REAL_ASM_TWO(ALT, FWD), FFTS_REAL_ASM_TWO(ALT, INV));
         k = FFTS_REAL_PAIR_SPLIT(M);
     }
 
@@ -298,18 +357,38 @@ ffts_real_pairs_a64(float *lo, float *hi, const float *x, const float *t, size_t
     }
 
     if (pairs & 4) {
-        FFTS_REAL_RUN(1, 4, FFTS_REAL_ONE(4, FWD), FFTS_REAL_ONE(4, INV));
+        FFTS_REAL_RUN(1, 4, FFTS_REAL_ASM_ONE(4, FWD), FFTS_REAL_ASM_ONE(4, INV));
         k += 4;
     }
 
     if (pairs & 2) {
-        FFTS_REAL_RUN(1, 2, FFTS_REAL_ONE(2, FWD), FFTS_REAL_ONE(2, INV));
+        FFTS_REAL_RUN(1, 2, FFTS_REAL_ASM_ONE(2, FWD), FFTS_REAL_ASM_ONE(2, INV));
         k += 2;
     }
 
     if (pairs & 1) {
-        FFTS_REAL_RUN(1, 1, FFTS_REAL_ONE(1, FWD), FFTS_REAL_ONE(1, INV));
+        FFTS_REAL_RUN(1, 1, FFTS_REAL_ASM_ONE(1, FWD), FFTS_REAL_ASM_ONE(1, INV));
     }
+}
+
+/* The same outputs of the forward transform for split input: z holds the elements 0 ... M - 1 in blocks of four, with no
+ * element M. M is a multiple of 16, so the loop of two groups does all pairs. */
+static FFTS_ALWAYS_INLINE void
+ffts_real_pairs_a64_split(float *lo, float *hi, const float *z, const float *t, size_t N)
+{
+    const size_t M = N/2;
+    const float *xb = z, *xc = z + 2 * (M - 4), *pt = t;
+    float *po = lo, *pm = hi + 2 * (M - 3);
+    size_t n = M/16;
+
+    /* the element M/2, the first one of its block */
+    const float mr = z[M + 0];
+    const float mi = z[M + 4];
+
+    FFTS_REAL_ASM_TWO(SPLIT, FWD);
+
+    lo[M + 0] =  mr;
+    lo[M + 1] = -mi;
 }
 
 /* The table t of the pair loop, one complex value for each pair. With a = 2*pi*k/N value k is
@@ -392,6 +471,7 @@ ffts_free_1d_real(ffts_plan_t *p)
 static void
 ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
 {
+    ffts_plan_t *const inner = p->plans[0];
     const size_t N = p->N;
     float *out = (float*) output;
     float *z = p->buf;
@@ -409,15 +489,23 @@ ffts_execute_1d_real(ffts_plan_t *p, const void *input, void *output)
         z = out;
     }
 
-    p->plans[0]->transform(p->plans[0], input, z);
-
-    z[N + 0] = z[0];
-    z[N + 1] = z[1];
-
     /* The outputs up to the middle go to the output, those above it back to z, where their inputs were, and from there
      * to the output. So the output is written in one ascending stream. The pair loop makes the upper half in descending
-     * order, and stores from both ends of an output that is not in the caches are slow. */
-    ffts_real_pairs_a64(out, z, z, p->A, N, 0);
+     * order, and stores from both ends of an output that is not in the caches are slow.
+     *
+     * The complex transform of a power of two N >= 256 can leave its result split. This saves its last pass the st2 and
+     * the pair loop the ld2. N/2 is then at least 128, a multiple of 16. */
+    if (inner->transform == ffts_static_transform_f_32f) {
+        ffts_static_transform_f_split_32f(inner, input, z);
+        ffts_real_pairs_a64_split(out, z, z, p->A, N);
+    } else {
+        inner->transform(inner, input, z);
+
+        z[N + 0] = z[0];
+        z[N + 1] = z[1];
+        ffts_real_pairs_a64(out, z, z, p->A, N, 0);
+    }
+
     if (z != out) {
         /* the elements above the middle; N/4 rounds down */
         const size_t first = 2 * (N/4 + 1);

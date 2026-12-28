@@ -725,6 +725,15 @@ model and the library under test:
   not overlap. The copy that stands for the inner transform flags every call whose output overlaps its input, which a
   real inner transform does not stand, and counts the lines in which it wrote to the output: exactly the forward ones
   out of place with N ≤ 256 (`AB.real_path`). No result shows that limit.
+* **The split transform.** In a forward transform whose inner transform is `ffts_static_transform_f_32f`, that is of a
+  power of two N ≥ 256, the library under test calls `ffts_static_transform_f_split_32f` instead, which leaves its output
+  in blocks of four re and four im, and has a loop for that input. With the inner transform replaced in the plan it must
+  take the other loop, so that the harness runs this one at every size. For the split one the same corpus runs a second
+  time at the powers of two N ≥ 256 (the lines `sp`, `sp_ip` and `sp_ov`): the plan stays as it is, and `ld --wrap` puts
+  copies in the place of the two functions, one of which splits its output. A call of the split one for a plan with
+  another transform is flagged. The model, plain and base have no such call and give the lines to compare with. The
+  library under test must call it in every line `sp` and `sp_ip`, and the others in none (`AB.real_split`): no result
+  would show its loss.
 * **NaNs in the tables** (part `tab`). The same loops with NaNs in the plan's table as well as in the
   input, one line per N and direction, so that both factors of every product are NaNs in some execution, and an exchange
   of the factors shows. Only the library under test and the model run it, because the compiler orders the factors of the
@@ -765,10 +774,18 @@ corpora:
 
 * in the loop of two groups (P ≥ 8) the wrong product of a sum rounded (`AB.cplant_round`), a product not fused
   (`AB.cplant_unfused`), `fmls` for `fmla` (`AB.cplant_sign`), an operand of the right group taken from the left one
-  (`AB.cplant_group`), mirrored outputs with exchanged lanes (`AB.cplant_lanes`), swapped factors of an `fmls`, which
+  (`AB.cplant_group`), two lanes exchanged in one of the vectors for `tbl`, those that reverse the real and the imaginary
+  parts of the mirrored elements (`AB.cplant_tbl_re`, `AB.cplant_tbl_im`) and those that join and reverse the mirrored
+  outputs (`AB.cplant_tbl_hi`, `AB.cplant_tbl_lo`), swapped factors of an `fmls`, which
   change only the sign of a NaN (`AB.cplant_nan`), swapped
   factors of an `fmla`, which only the part with NaNs in the tables sees (`AB.cplant_factors`), and the pointer of c
-  stepped once per iteration instead of twice (`AB.cplant_cstep`, P ≥ 16: one iteration stays right);
+  stepped by one group per iteration instead of two (`AB.cplant_cstep`, P ≥ 16: one iteration stays right);
+* in the same loop for split input (powers of two N ≥ 256, the lines `sp`) two lanes exchanged in the vector that takes
+  the mirrored elements from two blocks (`AB.cplant_tbl_split`), the block that goes from one iteration to the next not
+  updated (`AB.cplant_carry`) or the wrong one for the first iteration (`AB.cplant_carry0`), and the middle output
+  written before the loop (`AB.cplant_early`: only N = 256, where output and input are one buffer and it falls on an input
+  of the last iteration); and this loop taken for every N ≥ 256, whatever the inner transform is (`AB.cplant_path`), which
+  the harness flags;
 * a defect in the group of four lanes (`AB.cplant_group4`), in that of two (`AB.cplant_group2`) and in the single pair
   (`AB.cplant_group1`), the single pair with no fused operation (`AB.cplant_single`), and one in the scalar code
   (`AB.cplant_block4`, N = 4 only);
@@ -819,8 +836,10 @@ output 1…N + 2 floats after or before the input. An input that the output does
 with signed zeros the imaginary part of output 0 must be a zero and that of output N/2 +0, bit for bit. It runs on the
 library under test (`S6.kern.bufs`) and on its NDK build at API 37 (`S7.bufs`), and without the powers of two on the other
 targets, whose loops have one path but read and write next to the ends of the buffers for an odd N/2 (`S6.even_bufs`,
-`S7.even_bufs`, `R.even_bufs`). The control `S8.real_bufs` plants ten defects of the pairs, the table, the middle output,
-the copy and the choice of the path, each seen at its sizes N. The direct path with overlapping buffers shows only for
+`S7.even_bufs`, `R.even_bufs`). The control `S8.real_bufs` plants twelve defects of the pairs, the table, the middle output,
+the copy, the choice of the path and the split transform, each seen at its sizes N. That the split transform has `x8_t` as
+its last pass, so that its output is not split, shows only here and in the comparison with the model, because the loop
+harness replaces this transform. The direct path with overlapping buffers shows only for
 N = 256: every other size N/2 has a complex transform that works in place too, N/2 = 32 and 64 since `src/ffts_small.c`
 does them. The loop harness of AB, whose inner transform flags the overlap itself, sees this path at every N ≤ 256
 (`AB.cplant_overlap`, `AB.cplant_edge`).
